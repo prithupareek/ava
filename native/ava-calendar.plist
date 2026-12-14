@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>local.assistant.calendar-helper</string>
+	<key>CFBundleName</key>
+	<string>Assistant calendar helper</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Your assistant changes and deletes calendar events when you ask it to.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Your assistant changes and deletes calendar events when you ask it to.</string>
+</dict>
+</plist>

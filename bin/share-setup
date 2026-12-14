@@ -1,0 +1,52 @@
+#!/bin/sh
+# Connect this assistant to your other Claude apps on this Mac, so they can read what it knows
+# about you (memories, people, projects, notes, lists) and pass things to it.
+#
+#   npm run share-setup               show what would be done
+#   npm run share-setup -- desktop    add it to the Claude desktop app
+#   npm run share-setup -- code       add it to Claude Code (every project)
+#   npm run share-setup -- remove     take it out of both
+#
+# What this means: any chat in those apps can then read what the assistant has saved about
+# you. It cannot read your messages, email or conversation history through this, cannot send
+# anything, and anything it passes to the assistant is treated as outside content.
+set -e
+cd "$(dirname "$0")/.."
+ROOT="$(pwd)"
+NAME="$(grep -E '^ASSISTANT_NAME=' .env 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"' | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')"
+NAME="${NAME:-assistant}"
+DESKTOP="$HOME/Library/Application Support/Claude/claude_desktop_config.json"
+NODE="$(command -v node)"
+[ -x "$ROOT/.runtime/node/bin/node" ] && NODE="$ROOT/.runtime/node/bin/node"
+
+edit_desktop() { # $1 = add | remove
+  [ -f "$DESKTOP" ] || { [ "$1" = add ] && mkdir -p "$(dirname "$DESKTOP")" && echo '{}' > "$DESKTOP" || return 0; }
+  cp "$DESKTOP" "$DESKTOP.before-$NAME"
+  "$NODE" -e '
+    const fs = require("fs"); const [file, how, name, root] = process.argv.slice(1);
+    const c = JSON.parse(fs.readFileSync(file, "utf8") || "{}"); c.mcpServers = c.mcpServers || {};
+    if (how === "add") c.mcpServers[name] = { command: root + "/bin/run", args: ["src/share-mcp.ts"] }; else delete c.mcpServers[name];
+    fs.writeFileSync(file, JSON.stringify(c, null, 2) + "\n");
+  ' "$DESKTOP" "$1" "$NAME" "$ROOT"
+}
+
+case "$1" in
+  desktop)
+    edit_desktop add
+    echo "Added \"$NAME\" to the Claude desktop app. Quit and reopen Claude for it to appear."
+    echo "(Your previous settings are saved next to it as claude_desktop_config.json.before-$NAME.)" ;;
+  code)
+    command -v claude >/dev/null || { echo "Claude Code is not installed (no 'claude' command)."; exit 1; }
+    claude mcp remove "$NAME" --scope user >/dev/null 2>&1 || true
+    claude mcp add "$NAME" --scope user -- "$ROOT/bin/run" src/share-mcp.ts
+    echo "Added \"$NAME\" to Claude Code for every project." ;;
+  remove)
+    edit_desktop remove
+    command -v claude >/dev/null && claude mcp remove "$NAME" --scope user >/dev/null 2>&1 || true
+    echo "Removed from the Claude desktop app and Claude Code." ;;
+  *)
+    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+    echo
+    echo "Nothing has been changed. It would be added under the name \"$NAME\", running:"
+    echo "  $ROOT/bin/run src/share-mcp.ts" ;;
+esac

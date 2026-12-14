@@ -1,0 +1,8 @@
+#!/bin/sh
+# Starts everything the assistant needs (the WhatsApp bridge, the tunnel for phone calls, and
+# the assistant itself) and keeps them running. `bin/start restart` restarts the assistant only.
+# See bin/supervisor.mjs.
+cd "$(dirname "$0")/.." || exit 1
+NODE=.runtime/node/bin/node
+[ -x "$NODE" ] || NODE=node
+exec "$NODE" bin/supervisor.mjs "$@"

@@ -1,0 +1,334 @@
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+import { WebSocket } from "ws";
+import { tempDir } from "./helpers";
+
+// A whole phone call with speech handled on this computer: a stand-in for Twilio sends real
+// spoken audio at phone quality and listens to what comes back. Needs the speech models
+// (npm run voice-setup, or SPEECH_DIR pointing at them); skipped without them.
+const dir = tempDir("assistant-voice-");
+const models = path.resolve(process.env.SPEECH_DIR ?? "data/speech-models");
+Object.assign(process.env, {
+  // Never the owner's real keys, apps or connected services: tests reach nothing outside.
+  COMPOSIO_API_KEY: "",
+  MAC_APPS: "",
+  MCP_CONFIG: path.join(dir, "mcp.json"),
+  APPROVAL_GROUP_MS: "20",
+  QUIET_HOURS: "off",
+  // The owner's own switches must not leak into the tests.
+  CLAUDE_MEMORY: "off",
+  FILE_FOLDERS: "",
+  CALL_RECAP: "off",
+  OWNER_EMAIL: "",
+  DATA_DIR: dir,
+  SPEECH_DIR: models,
+  VOICE_ENGINE: "local",
+  TIMEZONE: "America/Los_Angeles",
+  OWNER_NAME: "Sam",
+  PORT: "39219",
+  PUBLIC_URL: "http://127.0.0.1:39219",
+  TWILIO_ACCOUNT_SID: "ACtest",
+  TWILIO_AUTH_TOKEN: "secret",
+  TWILIO_PHONE_NUMBER: "+15550001111",
+  OWNER_PHONE_NUMBER: "+15552223333",
+  VOICE_PIN: "4821",
+  WARM_MINUTES: "0",
+});
+
+const { setDriver } = await import("../src/agent");
+const speech = await import("../src/speech");
+const { startVoice } = await import("../src/voice");
+const installed = speech.speechInstalled();
+
+// The model, scripted: it records what it was asked and says the next line.
+const asked: string[] = [];
+const lines: string[] = [];
+setDriver(async (req) => {
+  const last = req.fresh.at(-1)!.content;
+  asked.push(typeof last === "string" ? last : JSON.stringify(last));
+  const reply = lines.shift() ?? "I have nothing to say.";
+  req.onText?.(reply);
+  return { text: reply, usage: { calls: 1, input: 0, cached: 0, output: 0, costUsd: 0 } };
+});
+
+const post = (pathname: string, params: Record<string, string>) => {
+  const url = `http://127.0.0.1:39219${pathname}`;
+  const data = Object.keys(params).sort().reduce((acc, k) => acc + k + params[k], url);
+  const signature = crypto.createHmac("sha1", "secret").update(data).digest("base64");
+  return fetch(url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "x-twilio-signature": signature }, body: new URLSearchParams(params) });
+};
+const until = async (cond: () => boolean, what: string, ms = 30_000) => {
+  for (const t0 = Date.now(); Date.now() - t0 < ms; ) {
+    if (cond()) return;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  assert.fail(`timed out waiting for ${what}`);
+};
+
+/** Twilio's end of a call: sends the caller's audio, collects the assistant's, reports what has "played". */
+async function phoneCall() {
+  const twiml = await (await post("/twilio/voice", { From: "+15552223333", To: "+15550001111", Direction: "inbound" })).text();
+  const url = twiml.match(/<Stream url="([^"]+)"/)?.[1];
+  assert.ok(url, twiml);
+  const ws = new WebSocket(url);
+  let audio: Buffer[] = [];
+  const events: string[] = [];
+  let played = 0;
+  let holdMarks = false;
+  const held: object[] = [];
+  let closed = false;
+  ws.on("close", () => (closed = true));
+  ws.on("message", (raw) => {
+    const m = JSON.parse(raw.toString());
+    events.push(m.event);
+    if (m.event === "media") audio.push(Buffer.from(m.media.payload, "base64"));
+    if (m.event === "clear") audio = [];
+    if (m.event === "mark") {
+      const echo = { event: "mark", streamSid: "MZ1", mark: m.mark };
+      if (holdMarks) return void held.push(echo);
+      played++;
+      ws.send(JSON.stringify(echo));
+    }
+  });
+  await new Promise((r) => ws.on("open", r));
+  ws.send(JSON.stringify({ event: "connected" }));
+  ws.send(JSON.stringify({ event: "start", streamSid: "MZ1", start: { streamSid: "MZ1", customParameters: { direction: "inbound" } } }));
+
+  const frames = (bytes: Buffer) => {
+    for (let i = 0; i < bytes.length; i += 160) ws.send(JSON.stringify({ event: "media", streamSid: "MZ1", media: { track: "inbound", payload: bytes.subarray(i, i + 160).toString("base64") } }));
+  };
+  return {
+    ws,
+    events,
+    closed: () => closed,
+    /** Hold back "that has played" reports, as while the assistant is still mid-sentence. */
+    midSentence: (on: boolean) => {
+      holdMarks = on;
+      if (!on) for (const e of held.splice(0)) (played++, ws.send(JSON.stringify(e)));
+    },
+    /** The caller says something (in a different voice from the assistant's), then goes quiet. */
+    async say(text: string) {
+      const a = await speech.speak(text, { voice: "am_adam" });
+      frames(speech.toPhone(await speech.resample(a.samples, a.rate, 8000)));
+      frames(Buffer.alloc(8000 * 1.5, 0xff));
+    },
+    /** The caller says one thing in two parts, with a pause between them longer than a finished sentence gets. */
+    async sayInTwo(first: string, second: string, pauseMs: number) {
+      const [a, b] = [await speech.speak(first, { voice: "am_adam" }), await speech.speak(second, { voice: "am_adam" })];
+      const [one, two] = [speech.toPhone(await speech.resample(a.samples, a.rate, 8000)), speech.toPhone(await speech.resample(b.samples, b.rate, 8000))];
+      frames(one);
+      frames(Buffer.alloc(8000 * 0.8, 0xff));
+      await new Promise((r) => setTimeout(r, pauseMs));
+      frames(two);
+      frames(Buffer.alloc(8000 * 1.5, 0xff));
+    },
+    key: (digits: string) => [...digits].forEach((digit) => ws.send(JSON.stringify({ event: "dtmf", streamSid: "MZ1", dtmf: { digit } }))),
+    /** Wait for the assistant to finish its next remark, and return what a listener would make of the audio. */
+    async hear() {
+      const n = played;
+      await until(() => played > n, "the assistant to speak");
+      // A remark can be several sentences: wait until no more audio has arrived for a while.
+      for (let last = -1; last !== audio.length; ) {
+        last = audio.length;
+        await new Promise((r) => setTimeout(r, 2500));
+      }
+      const bytes = Buffer.concat(audio);
+      audio = [];
+      return speech.transcribe(await speech.resample(speech.fromPhone(bytes), 8000, 16000));
+    },
+  };
+}
+
+let server: http.Server | undefined;
+after(() => {
+  server?.closeAllConnections();
+  server?.close();
+});
+
+test("text is cut into speakable sentences", () => {
+  const { ready, rest } = speech.sentences("Sure. It's **3.5 miles** away, see [the map](https://x.test/a). Next is");
+  assert.deepEqual(ready, ["Sure. It's 3.5 miles away, see the map."]);
+  assert.equal(rest, "Next is");
+  assert.deepEqual(speech.sentences("Next is Tuesday", true).ready, ["Next is Tuesday"]);
+  // Phone audio survives the round trip through its one-byte form closely enough.
+  const wave = Float32Array.from({ length: 800 }, (_, i) => 0.5 * Math.sin(i / 5));
+  const back = speech.fromPhone(speech.toPhone(wave));
+  assert.ok(wave.every((v, i) => Math.abs(v - back[i]) < 0.03));
+});
+
+test("turn-taking: a trailing-off sentence is waited for; noises and echoes are not interruptions", () => {
+  for (const done of ["What's on my calendar today?", "Remind me at four.", "Yes", "No thanks", "I want advice."]) assert.equal(speech.seemsFinished(done), true, done);
+  for (const open of ["The idea was that we would have like", "And then afterwards, all the", "My question is.", "So", "Um and we're going to attend a book talk", "No, no, no. So just", "I was thinking,"]) assert.equal(speech.seemsFinished(open), false, open);
+  assert.ok(speech.isBackchannel("Mm-hmm.") && speech.isBackchannel("Yeah") && speech.isBackchannel("uh huh"));
+  assert.ok(!speech.isBackchannel("Stop.") && !speech.isBackchannel("Yeah, do that."));
+  // A speakerphone feeding the assistant's own words back is recognised as such; a real remark is not.
+  const said = ["You have three meetings today.", "The first one is at ten with Sam."];
+  assert.ok(speech.isEcho("The first one is at ten with Sam", said));
+  assert.ok(!speech.isEcho("Actually, cancel the first one", said));
+  // Nothing unpronounceable reaches the voice.
+  assert.equal(speech.speakable("About 54 and overcast.\n\nSources:\n- [The Weather Network](https://x.test/sf)"), "About 54 and overcast.");
+});
+
+test("local speech: a call is locked by the PIN, hears the caller, answers aloud, and stops when talked over", { skip: !installed && "speech models not downloaded", timeout: 240_000 }, async () => {
+  server = startVoice().server;
+  await new Promise((r) => server!.once("listening", r));
+  await speech.loadSpeech();
+
+  const call = await phoneCall();
+  assert.match(await call.hear(), /PIN/i);
+  // Speech before the PIN goes nowhere near the model.
+  await call.say("Read me my email.");
+  assert.match(await call.hear(), /PIN/i);
+  assert.equal(asked.length, 0);
+  // The PIN can be spoken.
+  await call.say("Four, eight, two, one.");
+  assert.match(await call.hear(), /what's up/i);
+
+  lines.push("It's sunny today. Bring sunglasses anyway.");
+  await call.say("How is the weather looking today?");
+  assert.match(await call.hear(), /sunny today.*sunglasses/i);
+  assert.match(asked.at(-1)!, /weather/i);
+
+  // A pause in the middle of a thought does not split it: both halves reach the model as one message.
+  const before = asked.length;
+  lines.push("The beach sounds great.");
+  await call.sayInTwo("I was thinking that tomorrow we should", "go to the beach in the afternoon.", 600);
+  assert.match(await call.hear(), /beach sounds great/i);
+  assert.equal(asked.length, before + 1);
+  assert.match(asked.at(-1)!, /thinking.*should.*beach/i);
+
+  // Talking over the assistant: what it was saying is cancelled on the line, and the new remark is answered.
+  lines.push("Here is a long answer. It has several sentences in it. Nobody needs to hear all of them.", "Okay, stopping.");
+  call.midSentence(true);
+  const marks = call.events.filter((e) => e === "mark").length;
+  await call.say("Tell me everything about my week.");
+  await until(() => call.events.filter((e) => e === "mark").length > marks, "the long answer to start playing");
+  const clears = call.events.filter((e) => e === "clear").length;
+  await call.say("Actually, never mind that.");
+  await until(() => call.events.filter((e) => e === "clear").length > clears, "the audio to be cancelled");
+  call.midSentence(false);
+  assert.match(await call.hear(), /stopping/i);
+  assert.match(asked.at(-1)!, /never mind/i);
+  call.ws.close();
+
+  // A second call: the PIN by keypad, and three wrong tries end the call once the goodbye has been heard.
+  const second = await phoneCall();
+  assert.match(await second.hear(), /PIN/i);
+  second.key("4821");
+  assert.match(await second.hear(), /what's up/i);
+  second.ws.close();
+
+  // Talking from this computer's own microphone: no PIN, because the secret is a file only this
+  // account can read. Anything arriving through the public address is refused, secret or not.
+  const local = JSON.parse(fs.readFileSync(path.join(dir, "local-voice.json"), "utf8"));
+  assert.equal(fs.statSync(path.join(dir, "local-voice.json")).mode & 0o077, 0);
+  const refused = async (url: string, headers: Record<string, string> = {}) => {
+    const w = new WebSocket(url, { headers });
+    return new Promise<boolean>((resolve) => (w.on("open", () => (w.close(), resolve(false))), w.on("error", () => resolve(true))));
+  };
+  assert.ok(await refused(`ws://127.0.0.1:39219/local/${"x".repeat(local.token.length)}`));
+  assert.ok(await refused(`ws://127.0.0.1:39219/local/${local.token}`, { "x-forwarded-for": "203.0.113.9" }));
+  const mic = new WebSocket(`ws://127.0.0.1:39219/local/${local.token}`);
+  const spoken: Buffer[] = [];
+  let localMarks = 0;
+  mic.on("message", (raw) => {
+    const m = JSON.parse(raw.toString());
+    if (m.event === "media") spoken.push(Buffer.from(m.media.payload, "base64"));
+    if (m.event === "mark") (localMarks++, mic.send(JSON.stringify({ event: "mark", streamSid: "local", mark: m.mark })));
+  });
+  await new Promise((r) => mic.on("open", r));
+  mic.send(JSON.stringify({ event: "start", streamSid: "local", start: { streamSid: "local", customParameters: { direction: "local" } } }));
+  await until(() => localMarks > 0, "the greeting, with no PIN asked");
+  assert.match(await speech.transcribe(await speech.resample(speech.fromPhone(Buffer.concat(spoken)), 8000, 16000)), /hey/i);
+  assert.doesNotMatch(await speech.transcribe(await speech.resample(speech.fromPhone(Buffer.concat(spoken)), 8000, 16000)), /PIN/i);
+  mic.close();
+
+  const third = await phoneCall();
+  await third.hear();
+  for (let i = 0; i < 3; i++) {
+    third.key("0000");
+    assert.match(await third.hear(), i < 2 ? /try again/i : /goodbye/i);
+  }
+  await until(() => third.closed(), "the call to be hung up");
+});
+
+test("version 2, the local line: a murmur is not the reply, the phone system's own words are reported as its own, and the PIN clears what came before it", async () => {
+  const { EventEmitter } = await import("node:events");
+  const { FILLER, LocalRelay } = await import("../src/localrelay");
+  // The line with a stand-in for Twilio's socket. No audio is made here: what is "playing" and what has "played" are set as Twilio's marks would leave them.
+  const line = () => {
+    const sent: any[] = [];
+    const socket = Object.assign(new EventEmitter(), { readyState: WebSocket.OPEN, send: (m: string) => void sent.push(JSON.parse(m)), close: () => {} });
+    const relay = new LocalRelay(socket as any) as any;
+    const got: any[] = [];
+    relay.on("message", (m: string) => got.push(JSON.parse(m)));
+    const sentence = (text: string, tag?: string) => ({ text, tag, audio: Promise.resolve(Buffer.alloc(0)) });
+    const play = (text: string, tag?: string) => void (relay.playing = { sentence: sentence(text, tag), mark: "m1", startedAt: Date.now() - 300, seconds: 0.6 });
+    const finish = async () => relay.onTwilio(JSON.stringify({ event: "mark", mark: { name: "m1" } }));
+    return { relay, sent, got, sentence, play, finish };
+  };
+
+  // A pause was taken as the end of their turn, a murmur started, and they went on talking.
+  // Before: the murmur was reported as what they talked over. Now nothing of the reply was heard,
+  // so the handler joins their words into one turn, and the pause that ends a turn grows at once.
+  const a = line();
+  a.play("Okay.", FILLER);
+  a.relay.outbox.push(a.sentence("Your dinner is at six."));
+  const pauseBefore = a.relay.pauseFor("Move my dinner.");
+  a.relay.interrupt();
+  assert.deepEqual(a.got.at(-1), { type: "interrupt", utteranceUntilInterrupt: "", system: false });
+  assert.equal(a.relay.restless, 2);
+  assert.equal(a.relay.pauseFor("Move my dinner."), pauseBefore + 400);
+  assert.ok(a.sent.some((m) => m.event === "clear") && !a.relay.outbox.length && !a.relay.playing);
+
+  // The murmur had finished and nothing else had sounded: the same.
+  const b = line();
+  b.play("Let me check.", FILLER);
+  await b.finish();
+  assert.equal(b.relay.restless, 0, "a murmur heard to its end is not a reply heard to its end");
+  b.relay.outbox.push(b.sentence("It is at six."));
+  b.relay.interrupt();
+  assert.deepEqual(b.got.at(-1), { type: "interrupt", utteranceUntilInterrupt: "", system: false });
+  assert.equal(b.relay.restless, 2);
+
+  // A real reply cut part-way is still reported with what was heard of it, the murmur left out.
+  const c = line();
+  c.play("Okay.", FILLER);
+  await c.finish();
+  c.play("You have three meetings today.");
+  await c.finish();
+  c.play("The first one is at ten with Sam and the second is at noon.");
+  c.relay.interrupt();
+  assert.match(c.got.at(-1).utteranceUntilInterrupt, /^You have three meetings today\. The first .*\.\.\.$/);
+  assert.equal(c.got.at(-1).system, false);
+  assert.equal(c.relay.restless, 0);
+
+  // An approval question cut into: reported as the phone system's own, with none of its words and none of the reply's.
+  const d = line();
+  d.play("You have three meetings today.");
+  await d.finish();
+  d.play("I need a yes or no.", "ask:1");
+  d.relay.outbox.push(d.sentence("Yes or no?", "ask:1:end"));
+  d.relay.interrupt();
+  assert.deepEqual(d.got.at(-1), { type: "interrupt", utteranceUntilInterrupt: "", system: true });
+  assert.equal(d.relay.restless, 0);
+  // A labelled sentence heard to the end is reported with its label, which is what opens the wait for a spoken answer.
+  d.play("Yes or no?", "ask:2:end");
+  await d.finish();
+  assert.deepEqual(d.got.at(-1), { type: "played", tag: "ask:2:end", text: "Yes or no?" });
+
+  // The PIN is accepted while the line before it is still being said: all of it is dropped, and the handler hears nothing about it.
+  const e = line();
+  e.play("Hi, it's Sage with what you asked for.");
+  e.relay.outbox.push(e.sentence("Key in your PIN and I'll go through it."));
+  e.relay.text = "and something half written";
+  e.relay.drop();
+  assert.ok(e.sent.some((m) => m.event === "clear"));
+  assert.ok(!e.relay.playing && !e.relay.outbox.length && e.relay.text === "" && !e.relay.talking);
+  assert.equal(e.got.length, 0);
+});

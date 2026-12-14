@@ -1,0 +1,25 @@
+#!/bin/sh
+# Builds the small helper that changes and deletes events in the Mac's Calendar app
+# (native/ava-calendar.swift) into .runtime/ava-calendar. Needs Apple's command line developer
+# tools (xcode-select --install). Nothing outside this folder is touched. The first time the
+# assistant uses the helper, macOS asks whether it may access the calendar: choose Allow.
+set -e
+cd "$(dirname "$0")/.."
+[ "$(uname -s)" = "Darwin" ] || { echo "Not a Mac; nothing to build."; exit 0; }
+command -v swiftc >/dev/null 2>&1 || { echo "Apple's developer tools are not installed (run: xcode-select --install). The calendar helper was not built, so events in the Calendar app can be added but not changed or deleted."; exit 1; }
+mkdir -p .runtime
+OUT=.runtime/ava-calendar
+# Some versions of the developer tools ship one of their own files twice, which stops every
+# Swift build. When both copies are there, one is hidden from this build only.
+DUP=/Library/Developer/CommandLineTools/usr/include/swift
+EXTRA=""
+if [ -f "$DUP/module.modulemap" ] && [ -f "$DUP/bridging.modulemap" ]; then
+  : > .runtime/empty.modulemap
+  printf '{ "version": 0, "case-sensitive": "false", "roots": [ { "name": "%s/module.modulemap", "type": "file", "external-contents": "%s/.runtime/empty.modulemap" } ] }\n' "$DUP" "$(pwd)" > .runtime/swift-overlay.yaml
+  EXTRA="-vfsoverlay .runtime/swift-overlay.yaml -Xcc -ivfsoverlay -Xcc .runtime/swift-overlay.yaml"
+fi
+# shellcheck disable=SC2086
+swiftc -swift-version 5 -O $EXTRA native/ava-calendar.swift -o "$OUT.new" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker native/ava-calendar.plist 2>.runtime/calendar-helper-build.log || { echo "The calendar helper did not build; see .runtime/calendar-helper-build.log"; rm -f "$OUT.new"; exit 1; }
+[ "$(echo '{"do":"version"}' | "$OUT.new")" = '{"version":1}' ] || { echo "The calendar helper built but does not answer; not installed."; rm -f "$OUT.new"; exit 1; }
+mv "$OUT.new" "$OUT"
+echo "Built $OUT"

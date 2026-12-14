@@ -1,0 +1,162 @@
+<title>Open Board</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* Layout: one column of sections, each a ruled list of rows; a row is a tick, its words, and a quiet menu. */
+:root{
+  --bg:#f6f7f9; --surface:#ffffff; --fg:#1b2230; --muted:#606b7b; --rule:#e1e5eb;
+  --accent:#2c5fd6; --accent-soft:#e8eefc; --warn:#8a5a00; --warn-soft:#fbf0d9; --ok:#1f6f43; --ok-soft:#e2f3ea;
+  --display:"Space Grotesk",system-ui,sans-serif; --body:"Inter",system-ui,sans-serif;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#11141a; --surface:#191d25; --fg:#e7eaf0; --muted:#98a2b2; --rule:#2a303b;
+  --accent:#8fb0ff; --accent-soft:#1d2940; --warn:#f0c36a; --warn-soft:#3a2e12; --ok:#7fd3a3; --ok-soft:#173024; color-scheme:dark } }
+:root[data-theme="dark"]{
+  --bg:#11141a; --surface:#191d25; --fg:#e7eaf0; --muted:#98a2b2; --rule:#2a303b;
+  --accent:#8fb0ff; --accent-soft:#1d2940; --warn:#f0c36a; --warn-soft:#3a2e12; --ok:#7fd3a3; --ok-soft:#173024; color-scheme:dark }
+body{background:var(--bg);color:var(--fg);font-family:var(--body);font-size:16px;line-height:1.45}
+.wrap{max-width:42rem;margin:0 auto;padding-block:1.5rem 4rem;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:1.5rem}
+header{display:flex;flex-direction:column;gap:.25rem}
+h1{font-family:var(--display);font-size:1.6rem;margin:0}
+.sub{color:var(--muted);font-size:.9rem;margin:0}
+.banner{border-radius:8px;padding:.6rem .8rem;font-size:.9rem;background:var(--warn-soft);color:var(--warn)}
+section{display:flex;flex-direction:column;gap:.35rem}
+h2{font-family:var(--display);font-size:1.05rem;margin:0;display:flex;gap:.5rem;align-items:baseline}
+h2 .count{font-family:var(--body);font-size:.8rem;color:var(--muted);font-weight:500;font-variant-numeric:tabular-nums}
+.hint{color:var(--muted);font-size:.85rem;margin:0}
+ul{list-style:none;margin:0;padding:0;background:var(--surface);border:1px solid var(--rule);border-radius:10px}
+li{display:grid;grid-template-columns:auto 1fr auto;gap:.2rem .7rem;align-items:start;padding:.65rem .8rem;border-top:1px solid var(--rule)}
+li:first-child{border-top:0}
+li.pending{background:var(--accent-soft)}
+li.done .title{text-decoration:line-through;color:var(--muted)}
+.tick{appearance:none;width:1.25rem;height:1.25rem;margin:.1rem 0 0;border:1.5px solid var(--muted);border-radius:50%;background:transparent;cursor:pointer;display:grid;place-items:center}
+.tick:checked{background:var(--ok);border-color:var(--ok)}
+.tick:checked::after{content:"";width:.35rem;height:.6rem;border:solid var(--surface);border-width:0 2px 2px 0;transform:rotate(45deg) translateY(-1px)}
+.tick:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.dot{width:1.25rem;height:1.25rem;display:grid;place-items:center;color:var(--muted)}
+.words{min-width:0;display:flex;flex-direction:column;gap:.15rem}
+.title{overflow-wrap:anywhere}
+.detail{color:var(--muted);font-size:.88rem;overflow-wrap:anywhere}
+.meta{color:var(--muted);font-size:.78rem}
+.src{color:var(--warn)}
+.state{font-size:.78rem;color:var(--accent);font-weight:500}
+.acts{display:flex;gap:.25rem;flex-wrap:wrap;justify-content:flex-end}
+button{font:inherit;font-size:.8rem;border:1px solid var(--rule);background:var(--surface);color:var(--fg);border-radius:6px;padding:.25rem .5rem;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--surface)}
+button.quiet{border-color:transparent;color:var(--muted)}
+.answer,.add{grid-column:2 / -1;display:flex;gap:.4rem;margin-top:.3rem}
+textarea,input[type=text]{font:inherit;flex:1;min-width:0;border:1px solid var(--rule);border-radius:6px;padding:.4rem .5rem;background:var(--bg);color:var(--fg)}
+textarea{min-height:2.4rem;resize:vertical}
+.empty{color:var(--muted);font-size:.9rem;padding:.65rem .8rem;background:var(--surface);border:1px dashed var(--rule);border-radius:10px}
+footer{color:var(--muted);font-size:.82rem}
+@media (max-width:30rem){ li{grid-template-columns:auto 1fr} .acts{grid-column:2;justify-content:flex-start} }
+</style>
+<div class="wrap">
+  <header>
+    <h1>Open Board</h1>
+    <p class="sub" id="updated">Loading what is open…</p>
+  </header>
+  <div class="banner" id="banner" hidden></div>
+  <div id="sections"></div>
+  <footer id="foot">Ticks, edits and answers wait here until your assistant next reads the board. To have them picked up at once, tell it "read the board".</footer>
+</div>
+<script>
+// Everything shown comes from two places in this page's own store: "board/state" (written by the
+// assistant: what is open) and "inbox" (written here: what you ticked, changed or answered, for
+// the assistant to pick up). Every value is put on the page as text, never as markup.
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var state = null, inbox = {}, db = null, loaded = false;
+  var el = function (tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined && text !== null) n.textContent = String(text); return n; };
+  var banner = function (text) { $("banner").hidden = !text; $("banner").textContent = text || ""; };
+
+  function pendingFor(key) { var out = []; for (var id in inbox) if (inbox[id].key === key) out.push({ id: id, a: inbox[id] }); return out; }
+  var SAID = { done: "Marked done", remove: "To be removed", snooze: "To be moved", edit: "To be changed", answer: "Your answer is waiting", undo: "To be undone", add: "To be added" };
+
+  function send(key, action, value, title) {
+    if (!db) return banner("This page cannot save changes right now. Tell your assistant directly.");
+    var id = "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    var doc = { key: String(key), action: action, title: String(title || "").slice(0, 300), at: new Date().toISOString() };
+    if (value !== undefined) doc.value = String(value).slice(0, 4000);
+    inbox[id] = doc; render();
+    db.doc("inbox/" + id).set(doc).catch(function (e) { delete inbox[id]; render(); banner("That did not save (" + ((e && e.message) || "no reason given") + "). Tell your assistant directly."); });
+  }
+  function takeBack(id) {
+    var kept = inbox[id]; delete inbox[id]; render();
+    if (db) db.doc("inbox/" + id).delete().catch(function () { inbox[id] = kept; render(); });
+  }
+
+  function rowNode(sec, row) {
+    var waiting = pendingFor(row.key), can = row.can || [], li = el("li");
+    var doneNow = waiting.some(function (p) { return p.a.action === "done"; });
+    if (waiting.length) li.classList.add("pending");
+    if (doneNow) li.classList.add("done");
+    if (can.indexOf("done") >= 0) {
+      var tick = el("input", "tick"); tick.type = "checkbox"; tick.id = "t-" + row.key; tick.checked = doneNow; tick.setAttribute("aria-label", "Done: " + row.title);
+      tick.addEventListener("change", function () { if (tick.checked) send(row.key, "done", undefined, row.title); else waiting.forEach(function (p) { if (p.a.action === "done") takeBack(p.id); }); });
+      li.appendChild(tick);
+    } else li.appendChild(el("span", "dot", "•"));
+    var words = el("div", "words");
+    words.appendChild(el("div", "title", row.title));
+    if (row.detail) words.appendChild(el("div", "detail", row.detail));
+    var meta = [row.when, row.meta].filter(Boolean).join(" · ");
+    if (meta || row.outside) { var m = el("div", "meta", meta); if (row.outside) m.appendChild(el("span", "src", (meta ? " · " : "") + "set from something read, not from you")); words.appendChild(m); }
+    waiting.forEach(function (p) {
+      var s = el("div", "state", (SAID[p.a.action] || "Waiting") + (p.a.value ? ": " + p.a.value : "") + " ");
+      var undo = el("button", "quiet", "Take back"); undo.addEventListener("click", function () { takeBack(p.id); }); s.appendChild(undo); words.appendChild(s);
+    });
+    li.appendChild(words);
+    var acts = el("div", "acts");
+    var act = function (label, fn, cls) { var b = el("button", cls || "", label); b.addEventListener("click", fn); acts.appendChild(b); };
+    if (can.indexOf("snooze") >= 0) { act("Tomorrow", function () { send(row.key, "snooze", "tomorrow", row.title); }); act("Next week", function () { send(row.key, "snooze", "next week", row.title); }); }
+    if (can.indexOf("edit") >= 0) act("Edit", function () { openBox(li, row, "edit", row.title, "Save"); });
+    if (can.indexOf("undo") >= 0) act("Undo", function () { send(row.key, "undo", undefined, row.title); });
+    if (can.indexOf("remove") >= 0) act("Remove", function () { send(row.key, "remove", undefined, row.title); }, "quiet");
+    li.appendChild(acts);
+    if (can.indexOf("answer") >= 0 && !waiting.length) openBox(li, row, "answer", "", "Send");
+    return li;
+  }
+  function openBox(li, row, action, start, label) {
+    if (li.querySelector(".answer")) return;
+    var box = el("div", "answer"), ta = el("textarea"); ta.id = "b-" + action + "-" + row.key; ta.value = start; ta.setAttribute("aria-label", action === "answer" ? "Your answer" : "New wording");
+    if (action === "answer") ta.placeholder = "Type your answer";
+    var go = el("button", "primary", label);
+    go.addEventListener("click", function () { var v = ta.value.trim(); if (!v || (action === "edit" && v === row.title)) return; send(row.key, action, v, row.title); });
+    box.appendChild(ta); box.appendChild(go); li.appendChild(box);
+    if (action === "edit") ta.focus();
+  }
+
+  function render() {
+    var root = $("sections");
+    // A field being typed in is never rebuilt under the person typing.
+    var active = document.activeElement; if (active && root.contains(active) && (active.tagName === "TEXTAREA" || active.tagName === "INPUT") && active.type !== "checkbox" && active.value) return;
+    root.textContent = "";
+    if (!state) { if (loaded) root.appendChild(el("div", "empty", "Nothing has been put on the board yet. Ask your assistant for the board and it fills in here.")); return; }
+    $("updated").textContent = "As of " + (state.updatedText || state.updated || "an unknown time") + (state.note ? ". " + state.note : "");
+    (state.sections || []).forEach(function (sec) {
+      var rows = sec.rows || [], s = el("section"), h = el("h2", "", sec.title); h.appendChild(el("span", "count", String(rows.length))); s.appendChild(h);
+      if (sec.hint) s.appendChild(el("p", "hint", sec.hint));
+      if (rows.length) { var ul = el("ul"); rows.forEach(function (r) { ul.appendChild(rowNode(sec, r)); }); s.appendChild(ul); }
+      else s.appendChild(el("div", "empty", sec.empty || "Nothing here."));
+      if (sec.add) {
+        var add = el("div", "add"), inp = el("input"); inp.type = "text"; inp.id = "add-" + sec.id; inp.placeholder = sec.add; inp.setAttribute("aria-label", sec.add);
+        var b = el("button", "primary", "Add"), go = function () { var v = inp.value.trim(); if (!v) return; inp.value = ""; send("new:" + sec.id, "add", v, v); };
+        b.addEventListener("click", go); inp.addEventListener("keydown", function (e) { if (e.key === "Enter") go(); });
+        add.appendChild(inp); add.appendChild(b); s.appendChild(add);
+        pendingFor("new:" + sec.id).forEach(function (p) { var w = el("div", "state", "To be added: " + (p.a.value || "") + " "); var u = el("button", "quiet", "Take back"); u.addEventListener("click", function () { takeBack(p.id); }); w.appendChild(u); s.appendChild(w); });
+      }
+      root.appendChild(s);
+    });
+  }
+
+  render();
+  var use = window.claude && window.claude.use ? window.claude.use("db") : Promise.resolve(null);
+  var slow = setTimeout(function () { if (!loaded) { loaded = true; banner("The board's contents have not arrived. Check that you are signed in to claude.ai, or ask your assistant for a fresh board."); render(); } }, 10000);
+  use.then(function (got) {
+    db = got;
+    if (!db) { loaded = true; clearTimeout(slow); banner("This page can only be read here: sign in to claude.ai to tick things off."); return render(); }
+    db.doc("board/state").onSnapshot(function (snap) { clearTimeout(slow); loaded = true; state = snap.exists ? snap.data() : null; banner(""); render(); }, function (e) { clearTimeout(slow); loaded = true; banner("The board could not be loaded (" + ((e && e.message) || "no reason given") + ")."); render(); });
+    db.collection("inbox").onSnapshot(function (snap) { var next = {}; snap.docs.forEach(function (d) { var v = d.data(); if (v) next[d.id] = v; }); inbox = next; render(); }, function () {});
+  });
+})();
+</script>

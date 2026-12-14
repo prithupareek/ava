@@ -1,0 +1,8 @@
+#!/bin/sh
+# Runs a TypeScript entry point with the Apple Silicon build of Node when one has been set up
+# in .runtime (npm run native-setup), and with whatever "node" is otherwise. On an Apple
+# Silicon Mac whose own Node is the Intel build, speech runs two to four times faster this way.
+cd "$(dirname "$0")/.." || exit 1
+NODE=.runtime/node/bin/node
+[ -x "$NODE" ] || NODE=node
+exec "$NODE" node_modules/tsx/dist/cli.mjs "$@"

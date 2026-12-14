@@ -1,0 +1,48 @@
+#!/bin/sh
+# Start the assistant (with its tunnel and WhatsApp bridge, as npm start does) when you log in
+# to this Mac, and start it again if it ever stops.
+#   npm run autostart          turn it on (and start it now)
+#   npm run autostart -- off   turn it off
+# It runs under your own account, exactly as `npm start` does. Output goes to data/logs.
+set -e
+cd "$(dirname "$0")/.."
+ROOT="$(pwd)"
+LABEL="com.personal-assistant.$(basename "$ROOT")"
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+[ "$(uname)" = "Darwin" ] || { echo "This is for macOS."; exit 1; }
+
+launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+if [ "$1" = "off" ]; then
+  rm -f "$PLIST"
+  echo "Off. The assistant will no longer start on its own; use npm start."
+  exit 0
+fi
+
+mkdir -p "$HOME/Library/LaunchAgents" data/logs
+# What the terminal would have shown is kept in this file, so it is made here, readable by the
+# owner only, before launchd can make it readable by everyone.
+(umask 077; : >> data/logs/launchd.log)
+chmod 600 data/logs/launchd.log
+cat > "$PLIST" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>WorkingDirectory</key><string>$ROOT</string>
+  <key>ProgramArguments</key><array><string>$ROOT/bin/start</string></array>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>$PATH</string><key>HOME</key><string>$HOME</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>20</integer>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>StandardOutPath</key><string>$ROOT/data/logs/launchd.log</string>
+  <key>StandardErrorPath</key><string>$ROOT/data/logs/launchd.log</string>
+</dict></plist>
+PLIST
+chmod 600 "$PLIST"
+launchctl bootstrap "gui/$(id -u)" "$PLIST"
+echo "On. The assistant is starting now and will start whenever you log in."
+echo "If you had it running in a terminal with npm start, stop that one (Ctrl+C): two copies would both answer you."
+echo "Contacts, Messages and Calendar need Full Disk Access for: $ROOT/.runtime/node/bin/node (or your node) in System Settings > Privacy & Security."
+echo "After a change to its code or settings: npm run restart"
+echo "Turn off with: npm run autostart -- off"

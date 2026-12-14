@@ -1,0 +1,50 @@
+#!/bin/sh
+# Sets the assistant up to run natively on an Apple Silicon Mac whose installed Node is the
+# Intel build (so everything, speech above all, runs under emulation). Downloads the official
+# Apple Silicon build of Node into .runtime/ inside this folder, checks it against the
+# published checksum, and adds the Apple Silicon builds of the packages that contain
+# compiled code (the speech library, the TypeScript runner, and Claude Code itself). Nothing outside this folder is touched. To undo it, delete .runtime.
+set -e
+cd "$(dirname "$0")/.."
+[ "$(uname -s)" = "Darwin" ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ] || { echo "This is not an Apple Silicon Mac; nothing to do."; exit 0; }
+if [ "$(node -p process.arch 2>/dev/null)" = "arm64" ]; then echo "Your Node is already the Apple Silicon build; nothing to do."; exit 0; fi
+
+# One exact version, and the fingerprint of its download written here, not fetched from the same
+# place as the download: whatever arrives has to be this file. To move to a newer Node, change
+# both lines together (the fingerprint is in SHASUMS256.txt beside the download).
+NODE_VERSION=v24.22.3
+WANT=ff6e17d4874b76d272212b908cc020d6e815fba5a6c7eaaa06add725840307fd
+BASE=https://nodejs.org/dist/$NODE_VERSION
+FILE=node-$NODE_VERSION-darwin-arm64.tar.gz
+echo "Downloading $FILE ..."
+mkdir -p .runtime
+curl -fsSL -o ".runtime/$FILE" "$BASE/$FILE"
+GOT=$(shasum -a 256 ".runtime/$FILE" | cut -d' ' -f1)
+[ "$WANT" = "$GOT" ] || { echo "The download does not match the fingerprint this script expects for Node $NODE_VERSION; stopping."; rm -f ".runtime/$FILE"; exit 1; }
+rm -rf .runtime/node
+tar xzf ".runtime/$FILE" -C .runtime
+mv ".runtime/${FILE%.tar.gz}" .runtime/node
+rm -f ".runtime/$FILE"
+
+# Every installed package that carries Intel-only compiled code gets its Apple Silicon twin
+# at the same version. The Intel builds stay too, so tests and tools run with the installed
+# Node keep working.
+TWINS=$(node -e '
+  const fs = require("fs"), path = require("path");
+  const out = [];
+  const look = (dir, scope) => {
+    for (const name of fs.readdirSync(dir)) {
+      if (name.startsWith("@") && !scope) look(path.join(dir, name), name);
+      else if (name.endsWith("darwin-x64")) {
+        const version = require(path.resolve(dir, name, "package.json")).version;
+        out.push((scope ? scope + "/" : "") + name.replace(/darwin-x64$/, "darwin-arm64") + "@" + version);
+      }
+    }
+  };
+  look("node_modules");
+  console.log(out.join(" "));
+')
+echo "Adding the Apple Silicon builds of: $TWINS"
+# shellcheck disable=SC2086
+npm install --no-save --force --no-audit --no-fund $TWINS >/dev/null 2>&1
+.runtime/node/bin/node -e "require('sherpa-onnx-node'); require('esbuild'); if (!require('fs').existsSync('node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64')) { console.error('The Apple Silicon build of the Claude Agent SDK did not install.'); process.exit(1) } console.log('Ready: the assistant will now run on Node ' + process.version + ' (' + process.arch + ').')"

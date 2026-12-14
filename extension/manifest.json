@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Assistant bridge",
+  "description": "Lets your personal assistant browse the web in tabs it opens itself, in this Chrome profile.",
+  "version": "0.9.0",
+  "permissions": [
+    "tabs",
+    "scripting",
+    "storage",
+    "alarms",
+    "webRequest",
+    "webNavigation",
+    "declarativeNetRequest"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  }
+}

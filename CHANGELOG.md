@@ -1,0 +1,137 @@
+# Changelog
+
+What changed in each release, in plain terms. The format follows
+[Keep a Changelog](https://keepachangelog.com), and version numbers follow the rules in
+[docs/releasing.md](docs/releasing.md). The project is in beta: a release may change behaviour
+in ways worth reading about before you take it.
+
+Each release ends with what in it has **not been tried for real**. Most of this project is
+tested against stand-ins (a scripted model, a stand-in for the Mail app, for a phone line),
+because the real things belong to one person. Those notes say where the first real use is
+still ahead.
+
+## [Unreleased]
+
+## [2.1.2] - 2026-12-13
+
+The first public release. The history before it was not published.
+
+### Changed
+- The project is open source, under the MIT licence.
+- The review routine runs weekly, not nightly (`docs/weekly-review.md`).
+- Every example in the code, tests and documents uses invented names and subjects.
+
+### Removed
+- `HANDOFF.md`, the maintainer's working notes for one installation. They are kept on that
+  machine, outside the repository.
+
+### Fixed
+- Times on approval cards are shown in your time zone even when the machine is set to another.
+
+## 2.1.1 - 2026-12-13
+
+### Added
+- **Nothing is lost in a crash.** A message of yours, a reminder that has come due and a
+  batch of mail being read are each written down when work on them begins. If the assistant
+  stops in the middle (a crash, a power cut), they are picked up again when it starts: a
+  recent message is answered, an old one is reported as missed, a reminder is sent late
+  rather than never, and the mail is read again.
+- The assistant says which version it is when it starts.
+- `CHANGELOG.md`, and a check of every push (type check and tests).
+- `CLAUDE.md`, a short note for a coding agent working in the repository.
+
+### Changed
+- The documentation is reorganised for someone meeting the project for the first time: a
+  short README, and the set-up guide, the tour, running it, the security design and the code
+  layout as separate documents under `docs/`.
+- A connected service whose "read" fetches from the open web asks first once text from
+  outside has been read. Reading your own mail, calendar, messages and files still never asks.
+- The security document describes the rules as they have been since 2.1.0.
+
+### Removed
+- Two long planning documents from before 2.0.
+
+### Not tried for real
+- Recovery after a real crash. It is tested against the records, not by killing the process.
+
+## 2.1.0 - 2026-12-13
+
+A large release, approved by the owner in one go. It reverses an earlier rule: until now
+almost everything done after reading a message asked for approval.
+
+### Changed
+- **Approvals are for what leaves your hands.** A card is raised for sending to another
+  person, calling anyone but you, spending or committing you, giving your details to a third
+  party, deleting, changing what other people see, and for saving a memory, a skill or a
+  routine while text from outside is in view. Reminders, to-dos, notes, waits, drafts, your
+  own calendar when nobody else is on the event, marking mail read, and every look-up of your
+  own things need no card.
+- **Cards read as sentences.** One sentence saying what will happen, lines written by the
+  program about what a yes covers (who a message really goes to, that it is a group, that an
+  event has guests or repeats), the exact words, and everything else folded underneath.
+- **One shape for things kept for later.** Reminders, routines, waiting on someone, and
+  to-dos: one list of all of them, and one way to close any of them, including a reminder
+  that has already gone off.
+- **WhatsApp is read from the assistant's own index** of the message store: one conversation
+  per person whichever of WhatsApp's two ids a message came under, and names only from your
+  contacts. An unknown number is called that, never guessed at.
+- Fewer and shorter messages: one line when several approved things finish, a follow-up
+  within 45 minutes makes no sound, replies of three short lines unless more was asked for.
+- On calls: questions about places start a maps task instead of guessing; a run-through
+  carries on without being prompted; a card that needs a tap says so.
+- One design for every page it sends. A few lines are sent as a message, not a page.
+
+### Added
+- **The board**: one page with everything open, where you can tick things off, put them off,
+  edit them, add a to-do and answer the assistant's questions.
+- **Who is waiting on you**, worked out from your texts, WhatsApp and email each time.
+- Changing and deleting events in the Mac's Calendar app, through a small native helper.
+- A fingerprint of every answered card in the record.
+
+### Removed
+- The second model that could wave some actions through without a card. What asks is now a
+  fixed rule in code.
+- Seven tools for listing and closing reminders, waits and alerts, replaced by one of each.
+
+### Fixed
+- A card stayed live after its action had been done another way.
+- A wait on an email only counted a reply from the first person it went to.
+- A reminder about a purchase or an account now warns, when it arrives, to go to that
+  service's own site and never to a link in a message.
+- The fake-label cleaner missed look-alike letters and coded brackets, and altered ordinary
+  quoted words in French and Russian and joined characters in Hindi, Persian and emoji.
+- A "limit reached" pause could hold for a day; it now ends when the model answers again.
+- Logs were readable by other accounts on the Mac, and kept what was said on calls
+  indefinitely. They are private, and call speech is removed after two days.
+
+### Not tried for real
+- The patched WhatsApp helper (it takes effect when `npm start` is next run).
+- The calendar helper against a real calendar. Its first use makes macOS ask for access.
+- Every change to calls, the new cards in Telegram, and Mail-app sending.
+- Verified for real: the board's page and its store.
+
+## 2.0.1 - 2026-12-07
+
+Work between 2.0.0 and 2.1.0, most of it one night's build of 37 items from the nightly
+reviews. It was never given a number at the time; the tag marks where it ended.
+
+### Added
+- Meeting notes pulled from Granola every half hour and used by the regular look at mail.
+- Reminders set without a card from something read, labelled with where they came from.
+- A restart that waits while the assistant is busy, and marks a card lost in one.
+- Calls: drafts written by the main model; a line that cuts at ten minutes is handled.
+
+### Changed
+- A spoken yes covers only what was said aloud. Calendar cards say what will happen in
+  sentences. What is open comes from the records, not from memory.
+
+## 2.0.0 - 2026-12-02
+
+The first release with a number. Everything before it was built between 2026-11-12 and
+2026-12-01: the assistant on Telegram and the phone, memory, reminders and watches, the
+permission gate, web tasks through a Chrome extension, signing in without a model ever
+seeing a password, speech on the Mac, connected services through Composio and MCP, the
+Mac's own apps, pages as Claude artifacts, and a regular review routine.
+
+[Unreleased]: https://github.com/prithupareek/ava/compare/v2.1.2...HEAD
+[2.1.2]: https://github.com/prithupareek/ava/releases/tag/v2.1.2

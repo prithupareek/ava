@@ -1,0 +1,52 @@
+#!/bin/sh
+# One-time setup for signing in to websites from your phone.
+#
+# The assistant has a private page where you type a website's password, or a code a website
+# sent you. Only your own devices can open it: this Mac and your phone are joined by Tailscale,
+# a private network, and the page exists only inside it. This script joins the Mac.
+#
+#   npm run phone-setup          join this Mac to your Tailscale account and publish the page
+#   npm run phone-setup -- off   take the Mac out of your Tailscale account again
+#
+# The assistant must be running (npm start), because that is what runs Tailscale.
+set -e
+cd "$(dirname "$0")/.."
+DATA="$(grep -E '^DATA_DIR=' .env 2>/dev/null | head -1 | cut -d= -f2-)"
+DATA="${DATA:-data}"
+SOCK="$(grep -E '^TAILSCALE_SOCKET=' .env 2>/dev/null | head -1 | cut -d= -f2-)"
+SOCK="${SOCK:-$DATA/tailscale/tailscaled.sock}"
+BIN="$(grep -E '^TAILSCALE_BIN=' .env 2>/dev/null | head -1 | cut -d= -f2-)"
+BIN="${BIN:-/usr/local/opt/tailscale/bin/tailscale}"
+[ -x "$BIN" ] || BIN="$(command -v tailscale || true)"
+[ -n "$BIN" ] || { echo "Tailscale is not installed. Run: brew install tailscale"; exit 1; }
+ts() { "$BIN" --socket "$SOCK" "$@"; }
+
+[ -S "$SOCK" ] || { echo "Tailscale is not running. Start the assistant first (npm start), then run this again."; exit 1; }
+
+if [ "$1" = "off" ]; then
+  ts serve reset 2>/dev/null || true
+  ts logout
+  echo "This Mac is out of your Tailscale account. The sign-in page can no longer be reached from your phone."
+  exit 0
+fi
+
+NAME="$(grep -E '^ASSISTANT_NAME=' .env 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"' | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')"
+echo "Step 1. Joining this Mac to your Tailscale account."
+echo "If a web address is printed below, open it, sign in (or make a free account), and approve this Mac."
+echo
+# No routes, no DNS changes, no remote login: this Mac only offers one page to your own devices.
+ts up --hostname="${NAME:-assistant}-mac" --accept-dns=false --accept-routes=false --ssh=false
+echo
+echo "Step 2. Publishing the sign-in page inside your private network (not on the internet)."
+echo "If Tailscale says HTTPS has to be switched on for your account, open the address it gives, switch it on, and run this again."
+echo
+ABS="$(cd "$DATA" && pwd)/phone.sock"
+ts serve --bg --https=8443 "unix:$ABS"
+echo
+URL="https://$(ts status --json | sed -n 's/.*"DNSName": *"\([^"]*\)\.".*/\1/p' | head -1):8443"
+echo "Done. Your private sign-in page is:"
+echo "  $URL"
+echo
+echo "Step 3, on your phone: install the Tailscale app, sign in with the same account, and switch it on."
+echo "Then open the address above on the phone. It should say the assistant can see your phone."
+echo "Then stop npm start (Ctrl+C) and run it again: phone calls will come in through Tailscale too, at an address that no longer changes."

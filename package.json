@@ -1,0 +1,55 @@
+{
+  "name": "personal-assistant",
+  "version": "2.1.2",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "bin/start",
+    "restart": "bin/start restart",
+    "phone-setup": "bin/phone-setup",
+    "ava": "bin/run src/index.ts",
+    "chat": "bin/run src/cli.ts",
+    "google-auth": "bin/run src/google-auth.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test --test-force-exit --test-timeout=60000 test/*.test.ts",
+    "browser-check": "bin/run src/browser-check.ts",
+    "voice-setup": "bin/run src/voice-setup.ts",
+    "autostart": "bin/autostart",
+    "talk": "bin/run src/talk.ts",
+    "replay": "bin/run src/replay.ts",
+    "share-setup": "bin/share-setup",
+    "report": "bin/run src/report.ts",
+    "mac-setup": "bin/run src/mac-setup.ts",
+    "calendar-helper": "bin/calendar-helper",
+    "granola-setup": "bin/run src/granola-setup.ts",
+    "native-setup": "bin/native-setup"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.322",
+    "@composio/core": "^0.29.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "croner": "^11.0.0",
+    "dotenv": "^18.0.10",
+    "google-auth-library": "^11.3.4",
+    "grammy": "^1.46.0",
+    "pdf-lib": "^1.17.1",
+    "sherpa-onnx-node": "1.13.8",
+    "twilio": "^6.3.0",
+    "ws": "^8.22.2"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/ws": "^8.18.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "description": "A personal assistant that runs on your own Mac: Telegram, phone calls, mail, calendar, messages and a real browser, on your Claude subscription.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/prithupareek/ava.git"
+  },
+  "license": "MIT"
+}
