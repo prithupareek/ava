@@ -6111,7 +6111,8 @@ test("version 2, start: a WhatsApp bridge that npm start did not start is pointe
     const busy = path.join(b.data, "busy.json");
     const say = (why: string[]) => fs.writeFileSync(busy, JSON.stringify({ at: Date.now(), why }));
     say(["an approval card is waiting for an answer"]);
-    const keep = setInterval(() => fs.existsSync(busy) && say(["an approval card is waiting for an answer"]), 500);
+    // Rewritten often: on a slow machine a gap between writes would make the file look stale, and a stale one is not believed.
+    const keep = setInterval(() => fs.existsSync(busy) && say(["an approval card is waiting for an answer"]), 150);
     const restart = spawn(process.execPath, ["bin/supervisor.mjs", "restart"], { cwd: path.resolve("."), env: { ...process.env, DATA_DIR: b.data, EXTENSION_PORT: String(await freePort()) }, stdio: ["ignore", "pipe", "pipe"] });
     let said = "";
     restart.stdout.on("data", (d) => (said += d));
