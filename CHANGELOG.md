@@ -12,6 +12,19 @@ still ahead.
 
 ## [Unreleased]
 
+### Added
+
+- **A text can go into a group.** `texts_send` could only reach one person, so a reply in a
+  group text was impossible. It now takes a group, named by its own name or by the people in
+  it, and sends into that existing conversation. The approval card names everyone in the group,
+  from Contacts and by code, and says that all of them see it; a group message is never taken
+  as a yes on the phone. Two groups that both fit are asked about, never guessed between.
+  `texts_recent` reads one group the same way, and a group with no name is now called by who is
+  in it instead of "group chat".
+
+Not tried for real: the send itself. The Messages app on one Mac was asked whether it knows
+group conversations by the ids used, and it does; no message was sent to a real group.
+
 ## [2.1.2] - 2026-12-13
 
 The first public release. The history before it was not published.

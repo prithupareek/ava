@@ -59,6 +59,11 @@ function osascript(args: string[], timeoutMs = 60_000): Promise<string> {
   });
 }
 
+type Runner = (args: string[], timeoutMs?: number) => Promise<string>;
+let sendScript: Runner = osascript;
+/** Tests stand in for the Messages app here, so no text is ever really sent by one. */
+export const setTextRunner = (fn?: Runner) => void (sendScript = fn ?? osascript);
+
 // ---- contacts --------------------------------------------------------------------------
 
 export interface Person {
@@ -248,6 +253,14 @@ function attachmentsOf(files: unknown): { marks: string; alone: string } | undef
 function readTexts(where: string, params: any[], limit: number, reactions = false): Text[] {
   const db = openReadOnly(chatDb());
   try {
+    // Most group texts have no name: such a one is called by who is in it, so it can be told from the next and asked for again.
+    const members = db.prepare("SELECT h.id FROM chat_handle_join chj JOIN handle h ON h.ROWID = chj.handle_id WHERE chj.chat_id = ?");
+    const labels = new Map<string, string>();
+    const unnamed = (chatId: unknown) => {
+      const key = String(chatId);
+      if (!labels.has(key)) labels.set(key, groupLabel("", (members.all(Number(chatId)) as any[]).map((r) => String(r.id))));
+      return labels.get(key)!;
+    };
     const stmt = db.prepare(`${MESSAGE_SQL} AND ${reactions ? "(m.associated_message_type = 0 OR m.associated_message_type BETWEEN 2000 AND 2005)" : "m.associated_message_type = 0"} ${where} ORDER BY m.date DESC LIMIT ?`);
     stmt.setReadBigInts(true);
     const target = db.prepare("SELECT m.text, m.attributedBody AS body, (SELECT COUNT(*) FROM message_attachment_join maj WHERE maj.message_id = m.ROWID) AS files FROM message m WHERE m.guid = ?");
@@ -271,7 +284,7 @@ function readTexts(where: string, params: any[], limit: number, reactions = fals
         at: fromAppleNs(r.date),
         fromMe: Number(r.mine) === 1,
         who: whois(other) ?? other,
-        chat: group ? String(r.chat_name || "group chat") : (whois(String(r.chat_ident ?? "")) ?? String(r.chat_ident ?? "")),
+        chat: group ? String(r.chat_name || unnamed(r.chat_id)) : (whois(String(r.chat_ident ?? "")) ?? String(r.chat_ident ?? "")),
         text,
         ...(kind ? { reaction: true } : {}),
       });
@@ -407,6 +420,86 @@ function chatClause(handles: string[]): { sql: string; params: string[] } {
   if (!keys.length) throw new ToolError("That contact has no phone number or email address to look up messages by.");
   const sql = keys.map((k) => (k.includes("@") ? "lower(h2.id) = ?" : "h2.id LIKE ?")).join(" OR ");
   return { sql: `AND c.style != 43 AND c.ROWID IN (SELECT chj.chat_id FROM chat_handle_join chj JOIN handle h2 ON h2.ROWID = chj.handle_id WHERE ${sql})`, params: keys.map((k) => (k.includes("@") ? k : `%${k}`)) };
+}
+
+// ---- group texts -----------------------------------------------------------------------
+
+const unique = <T,>(list: T[]) => [...new Set(list)];
+/** The people in a group text, by the names in Contacts (a number where there is none), each once. */
+const memberNames = (handles: string[]) => unique(handles.map((h) => whois(h) ?? h));
+const listed = (names: string[], most = 12) => (names.length > most ? [...names.slice(0, most), `${names.length - most} more`] : names).join(", ");
+/** What a group text is called: its own name, or who is in it. */
+function groupLabel(title: string, handles: string[]): string {
+  if (title.trim()) return title.trim();
+  const names = memberNames(handles);
+  return names.length ? `group with ${listed(names, 6)}` : "group chat";
+}
+
+export interface GroupText {
+  /** The id Messages knows the conversation by; a message is sent to this, never to a name. */
+  guid: string;
+  /** Its own name, or empty: most have none. */
+  title: string;
+  label: string;
+  members: string[];
+  /** Every copy of the conversation in the database (one group can be kept once as iMessage and once as SMS). */
+  ids: number[];
+}
+
+/**
+ * The one group text a name or a list of people means. A group's own name is tried first, then
+ * the people: every one of them has to be in it, and a group of exactly those people wins over a
+ * larger one. Two different groups that both fit are never guessed between.
+ */
+export function groupFor(spec: string): GroupText {
+  const want = spec.trim().toLowerCase();
+  if (!want) throw new ToolError("Say which group: its name, or the names of the people in it.");
+  const db = openReadOnly(chatDb());
+  let all: Array<{ id: number; guid: string; title: string; handles: string[]; last: number }>;
+  try {
+    const stmt = db.prepare(`SELECT c.ROWID AS id, c.guid, c.display_name AS title,
+        (SELECT group_concat(h.id, char(10)) FROM chat_handle_join chj JOIN handle h ON h.ROWID = chj.handle_id WHERE chj.chat_id = c.ROWID) AS handles,
+        (SELECT MAX(j.message_date) FROM chat_message_join j WHERE j.chat_id = c.ROWID) AS last
+      FROM chat c WHERE c.style = 43`);
+    stmt.setReadBigInts(true);
+    all = (stmt.all() as any[])
+      .filter((r) => r.last !== null && r.guid)
+      .map((r) => ({ id: Number(r.id), guid: String(r.guid), title: String(r.title ?? "").trim(), handles: String(r.handles ?? "").split("\n").filter(Boolean), last: fromAppleNs(r.last) }))
+      .sort((a, b) => b.last - a.last);
+  } catch (e) {
+    if (e instanceof ToolError) throw e;
+    throw new ToolError(/authorization|permission|not permitted/i.test((e as Error).message) ? NEEDS_DISK_ACCESS : `Could not read Messages: ${(e as Error).message}`);
+  } finally {
+    db.close();
+  }
+  let hits = all.filter((g) => g.title.toLowerCase() === want);
+  if (!hits.length) hits = all.filter((g) => g.title && g.title.toLowerCase().includes(want));
+  if (!hits.length) {
+    const people = spec.split(/\s*(?:,|;|&|\band\b)\s*/i).map((n) => n.trim()).filter(Boolean).map((n) => {
+      try {
+        return handlesFor(n).handles.map(handleKey).filter(Boolean);
+      } catch {
+        return undefined;
+      }
+    });
+    if (people.length && people.every((k) => k?.length)) {
+      const keysOf = (g: (typeof all)[number]) => g.handles.map(handleKey);
+      const withAll = all.filter((g) => people.every((keys) => keysOf(g).some((k) => keys!.includes(k))));
+      // Nobody in it but the people named: every handle in the chat is one of theirs.
+      const only = withAll.filter((g) => keysOf(g).every((k) => people.some((keys) => keys!.includes(k))));
+      hits = only.length ? only : withAll;
+    }
+  }
+  if (!hits.length) throw new ToolError(`No group text matches "${spec}". Give the group's name, or the names of everyone in it separated by commas. texts_recent with no "with" shows recent conversations, groups included, by what they are called.`);
+  // One group kept twice (as iMessage and as SMS) is one group: the copy last written in is the one to use.
+  const same = (g: (typeof all)[number]) => `${g.title.toLowerCase()}|${unique(g.handles.map(handleKey)).sort().join(",")}`;
+  const kinds = unique(hits.map(same));
+  if (kinds.length > 1) {
+    const each = kinds.slice(0, 6).map((k) => hits.find((g) => same(g) === k)!).map((g) => `${g.title ? `"${g.title}" (${listed(memberNames(g.handles), 8)})` : listed(memberNames(g.handles), 8)}, last active ${formatTime(g.last)}`);
+    throw new ToolError(`More than one group text matches "${spec}":\n- ${each.join("\n- ")}\nAsk which one, then name it by everyone in it.`);
+  }
+  const top = hits[0];
+  return { guid: top.guid, title: top.title, label: groupLabel(top.title, top.handles), members: memberNames(top.handles), ids: hits.map((g) => g.id) };
 }
 
 // ---- pictures sent in texts ------------------------------------------------------------
@@ -653,13 +746,14 @@ export const macTools: ToolDef[] = [
   {
     name: "texts_recent",
     description:
-      "Read the user's recent text messages (iMessage and SMS) from the Messages app. With `with`, the conversation with that person (a contact's name, or a phone number); without it, the latest messages across every conversation, to see who has written. Newest last. A picture or file sent in a message shows as [photo], [video] or [file: name] (texts_photos opens the pictures), and a tapback shows as a line like \"Arun reacted 👍 to: ...\".",
+      "Read the user's recent text messages (iMessage and SMS) from the Messages app. With `with`, the one-to-one conversation with that person (a contact's name, or a phone number); with `group`, one group text (its name, or the names of everyone in it separated by commas); with neither, the latest messages across every conversation, groups included, to see who has written. Newest last. A picture or file sent in a message shows as [photo], [video] or [file: name] (texts_photos opens the pictures), and a tapback shows as a line like \"Arun reacted 👍 to: ...\".",
     risk: "read",
     available: () => on("messages"),
     input_schema: {
       type: "object",
       properties: {
         with: { type: "string", description: "A contact's name or a phone number. Leave out for all conversations." },
+        group: { type: "string", description: "A group text instead of one person: the group's name, or the names of everyone in it separated by commas." },
         limit: { type: "integer", description: "How many messages, at most 100. Default 25." },
         since: { type: "string", description: "Only messages after this ISO 8601 date-time." },
       },
@@ -668,6 +762,12 @@ export const macTools: ToolDef[] = [
       const limit = Math.min(100, Math.max(1, Number(input.limit) || 25));
       const since = input.since ? [toAppleNs(parseWhen(input.since, "since"))] : [];
       const sinceSql = since.length ? "AND m.date > ?" : "";
+      if (typeof input.group === "string" && input.group.trim()) {
+        const g = groupFor(input.group);
+        const rows = readTexts(`AND c.ROWID IN (${g.ids.join(",")}) ${sinceSql}`, since, limit, true);
+        const what = `the group ${g.title ? `"${g.title}"` : ""} (${listed(g.members)})`.replace("  ", " ");
+        return rows.length ? `Texts in ${what}:\n${renderTexts(rows, false)}` : `No texts in ${what}${since.length ? " in that time" : ""}.`;
+      }
       if (typeof input.with === "string" && input.with.trim()) {
         const person = handlesFor(input.with.trim());
         const c = chatClause(person.handles);
@@ -743,17 +843,40 @@ export const macTools: ToolDef[] = [
   {
     name: "texts_send",
     description:
-      "Send a text message (iMessage, or SMS through the user's iPhone) from the user's own number to one person. `to` is a contact's name or a phone number. The user is shown the resolved recipient and the exact words, and must approve every message.",
+      "Send a text message (iMessage, or SMS through the user's iPhone) from the user's own number, to one person or into a group text. For one person, `to` is a contact's name or a phone number. For a group text that already exists, leave `to` out and give `group`: the group's name, or the names of everyone in it separated by commas; the message goes into that conversation and everyone in it sees it. Give one or the other, never both. The user is shown who it goes to and the exact words, and must approve every message.",
     // A text to the owner's own number is a note to self; it is delivered in the chat instead.
     risk: (i) => (isOwner(String(i?.to ?? "")) ? "safe" : "redline"),
     available: () => on("messages"),
     describe: (i) => {
+      if (typeof i.group === "string" && i.group.trim()) {
+        // Who is in it is read from Messages and Contacts by code: the card never takes the group's make-up from the assistant.
+        const g = groupFor(i.group);
+        return `Text the group ${g.title ? `"${g.title}" (${listed(g.members)})` : `with ${listed(g.members)}`}: everyone in it sees it.\n\n${i.text}`;
+      }
       const person = handlesFor(String(i.to ?? ""));
       return `Text ${person.name}${person.handles[0] && person.handles[0] !== person.name ? ` at ${person.handles[0]}` : ""}:\n\n${i.text}`;
     },
-    input_schema: { type: "object", properties: { to: { type: "string" }, text: { type: "string" } }, required: ["to", "text"] },
+    input_schema: {
+      type: "object",
+      properties: {
+        to: { type: "string", description: "One person: a contact's name or a phone number." },
+        group: { type: "string", description: "An existing group text instead of one person: its name, or the names of everyone in it separated by commas." },
+        text: { type: "string" },
+      },
+      required: ["text"],
+    },
     async run(input) {
       const text = requireString(input, "text");
+      const toGroup = typeof input.group === "string" && input.group.trim() ? input.group.trim() : "";
+      const toOne = typeof input.to === "string" && input.to.trim() ? input.to.trim() : "";
+      if (toGroup && toOne) throw new ToolError("Give `to` for one person or `group` for a group text, not both: they are different conversations.");
+      if (!toGroup && !toOne) throw new ToolError("Say who the text goes to: `to` for one person, or `group` for a group text.");
+      if (toGroup) {
+        const g = groupFor(toGroup);
+        // The conversation is addressed by the id Messages keeps for it, handed over as an argument like the words.
+        await sendScript(["-e", "on run argv", "-e", 'tell application "Messages"', "-e", "send (item 2 of argv) to chat id (item 1 of argv)", "-e", "end tell", "-e", "end run", "--", g.guid, text]);
+        return `Sent to the group ${g.title ? `"${g.title}" ` : ""}(${listed(g.members)}).`;
+      }
       if (isOwner(requireString(input, "to"))) {
         await notify(text);
         return "That is their own number, so it was sent to them here in the chat instead of as a text. Do not send it again.";
@@ -765,7 +888,7 @@ export const macTools: ToolDef[] = [
       // A recipient is an address or a number. Anything starting with a dash would be read by the command as one of its own options.
       if (!to || to.startsWith("-") || /\s/.test(to)) throw new ToolError(`"${handle}" is not a phone number or an address a text can go to.`);
       // The recipient and the words are handed over as arguments, never built into the script.
-      await osascript([
+      await sendScript([
         "-e", "on run argv",
         "-e", 'tell application "Messages"',
         "-e", "set theService to 1st account whose service type = iMessage",

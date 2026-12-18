@@ -275,7 +275,7 @@ the computer except what the model reads.
 | In `MAC_APPS` | What it adds | What macOS needs |
 |---|---|---|
 | `contacts` | Look people up by name, so "text Arun" finds the number | Full Disk Access for the terminal app |
-| `messages` | Read and search iMessage and SMS; send a text | Full Disk Access to read; a one-time question to let it control Messages to send |
+| `messages` | Read and search iMessage and SMS, group texts included; send a text to one person or into an existing group | Full Disk Access to read; a one-time question to let it control Messages to send |
 | `calendar` | Events from the Calendar app, iCloud included, with repeating events; add events | Full Disk Access to read; a one-time question to let it control Calendar to add an event |
 | `mail` | Search and read the Mail app (iCloud and any other account added there); write drafts, send and reply from those accounts; mark mail read | Full Disk Access to read; a one-time question to let it control Mail to write, send or mark read |
 

@@ -4201,6 +4201,104 @@ test("version 2, texts: photos and files show, tapbacks read as reactions, pictu
   }
 });
 
+test("texts: a message can go into a group text, found by its name or by who is in it, and the card names everyone in it", { skip: NEEDS_A_MAC }, async () => {
+  const mac = await import("../src/tools/mac");
+  const { DatabaseSync } = await import("node:sqlite");
+  const { spokenActionParts: parts } = await import("../src/text");
+  const home = fs.mkdtempSync(path.join(dir, "mac-groups-"));
+  const saved = { ...mac.macPaths };
+  const apps = config.macApps;
+  Object.assign(mac.macPaths, { contacts: path.join(home, "AddressBook"), messages: path.join(home, "chat.db"), attachments: path.join(home, "Attachments"), calendar: path.join(home, "none.sqlitedb") });
+  (config as any).macApps = ["contacts", "messages"];
+  const ran: string[][] = [];
+  mac.setTextRunner(async (args) => (ran.push(args), ""));
+  try {
+    fs.mkdirSync(mac.macPaths.contacts);
+    const book = new DatabaseSync(path.join(mac.macPaths.contacts, "AddressBook-v22.abcddb"));
+    book.exec(`CREATE TABLE ZABCDRECORD (Z_PK INTEGER PRIMARY KEY, ZFIRSTNAME TEXT, ZLASTNAME TEXT, ZNICKNAME TEXT, ZORGANIZATION TEXT);
+      CREATE TABLE ZABCDPHONENUMBER (ZOWNER INTEGER, ZFULLNUMBER TEXT);
+      CREATE TABLE ZABCDEMAILADDRESS (ZOWNER INTEGER, ZADDRESS TEXT);
+      INSERT INTO ZABCDRECORD VALUES (1, 'Arun', 'Shah', NULL, NULL), (2, 'Lena', 'Park', NULL, NULL), (3, 'Anya', 'Desai', NULL, NULL);
+      INSERT INTO ZABCDPHONENUMBER VALUES (1, '+1 (303) 555-0101'), (2, '+1 303 555 0202'), (3, '+1 303 555 0303');`);
+    book.close();
+    const ns = (ms: number) => BigInt(ms - Date.UTC(2001, 0, 1)) * 1_000_000n;
+    const t0 = Date.now() - 3600_000;
+    const chat = new DatabaseSync(mac.macPaths.messages);
+    // 1: Arun alone. 2 and 3: one named group, kept as iMessage and as SMS. 4: Arun and Lena, no name. 5: Arun, Lena and a number not in Contacts, no name. 6: a group nobody has written in.
+    chat.exec(`CREATE TABLE message (ROWID INTEGER PRIMARY KEY, guid TEXT, text TEXT, attributedBody BLOB, date INTEGER, is_from_me INTEGER, handle_id INTEGER, associated_message_type INTEGER DEFAULT 0, associated_message_guid TEXT, item_type INTEGER DEFAULT 0);
+      CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT);
+      CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, guid TEXT, chat_identifier TEXT, display_name TEXT, style INTEGER);
+      CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER, message_date INTEGER);
+      CREATE TABLE chat_handle_join (chat_id INTEGER, handle_id INTEGER);
+      CREATE TABLE attachment (ROWID INTEGER PRIMARY KEY, filename TEXT, mime_type TEXT, transfer_name TEXT, total_bytes INTEGER);
+      CREATE TABLE message_attachment_join (message_id INTEGER, attachment_id INTEGER);
+      INSERT INTO handle VALUES (1, '+13035550101'), (2, '+13035550202'), (3, '+13035550303'), (4, '+13035550404');
+      INSERT INTO chat VALUES (1, 'iMessage;-;+13035550101', '+13035550101', NULL, 45), (2, 'iMessage;+;chat100', 'chat100', 'Garden club', 43), (3, 'SMS;+;chat100', 'chat100', 'Garden club', 43),
+        (4, 'iMessage;+;chat200', 'chat200', '', 43), (5, 'iMessage;+;chat300', 'chat300', NULL, 43), (6, 'iMessage;+;chat400', 'chat400', 'Garden club committee', 43);
+      INSERT INTO chat_handle_join VALUES (1, 1), (2, 1), (2, 2), (2, 3), (3, 1), (3, 2), (3, 3), (4, 1), (4, 2), (5, 1), (5, 2), (5, 4), (6, 1);`);
+    let n = 0;
+    const say = (chatId: number, handle: number, text: string, mine = false) => {
+      const id = ++n;
+      chat.prepare("INSERT INTO message (ROWID, guid, text, date, is_from_me, handle_id) VALUES (?, ?, ?, ?, ?, ?)").run(id, `G${id}`, text, ns(t0 + id * 1000), mine ? 1 : 0, handle);
+      chat.prepare("INSERT INTO chat_message_join VALUES (?, ?, ?)").run(chatId, id, ns(t0 + id * 1000));
+    };
+    say(1, 1, "Just you and me.");
+    say(3, 2, "Sent as a green bubble.");
+    say(2, 3, "Who is bringing the seedlings?");
+    say(4, 2, "Coffee on Saturday?");
+    say(5, 4, "New number, who dis");
+    chat.close();
+
+    // By its name: the copy last written in, with everyone in it named from Contacts.
+    const club = mac.groupFor("garden club");
+    assert.deepEqual([club.guid, club.title, club.members, club.ids.sort()], ["iMessage;+;chat100", "Garden club", ["Arun Shah", "Lena Park", "Anya Desai"], [2, 3]]);
+    // By who is in it: exactly those people wins over a larger group they are also in.
+    assert.equal(mac.groupFor("Arun, Lena").guid, "iMessage;+;chat200");
+    assert.equal(mac.groupFor("Lena and Arun").label, "group with Arun Shah, Lena Park");
+    // People who share more than one group, none of exactly them: asked about, never guessed. The one last written in comes first.
+    assert.throws(() => mac.groupFor("Lena"), /More than one group text matches "Lena":\n- Arun Shah, Lena Park, \+13035550404, last active [^\n]+\n- Arun Shah, Lena Park, last active [^\n]+\n- "Garden club" \(Arun Shah, Lena Park, Anya Desai\), last active [^\n]+\nAsk which one, then name it by everyone in it\./);
+    assert.throws(() => mac.groupFor("Book circle"), /No group text matches "Book circle"\. Give the group's name, or the names of everyone in it separated by commas\./);
+    // A one-to-one chat is never a group, and a group nobody has written in is not offered.
+    assert.throws(() => mac.groupFor("Arun"), /More than one group text|No group text/);
+    assert.throws(() => mac.groupFor("committee"), /No group text matches/);
+
+    const send = mac.macTools.find((t) => t.name === "texts_send")!;
+    const recent = mac.macTools.find((t) => t.name === "texts_recent")!;
+    // The card: the group, everyone in it by code, and that they all see it. Always asked, and never taken as a yes on the phone.
+    assert.equal(send.describe!({ group: "garden club", text: "I will bring them." }), 'Text the group "Garden club" (Arun Shah, Lena Park, Anya Desai): everyone in it sees it.\n\nI will bring them.');
+    assert.equal(send.describe!({ group: "Arun, Lena", text: "Yes." }), "Text the group with Arun Shah, Lena Park: everyone in it sees it.\n\nYes.");
+    assert.equal(policy.decide(send, { group: "garden club", text: "hi" }, mkctx(), { alwaysAllow: ["texts_send"], alwaysAsk: [], deny: [] }).redline, true);
+    assert.equal(parts("texts_send", { group: "garden club", text: "hi" }, "Texts send").complete, false);
+
+    // Sending: to the conversation's own id, handed over as an argument after the marker, like the words.
+    assert.equal(await send.run({ group: "garden club", text: "I will bring them." }, mkctx()), 'Sent to the group "Garden club" (Arun Shah, Lena Park, Anya Desai).');
+    assert.deepEqual(ran.at(-1)!.slice(-3), ["--", "iMessage;+;chat100", "I will bring them."]);
+    assert.ok(ran.at(-1)!.includes("send (item 2 of argv) to chat id (item 1 of argv)"));
+    assert.equal(await send.run({ group: "Arun, Lena", text: "Yes." }, mkctx()), "Sent to the group (Arun Shah, Lena Park).");
+    // One person still goes the way it did.
+    assert.equal(await send.run({ to: "Arun", text: "Hello." }, mkctx()), "Sent to Arun Shah (+1 (303) 555-0101).");
+    assert.deepEqual(ran.at(-1)!.slice(-3), ["--", "+13035550101", "Hello."]);
+    const before = ran.length;
+    await assert.rejects(async () => send.run({ to: "Arun", group: "garden club", text: "x" }, mkctx()), /not both/);
+    await assert.rejects(async () => send.run({ text: "x" }, mkctx()), /Say who the text goes to/);
+    await assert.rejects(async () => send.run({ group: "Lena", text: "x" }, mkctx()), /More than one group text/);
+    assert.equal(ran.length, before, "nothing is sent when it is not clear where to");
+
+    // Reading one group: both copies of it, each line by who wrote it.
+    const read = String(await recent.run({ group: "garden club" }, mkctx()));
+    assert.match(read, /^Texts in the group "Garden club" \(Arun Shah, Lena Park, Anya Desai\):\n[^\n]*\| Lena Park: Sent as a green bubble\.\n[^\n]*\| Anya Desai: Who is bringing the seedlings\?$/);
+    // Across every conversation, a group with no name is called by who is in it.
+    const everything = String(await recent.run({}, mkctx()));
+    assert.match(everything, /\| group with Arun Shah, Lena Park \| Lena Park: Coffee on Saturday\?/);
+    assert.match(everything, /\| group with Arun Shah, Lena Park, \+13035550404 \| \+13035550404: New number, who dis/);
+    assert.doesNotMatch(everything, /\| group chat \|/);
+  } finally {
+    mac.setTextRunner();
+    Object.assign(mac.macPaths, saved);
+    (config as any).macApps = apps;
+  }
+});
+
 test("version 2, the calendar: a calendar can be left out everywhere, said each time, and the agenda carries event ids for the assistant only", { skip: NEEDS_A_MAC }, async () => {
   const mac = await import("../src/tools/mac");
   const brief = await import("../src/tools/brief");
