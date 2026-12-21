@@ -8,7 +8,7 @@ import { needsReply } from "./needs-reply";
 import { notify } from "./notify";
 import { audit } from "./policy";
 import { humanizeToolName, spokenAction } from "./text";
-import { OpenRow, OpenSection, openItems, settle } from "./tools/open";
+import { OpenRow, OpenSection, openList, settle } from "./tools/open";
 import { nextCronRun, plainWords } from "./tools/schedule";
 import { ToolDef, ToolError, neutralize } from "./tools/types";
 
@@ -102,25 +102,29 @@ function doneUnasked(now: number): OpenRow[] {
   });
 }
 
-/** Everything the board shows, as the one document the page reads. */
-export async function boardState(now = Date.now()): Promise<{ updated: string; updatedText: string; note?: string; sections: OpenSection[] }> {
-  const { rows, missed } = await needsReply(14, now).catch(() => ({ rows: [], missed: ["messages"] }));
-  const reply: OpenSection = {
-    id: "reply",
-    title: "Needs your reply",
-    hint: "Conversations where the last word is not yours. Tick one that needs no answer.",
-    empty: "Nobody is waiting on you.",
-    rows: rows.slice(0, 20).map((w): OpenRow => ({ key: w.key.slice(0, 200), title: `${one(w.who, 80)} · ${w.where}`, detail: one(w.preview, 140), when: formatTime(w.at), meta: w.count > 1 ? `${w.count} messages` : undefined, can: ["done"], outside: true })),
-  };
+/** Everything the board shows, as the one document the page reads: the list first, exactly as the assistant is given it. */
+export async function boardState(now = Date.now()): Promise<{ updated: string; updatedText: string; sections: OpenSection[] }> {
+  const { sections } = await openList(now);
   const questions: OpenSection = {
     id: "questions",
     title: "Questions from your assistant",
     empty: "No questions waiting.",
     rows: all("SELECT id, text, asked_at, outside FROM questions WHERE answered_at IS NULL ORDER BY id LIMIT 30").map((q): OpenRow => ({ key: `question:${q.id}`, title: one(q.text, 300), when: `asked ${formatTime(Number(q.asked_at))}`, can: ["answer", "remove"], outside: Boolean(q.outside) })),
   };
-  const open = openItems(now, false).sections;
   const did: OpenSection = { id: "did", title: "Done without asking, last 24 hours", hint: "Tell your assistant to undo any of these.", empty: "Nothing.", rows: doneUnasked(now) };
-  return { updated: new Date(now).toISOString(), updatedText: formatTime(now), ...(missed.length ? { note: `Could not read ${missed.join(", ")} just now.` } : {}), sections: [reply, questions, ...open.filter((s) => s.id !== "tasks"), did] };
+  const [mine, ...rest] = sections;
+  return { updated: new Date(now).toISOString(), updatedText: formatTime(now), sections: [mine, questions, ...rest, did] };
+}
+
+/**
+ * A mark of how the records stand, without reading anything outside this program: when it
+ * changes, the board is out of date. Ages and other words that change by themselves are left out.
+ */
+async function recordsMark(now: number): Promise<string> {
+  const { sections } = await openList(now, { replies: false });
+  const lines = sections.flatMap((s) => s.rows.map((r) => `${r.key}|${r.title}|${/\d:\d\d/.test(r.when ?? "") ? r.when : ""}`));
+  const asked = all("SELECT id FROM questions WHERE answered_at IS NULL").map((q) => q.id);
+  return crypto.createHash("sha1").update(JSON.stringify([lines, asked])).digest("hex");
 }
 
 // ---- what the owner did on it ----------------------------------------------------------------
@@ -140,7 +144,7 @@ export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): 
   const action = String(a.action ?? "");
   const value = plainWords(String(a.value ?? ""), 1000);
   if (!ACTIONS.has(action)) return { refused: `an action the board does not have (${one(action, 30)})` };
-  const m = key.match(/^(reminder|routine|item|wait|alert|question|new|texts|whatsapp|email):(.+)$/);
+  const m = key.match(/^(reminder|routine|item|wait|alert|question|new|reply|texts|whatsapp|email):(.+)$/);
   if (!m) return { refused: `a line the board does not have (${one(key, 60)})` };
   const [, kind, rest] = m;
   const id = Number(rest);
@@ -161,10 +165,10 @@ export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): 
       run("UPDATE questions SET answered_at = ?, answer = ? WHERE id = ?", now, value, id);
       return { answer: { question: String(q.text), words: value } };
     }
-    if (kind === "texts" || kind === "whatsapp" || kind === "email") {
+    if (kind === "reply" || kind === "texts" || kind === "whatsapp" || kind === "email") {
       if (action !== "done") return { refused: "a conversation can only be ticked as needing no answer" };
       // Kept under the conversation's own key, as it was shown: it stays off the list until something newer arrives there.
-      run("INSERT INTO settled (key, note, status, at, outside) VALUES (?, ?, 'ignore', ?, 0)", `reply:${raw}`, `No reply needed: ${one(a.title, 120)}`, now);
+      settle(kind === "reply" ? key : `reply:${key}`, "ignore", one(a.title, 120) || "a conversation", { now });
       return { done: `noted that ${one(a.title, 80)} needs no reply` };
     }
     if (action === "done" || action === "remove") {
@@ -173,7 +177,18 @@ export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): 
       return { done: closed.trim().replace(/\.$/, "") || `closed ${kind} ${id}` };
     }
     if (action === "snooze") {
-      if (kind !== "reminder" || !Number.isInteger(id) || !/^(tomorrow|next week)$/.test(value)) return { refused: "only a reminder can be put off, to tomorrow or next week" };
+      if ((kind !== "reminder" && kind !== "item") || !Number.isInteger(id) || !/^(tomorrow|next week)$/.test(value)) return { refused: "only a to-do can be put off, to tomorrow or next week" };
+      if (kind === "item") {
+        // A to-do is put off by giving it a time: the one it has is moved, or it gets its first.
+        const item = get("SELECT text FROM list_items WHERE id = ? AND done = 0", id);
+        if (!item) return { refused: "a to-do that is no longer open" };
+        const at = later(value, now);
+        const has = get("SELECT id FROM tasks WHERE item_id = ? AND cron IS NULL ORDER BY enabled DESC, id DESC LIMIT 1", id);
+        const words = plainWords(String(item.text), 240);
+        if (has) run("UPDATE tasks SET enabled = 1, attempts = 0, paused = 0, next_run = ? WHERE id = ?", at, has.id);
+        else run("INSERT INTO tasks (name, prompt, cron, next_run, deliver, created_at, outside, plain, source, item_id) VALUES (?, ?, NULL, ?, 'telegram', ?, 0, 1, 'your board', ?)", words.slice(0, 80), words, at, now, id);
+        return { done: `set "${one(item.text, 80)}" to come up ${formatTime(at)}` };
+      }
       const row = get("SELECT name, cron FROM tasks WHERE id = ?", id);
       if (!row || row.cron) return { refused: "a reminder that is no longer there" };
       const at = later(value, now);
@@ -184,6 +199,8 @@ export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): 
       if (!value) return { refused: "an edit with no words" };
       if (kind === "item" && Number.isInteger(id)) {
         if (!run("UPDATE list_items SET text = ?, touched_at = ? WHERE id = ? AND done = 0", value.slice(0, 240), now, id).changes) return { refused: "a to-do that is no longer open" };
+        // Its time, when it has one, says the new words.
+        run("UPDATE tasks SET prompt = ?, name = ? WHERE item_id = ? AND plain = 1 AND cron IS NULL", value.slice(0, 240), value.slice(0, 80), id);
         return { done: `changed a to-do to "${one(value, 80)}"` };
       }
       if (kind === "reminder" && Number.isInteger(id)) {
@@ -255,15 +272,36 @@ let handOver: Parameters<typeof syncBoard>[0];
 /** The main assistant registers how typed answers from the board reach it. */
 export const setBoardAnswers = (fn: typeof handOver) => void (handOver = fn);
 
-/** Called every minute: the board is brought level every so often in the daytime, once it exists. */
+let marked: { records?: string; replies?: string; repliesAt: number } = { repliesAt: 0 };
+const REPLIES_EVERY = 10 * 60_000;
+
+/**
+ * Called every minute. Once the board exists it is brought level in the daytime whenever the
+ * records behind it have changed (so within about a minute of anything being added, moved or
+ * closed), whenever who is waiting on them has changed (looked at every ten minutes), and
+ * otherwise every so often, to pick up what was ticked on the page.
+ */
 export async function boardTick(now = Date.now()): Promise<void> {
   if (!config.boardSyncMinutes || !boardUrl()) return;
-  if (now - Number(kv("board_synced") ?? 0) < config.boardSyncMinutes * 60_000) return;
   const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: config.timezone, hour: "2-digit", hour12: false }).format(now));
   if (hour < 7 || hour >= 23) return;
+  const records = await recordsMark(now).catch(() => marked.records);
+  let replies = marked.replies;
+  if (now - marked.repliesAt >= REPLIES_EVERY) {
+    replies = await needsReply(14, now).then((r) => r.rows.map((w) => `${w.key}|${w.at}`).join("\n")).catch(() => marked.replies);
+    marked.repliesAt = now;
+  }
+  // The first look after a start only takes the mark: the timer decides whether the board is due.
+  const changed = (marked.records !== undefined && records !== marked.records) || (marked.replies !== undefined && replies !== marked.replies);
+  marked = { ...marked, records, replies };
+  if (!changed && now - Number(kv("board_synced") ?? 0) < config.boardSyncMinutes * 60_000) return;
   setKv("board_synced", String(now));
   await syncBoard(handOver).catch((e) => console.error("[board] could not sync:", (e as Error).message));
+  // What the sync itself applied from the page is not a change to sync again for.
+  marked.records = await recordsMark(Date.now()).catch(() => marked.records);
 }
+/** Tests start each case with nothing remembered. */
+export const forgetBoardMarks = () => void (marked = { repliesAt: 0 });
 
 export const boardTools: ToolDef[] = [
   {
@@ -278,7 +316,7 @@ export const boardTools: ToolDef[] = [
       try {
         r = await syncBoard();
       } catch (e) {
-        throw new ToolError(`The board could not be reached: ${(e as Error).message}. Tell them, and answer from open_items and needs_reply in a few lines instead.`);
+        throw new ToolError(`The board could not be reached: ${(e as Error).message}. Tell them, and answer from open_items in a few lines instead.`);
       }
       if (input.action === "send") await notify(`Your board\n${r.url}`);
       // What they typed on a page is words to read, like any other outside text.

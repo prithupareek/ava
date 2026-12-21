@@ -1,6 +1,7 @@
-import { today } from "../config";
+import { formatTime, today } from "../config";
 import { all, get, run } from "../db";
 import { refreshPage } from "../documents";
+import { sameOpen } from "./open";
 import { ToolDef, ToolError, TurnContext, requireString } from "./types";
 
 /**
@@ -128,12 +129,23 @@ export const notesTools: ToolDef[] = [
         }
       }
       const now = Date.now();
-      for (const text of items) run("INSERT INTO list_items (list, text, created_at, outside, added_by, touched_at) VALUES (?, ?, ?, ?, ?, ?)", list, text.trim(), now, mark(ctx), addedBy(ctx), now);
+      // One thing is on the list once: what is already there (on this list, or as a reminder) is not added again.
+      const had: string[] = [];
+      let added = 0;
+      for (const text of items) {
+        const same = sameOpen(text.trim(), { list, now });
+        if (same) {
+          had.push(`"${text.trim().replace(/\s+/g, " ").slice(0, 80)}" (${same.key}${same.due !== undefined ? `, comes up ${formatTime(same.due)}` : ""})`);
+          continue;
+        }
+        run("INSERT INTO list_items (list, text, created_at, outside, added_by, touched_at) VALUES (?, ?, ?, ?, ?, ?)", list, text.trim(), now, mark(ctx), addedBy(ctx), now);
+        added++;
+      }
       // Something new on a list whose date has passed means the list is in use again.
       run("UPDATE lists SET relevant_until = NULL, stale_shown_at = NULL WHERE name = ? AND relevant_until < ?", list, now);
       if (until) run("INSERT INTO lists (name, relevant_until, about) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET relevant_until = excluded.relevant_until, about = COALESCE(excluded.about, about)", list, until, typeof input.about === "string" && input.about.trim() ? input.about.trim().slice(0, 120) : null);
       refreshPage(`list:${list}`);
-      return `Added ${items.length} item(s) to "${list}".${until ? ` The list counts as open until ${today(until)}.` : ""}${note}`;
+      return `Added ${added} item(s) to "${list}".${had.length ? ` Not added, because already on their list: ${had.join("; ")}.` : ""}${until ? ` The list counts as open until ${today(until)}.` : ""}${note}`;
     },
   },
   {
@@ -181,6 +193,13 @@ export const notesTools: ToolDef[] = [
       if (missing.length) throw new ToolError(`No list item with id ${missing.join(", ")}. Nothing was changed.`);
       for (const l of new Set(ids.map((id) => String(get("SELECT list FROM list_items WHERE id = ?", id)!.list)))) refreshPage(`list:${l}`);
       for (const id of ids) {
+        // A to-do's time goes with it: nothing is brought up for one that is ticked or taken off.
+        if (input.action === "remove" || input.action === "done") {
+          for (const t of all("SELECT id, enabled FROM tasks WHERE item_id = ? AND cron IS NULL", id)) {
+            if (t.enabled) run("UPDATE tasks SET enabled = 0, nags_left = 0 WHERE id = ?", t.id);
+            run("INSERT INTO task_runs (task_id, at, result) VALUES (?, ?, ?)", t.id, Date.now(), input.action === "remove" ? "[removed by them]" : "[closed as done: its to-do was ticked]");
+          }
+        }
         if (input.action === "remove") run("DELETE FROM list_items WHERE id = ?", id);
         else if (input.action === "done") run("UPDATE list_items SET done = 1, touched_at = ? WHERE id = ?", Date.now(), id);
         else if (input.action === "reopen") run("UPDATE list_items SET done = 0, touched_at = ? WHERE id = ?", Date.now(), id);

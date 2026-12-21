@@ -12,6 +12,32 @@ still ahead.
 
 ## [Unreleased]
 
+### Changed
+
+- **One list of what is yours to do.** Reminders, to-do lists and "who needs a reply" were
+  kept and shown as separate things, each with its own rules, and the assistant chose which
+  to consult. A question about replies was answered from reminders, and things fell between.
+  Now there is one numbered list, built by code and read the same way by the chat, a call,
+  the board, the morning plan and the evening summary.
+- **A reminder that goes off stays on the list until it is closed.** It used to be set aside
+  three days after it went off, with an instruction not to raise it, so anything not ticked
+  in time was lost. The "probably stale" handling of lists is gone for the same reason.
+- **One thing is on the list once.** A reminder for something already on a list becomes that
+  to-do's time; words already there are not added again; a reminder that went off and is
+  asked for again is moved, not copied. At start-up, once, an existing reminder and to-do for
+  the same thing are joined.
+- **Conversations are on the list.** Someone you know waiting for your reply is a line on it.
+  A to-do about that conversation is the same line, and closes when your reply goes out
+  through the assistant. Strangers are counted, not listed.
+- **On a call the list comes a few at a time**, with how many are left, and "anything else"
+  continues until it ends.
+- **The board follows the records.** It is brought up to date within about a minute of a
+  change, not every half hour, shows the list as one section, and has a new section for
+  what was closed in the last week and why.
+
+Not tried for real: all of it beyond the tests and a read-only run against a copy of one
+person's records. Conversations were tested through a stand-in for WhatsApp only.
+
 ### Added
 
 - **A text can go into a group.** `texts_send` could only reach one person, so a reply in a

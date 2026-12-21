@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
 import { calendarHelperBuilt } from "./tools/apple-calendar";
 import { boardTick } from "./board";
+import { joinDuplicatesOnce } from "./tools/open";
 import fs from "node:fs";
 import path from "node:path";
 import { config, voiceEnabled } from "./config";
@@ -85,6 +86,13 @@ const deliver: Delivery = {
 };
 // Before anything new is started: what was begun before a crash and never finished is picked up again (see inbox.ts).
 recoverLostRuns();
+// Once: a reminder and a to-do that were set for the same thing become one line on the list.
+try {
+  const joined = joinDuplicatesOnce();
+  if (joined.length) console.log(`[list] joined what was kept twice: ${joined.join("; ")}`);
+} catch (e) {
+  console.error("[list] could not join duplicates:", (e as Error).message);
+}
 startScheduler(deliver);
 setTimeout(() => void recoverEvents().catch((e) => console.error("[inbox] could not pick up after the restart:", (e as Error).message)), 20_000);
 console.log("[scheduler] running");

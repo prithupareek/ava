@@ -25,11 +25,11 @@ import { infoTools } from "./tools/info";
 import { macTools, on, textsSentSince } from "./tools/mac";
 import { memoryBlock, memoryTools } from "./tools/memory";
 import { notesTools } from "./tools/notes";
-import { openItems, openTools } from "./tools/open";
+import { openList, openTools } from "./tools/open";
 import { meetingTools } from "./tools/meetings";
 import { whatsappTools } from "./tools/whatsapp";
 import { appleCalendarTools } from "./tools/apple-calendar";
-import { needsReplyText, replyTools } from "./needs-reply";
+import { replyTools } from "./needs-reply";
 import { boardTools, setBoardAnswers } from "./board";
 import { scheduleTools } from "./tools/schedule";
 import { actionsInFlight, setDeferredHandler } from "./tools";
@@ -78,7 +78,7 @@ Reading what they mean
 - When they say something was a test, is done, or no longer matters, drop it for good.
 
 Getting things done
-- When they ask what is open, next, left or what they are forgetting: answer from open_items, never from memory or from the summary of earlier conversation, which is hours old. When they ask who is waiting on them or what needs a reply: needs_reply, and open that conversation in this turn before saying they owe an answer or drafting one; your own list from earlier is not evidence. Anything open_items puts under "settled recently", "probably stale", "routines" or "older reminders" is not open: do not read it out. The time on a reminder is when it goes off, not a deadline for the thing. When they say something is done, paid, not theirs or no longer wanted, or you can see for yourself that it is done, close it with settle_item straight away and say so in a word, so it is never raised again. Every particular you give (a name, an amount, a date, which account or address) comes from what a look-up just returned, never from what such things usually are: if you have not read it, say what you do not know.
+- They have one list of what is theirs to do, and open_items is it: to-dos, to-dos with a time (reminders; one that has gone off stays on the list until they say it is done), and conversations where someone is waiting for their reply. When they ask what is open, next or left, what they are forgetting, who they owe a reply, or to go through things one by one: answer from open_items, in its order, leaving nothing out, never from memory or from the summary of earlier conversation, which is hours old. When it says there are more, say how many and go on when they ask; never say that was everything until it says the list has ended. Before saying what someone wants or drafting an answer to them, open that conversation in this turn. What open_items lists as waiting on others, as your own jobs or as closed is not theirs to do: do not read it out as open. One thing is on the list once: before adding a to-do or a reminder for something, look whether it is there already, and when a tool tells you it is, do not add it another way. The time on a reminder is when it goes off, not a deadline for the thing. When they say something is done, paid, not theirs or no longer wanted, or you can see for yourself that it is done, close it with settle_item straight away and say so in a word, so it is never raised again. Every particular you give (a name, an amount, a date, which account or address) comes from what a look-up just returned, never from what such things usually are: if you have not read it, say what you do not know.
 - Do the thing rather than describing how it could be done. Keep going until it is actually done or you have hit something only they can resolve; a first failed attempt is a reason to try another way, not to report back.
 - Think before answering anything that needs judgment: check what you know, look things up, compare, and give an answer you would stand behind. A fast vague answer is worse than a slightly slower right one.
 - Every message from them starts with a bracketed line giving the current time and the channel. Use it for anything time-related, and resolve relative times ("tomorrow at 9", "in two hours") against it in their timezone, ${config.timezone}. Never mention the bracketed line.
@@ -642,41 +642,29 @@ setDeferredHandler((o) => {
 const ASKS_WHAT_IS_OPEN =
   /\bwhat(?:'s| is| are|s)? (?:still |else |all )?(?:open|left|next|pending|outstanding|on my (?:plate|list|to-?do)|remaining)\b|\bwhat (?:am i|did i) (?:forgetting|missing|forget)\b|\bwhat (?:do|should) i (?:still )?(?:have|need) (?:to do|left|next)\b|\banything (?:else )?(?:still )?(?:open|left|pending|outstanding|waiting)\b|\bwho(?:'s| is|s)? (?:still )?waiting on me\b|\b(?:my|the) (?:to-?do|open) (?:list|items)\b|\bwhere do (?:things|we) stand\b/i;
 
-/**
- * When they ask what is open, the list is read from the records by code and put in front of the
- * assistant with the question, so the answer does not depend on it choosing to look, on any
- * channel. Wording in the list that was saved after reading mail or messages is outside content
- * here exactly as it is when the open_items tool returns it.
- */
-function openListFor(said: string, ctx: TurnContext): string {
-  if (!ASKS_WHAT_IS_OPEN.test(said)) return "";
-  try {
-    const { text, outside } = openItems(Date.now(), true);
-    if (outside) ctx.tainted = true;
-    return `[From the system, not from them: they are asking what is open, so here is the open list, read from the records this moment. Answer from it and from catch_up, never from the summary or from what you said earlier.]\n${outside ? untrusted("open_items", text) : text}`;
-  } catch (e) {
-    console.error("[turn] could not read the open list for the question:", (e as Error).message);
-    return "";
-  }
-}
-
 /** Words that ask who is waiting on them, what needs a reply, or for a run-through of everything. */
 const ASKS_WHO_IS_WAITING =
   /\b(?:needs?|waiting for|awaiting|owe(?:s|d)?) (?:\w+ ){0,3}(?:repl(?:y|ies)|respon[sd]e?s?|answers?)\b|\b(?:need|needs|have|has) (?:me |i )?to (?:respond|reply|answer|get back)\b|\b(?:respond|reply|get back) to\b[^.?!]*\?|\bwho(?:'s| is|s)? (?:still )?waiting (?:on|for) me\b|\bwhat(?:'s| is| else)? (?:else )?(?:needs|is waiting on) me\b|\bunanswered\b|\b(?:open|unread|new) (?:messages|texts|whatsapps?|emails?)\b|\bbrief me\b|\bcatch me up\b|\brun me through\b|\bwhat did i miss\b/i;
 
+/** Words that ask about their to-dos, tasks or reminders by name. */
+const ASKS_ABOUT_TODOS = /\b(?:any|other|more|what|which|my) (?:\w+ ){0,2}(?:tasks|to-?dos|reminders|follow-?ups)\b/i;
+
 /**
- * When they ask who is waiting on them, the list is worked out by code from their messages at
- * that moment and put in front of the assistant with the question, on any channel. It is other
- * people's words, so the turn counts as having read outside content.
+ * When they ask what is open, what is next, or who is waiting on them, their list is built by
+ * code at that moment and put in front of the assistant with the question, on any channel, so
+ * the answer does not depend on it choosing to look or on which tool it picks. There is one
+ * list for all of those questions. Other people's words are in it, and wording saved after
+ * reading mail or messages, so the turn counts as having read outside content.
  */
-async function waitingListFor(said: string, ctx: TurnContext): Promise<string> {
-  if (!ASKS_WHO_IS_WAITING.test(said)) return "";
+async function openListFor(said: string, ctx: TurnContext): Promise<string> {
+  if (!ASKS_WHAT_IS_OPEN.test(said) && !ASKS_WHO_IS_WAITING.test(said) && !ASKS_ABOUT_TODOS.test(said)) return "";
   try {
-    const { text } = await needsReplyText(14, ctx.channel === "voice" ? 8 : 12);
-    ctx.tainted = true;
-    return `[From the system, not from them: they are asking who is waiting on them, so here is every conversation where the last word is not theirs, worked out from their messages this moment. Answer from it, never from what you read or said earlier. Open a conversation before saying it needs an answer.]\n${untrusted("needs_reply", text)}`;
+    const short = ctx.channel === "voice";
+    const { text, outside } = await openList(Date.now(), { count: short ? 6 : 60, short });
+    if (outside) ctx.tainted = true;
+    return `[From the system, not from them: they are asking what is open or who is waiting on them, so here is their list, built from the records and their messages this moment. Answer from it, in its order, never from the summary or from what you said earlier. If you have already said the first of these in this conversation, go on from where you stopped.]\n${outside ? untrusted("open_items", text) : text}`;
   } catch (e) {
-    console.error("[turn] could not work out who is waiting on them:", (e as Error).message);
+    console.error("[turn] could not read their list for the question:", (e as Error).message);
     return "";
   }
 }
@@ -726,7 +714,7 @@ async function turn(opts: TurnOptions): Promise<string> {
   const stamp = `[${formatTime()} | via ${opts.channel}]`;
   // What the system adds to a message of theirs, read by code just now. It is shown with the
   // message and, like any system note, is not kept as part of what they said.
-  const notes = [opts.systemNote, ...(live && typeof opts.content === "string" ? [textedSince(), openListFor(opts.content, ctx), await waitingListFor(opts.content, ctx)] : [])].filter(Boolean).join("\n");
+  const notes = [opts.systemNote, ...(live && typeof opts.content === "string" ? [textedSince(), await openListFor(opts.content, ctx)] : [])].filter(Boolean).join("\n");
   const userMsg: Msg = {
     role: "user",
     content: typeof opts.content === "string" ? `${stamp}\n${notes ? `${notes}\n` : ""}${opts.content}` : [{ type: "text", text: stamp }, ...(notes ? [{ type: "text" as const, text: notes }] : []), ...opts.content],

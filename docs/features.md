@@ -6,21 +6,34 @@ Everything here works by text in Telegram and, unless it says otherwise, on a ph
 
 ### Everyday things
 
-- **The board.** "Send me the board" texts you a link to one page with everything open: who is
-  waiting on your reply (texts, WhatsApp and email where the last word is not yours), who you
-  are waiting on, reminders, to-dos, questions the assistant has for you, cards you have not
-  answered, and what it did without asking in the last day. Tick something off, put a reminder
-  off to tomorrow or next week, edit a line, add a to-do, or type an answer to a question.
-  What you do there is picked up within half an hour, or at once when you say "read the
-  board". A tick is never an approval: anything that would send, book or delete still comes
-  to you on a card. The page lives on your own claude.ai account (the list of what is open is
-  stored there), so your other Claude chats can read it too.
-- Four words are used for things kept for later: a **reminder** (a line shown to you at a
-  time), a **routine** (something it does by itself on a schedule), **waiting on** (someone
-  owes you a reply), and a **to-do** (yours, no time attached). "What's open?" lists all of
-  them, and telling it something is done, paid or no longer wanted closes it for good.
-- "Who's waiting on me?" or "what needs a reply?" is answered from your messages themselves,
-  at that moment, people you know first.
+- **One list of what is yours to do.** There is one kind of thing, a to-do: a line of words.
+  It can have a time it is brought up at (then it is also a reminder), a list it belongs to,
+  and a conversation it is about. A conversation where someone you know is waiting for your
+  reply (texts, WhatsApp, email, the last word not yours) is on the same list, worked out from
+  the messages each time. "What's open?", "who's waiting on me?" and "what am I forgetting?"
+  are all answered from that one list, in one order: what was brought up and not done, who is
+  waiting, what comes up today, then the rest.
+- **Nothing leaves the list by itself.** A reminder that goes off stays on the list, marked
+  "reminded, not done", until you say it is done or dropped. Telling it something is done,
+  paid or no longer wanted closes it for good.
+- **One thing is there once.** Asking for a reminder about something already on a list gives
+  that to-do a time, not a second entry. Words already on the list are not added again. A
+  to-do set about a conversation is one line with that conversation, and closes when your
+  reply goes out through the assistant.
+- Beside the list, and not yours to do: who you are **waiting on**, and what the assistant
+  does **by itself** (routines, checks).
+- **On a call** the list is said a few at a time, with how many are left; "anything else?"
+  goes on from there until the list ends.
+- **The board.** "Send me the board" texts you a link to one page showing the same list, then
+  questions the assistant has for you, cards you have not answered, who you are waiting on,
+  what it does by itself, what was closed in the last week (by you or by it, with the
+  reason), and what it did without asking in the last day. Tick something off, put a to-do
+  off to tomorrow or next week, edit a line, add a to-do, tick a conversation as needing no
+  answer, or type an answer to a question. The page is brought up to date within about a
+  minute of anything changing, and what you do there is picked up within half an hour, or at
+  once when you say "read the board". A tick is never an approval: anything that would send,
+  book or delete still comes to you on a card. The page lives on your own claude.ai account
+  (the list is stored there), so your other Claude chats can read it too.
 - On WhatsApp it reads whole conversations by the person's name, finds messages by who wrote
   them, and names people only from your contacts: a number nobody has a name for is called an
   unknown number, never guessed at.

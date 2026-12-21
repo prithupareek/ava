@@ -4,6 +4,7 @@ import { all, get, run } from "../db";
 import { refreshPage } from "../documents";
 import { announceReminder, notify, setUnannounced } from "../notify";
 import { incident } from "../feedback";
+import { relatedOpen, sameOpen } from "./open";
 import { INVISIBLE, ToolDef, ToolError, requireString } from "./types";
 
 export function nextCronRun(pattern: string, after = new Date()): number | null {
@@ -56,7 +57,8 @@ export const sourceLine = (source: unknown, outside: unknown, words: unknown = "
  * Done under it or it was closed as done (pass any = true to include those).
  */
 export function firedOneOff(id: number, any = false) {
-  const row = get("SELECT * FROM tasks WHERE id = ? AND enabled = 0 AND cron IS NULL AND last_run >= ?", id, Date.now() - 30 * 24 * 3600_000);
+  // However long ago: one that went off stays on their list until it is closed, and can be moved from there.
+  const row = get("SELECT * FROM tasks WHERE id = ? AND enabled = 0 AND cron IS NULL AND last_run IS NOT NULL", id);
   if (!row || any) return row;
   const last = String(get("SELECT result FROM task_runs WHERE task_id = ? ORDER BY id DESC LIMIT 1", id)?.result ?? "");
   return /^\[(marked done|closed as done)/.test(last) ? undefined : row;
@@ -71,8 +73,15 @@ setUnannounced((id) => {
 });
 
 /** A closure nobody was asked about still leaves its trace under "settled recently", so the thing is not raised again. */
-export const settledAsDone = (key: string, note: string, outside: boolean, at = Date.now()) =>
-  void run("INSERT INTO settled (key, note, status, at, outside) VALUES (?, ?, 'done', ?, ?)", key, note.replace(/\s+/g, " ").slice(0, 240), at, outside ? 1 : 0);
+export const settledAsDone = (key: string, note: string, outside: boolean, at = Date.now()) => {
+  run("INSERT INTO settled (key, note, status, at, outside) VALUES (?, ?, 'done', ?, ?)", key, note.replace(/\s+/g, " ").slice(0, 240), at, outside ? 1 : 0);
+  // A reminder that is the time on a to-do: done means the to-do is done.
+  const item = /^reminder:\d+$/.test(key) ? get("SELECT i.id, i.list FROM tasks t JOIN list_items i ON i.id = t.item_id WHERE t.id = ? AND i.done = 0", Number(key.slice(9))) : undefined;
+  if (item) {
+    run("UPDATE list_items SET done = 1, touched_at = ? WHERE id = ?", at, item.id);
+    refreshPage(`list:${item.list}`);
+  }
+};
 
 export const scheduleTools: ToolDef[] = [
   {
@@ -168,6 +177,8 @@ export const scheduleTools: ToolDef[] = [
         text: { type: "string", description: "The reminder as they will read it, one line." },
         run_at: { type: "string", description: "When, as ISO 8601 with a UTC offset, e.g. 2026-11-13T09:00:00-08:00." },
         from: { type: "string", description: 'Where it came from, a few words: "a text from Sam", "Tuesday\'s planning meeting", "you said so in an email".' },
+        about: { type: "string", description: "When it is about answering someone: that conversation's key, copied from open_items or needs_reply (reply:email:abc). The to-do and the conversation are then one line on their list." },
+        separate: { type: "boolean", description: "Only after being told this is already on their list, and only when it truly is a different thing." },
       },
       required: ["text", "run_at"],
     },
@@ -181,12 +192,25 @@ export const scheduleTools: ToolDef[] = [
       if (ctx.tainted && plainToday() >= DAILY_PLAIN) throw new ToolError(`${DAILY_PLAIN} reminders have been set from things read in the last day, which is the most allowed. Tell them what you would have set, and let them say.`);
       const n = remindersIn.get(ctx) ?? 0;
       if (n >= 4) throw new ToolError("Four reminders have been set in this run already. Tell them what else you would have set, and let them say.");
+      const about = typeof input.about === "string" && /^reply:(texts|whatsapp|email):\S/i.test(input.about.trim()) ? input.about.trim().slice(6, 226) : "";
+      // One thing is on the list once. What is already there gets this time; it is not written down a second time.
+      const same = input.separate === true ? undefined : sameOpen(text, { about });
+      if (same?.due !== undefined) throw new ToolError(`Not set: this is already on their list with a time. ${same.key}, "${same.text.replace(/\s+/g, " ").slice(0, 120)}", comes up ${formatTime(same.due)}. To change when, use update_task (move, id ${same.task}). If it truly is a different thing, call again with separate: true.`);
+      if (same?.reminded !== undefined && same.task) {
+        // It went off and was not done: it is put off to the new time, as the same thing.
+        run("UPDATE tasks SET enabled = 1, attempts = 0, paused = 0, next_run = ? WHERE id = ?", at, same.task);
+        remindersIn.set(ctx, n + 1);
+        return `This was already on their list (${same.key}, "${same.text.replace(/\s+/g, " ").slice(0, 120)}", brought up ${formatTime(same.reminded)} and not done), so it was moved to ${formatTime(at)} and not set a second time. Say so in a few words.`;
+      }
       remindersIn.set(ctx, n + 1);
-      const r = run("INSERT INTO tasks (name, prompt, cron, next_run, deliver, created_at, outside, plain, source) VALUES (?, ?, NULL, ?, 'telegram', ?, ?, 1, ?)", text.slice(0, 80), text, at, Date.now(), ctx.tainted || ctx.afterOutside ? 1 : 0, from || null);
+      const item = same?.key.startsWith("item:") ? Number(same.key.slice(5)) : null;
+      const r = run("INSERT INTO tasks (name, prompt, cron, next_run, deliver, created_at, outside, plain, source, item_id, about) VALUES (?, ?, NULL, ?, 'telegram', ?, ?, 1, ?, ?, ?)", text.slice(0, 80), text, at, Date.now(), ctx.tainted || ctx.afterOutside ? 1 : 0, from || null, item, about || null);
       const id = Number(r.lastInsertRowid);
       // Told a moment later, together with any others set just now. One they cannot be told about at all is withdrawn (see below).
       announceReminder(`Reminder set for ${formatTime(at)}: ${text}${sourceLine(from, ctx.tainted || ctx.afterOutside, text)}`, id);
-      return `Reminder [${id}] set for ${formatTime(at)}. They have been told, with a button to remove it; do not say it again.`;
+      if (item) return `Reminder [${id}] set for ${formatTime(at)}. It is the time on a to-do already on their list (${same!.key}, "${same!.text.replace(/\s+/g, " ").slice(0, 120)}"): one thing, not two. They have been told, with a button to remove it; do not say it again.`;
+      const related = relatedOpen(text, `reminder:${id}`);
+      return `Reminder [${id}] set for ${formatTime(at)}. They have been told, with a button to remove it; do not say it again.${related.length ? ` Also on their list, and possibly the same thing in other words: ${related.join("; ")}. If one is, close it with settle_item so it is there once.` : ""}`;
     },
   },
   {

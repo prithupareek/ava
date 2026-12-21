@@ -104,8 +104,10 @@ export async function needsReply(days = 14, now = Date.now()): Promise<{ rows: W
   if (whatsappOn()) await attempt("WhatsApp", () => waUnanswered(days, now).map((u) => ({ key: `whatsapp:${u.key}`, where: "WhatsApp" as const, who: u.who, at: u.at, preview: u.preview, count: u.count, known: !/^an unknown number|^someone not in your contacts|not in your contacts\)/.test(u.who) })));
   await attempt("email", () => mailWaiting(days, now));
   // A conversation they ticked as needing no answer stays off the list until something newer arrives in it.
-  const dismissed = new Map(all("SELECT key, at FROM settled WHERE key LIKE 'reply:%' AND at > ?", now - 45 * 24 * 3600_000).map((s) => [String(s.key).slice(6), Number(s.at)]));
-  const open = rows.filter((w) => !((dismissed.get(w.key.slice(0, 220)) ?? 0) >= w.at));
+  // Keys are compared without regard to case: the assistant gives them back in lower case.
+  const dismissed = new Map<string, number>();
+  for (const s of all("SELECT key, at FROM settled WHERE key LIKE 'reply:%' AND at > ? ORDER BY at", now - 45 * 24 * 3600_000)) dismissed.set(String(s.key).slice(6).toLowerCase(), Number(s.at));
+  const open = rows.filter((w) => !((dismissed.get(w.key.slice(0, 220).toLowerCase()) ?? 0) >= w.at));
   open.sort((a, b) => Number(b.known) - Number(a.known) || b.at - a.at);
   return { rows: open, missed };
 }
@@ -113,7 +115,7 @@ export async function needsReply(days = 14, now = Date.now()): Promise<{ rows: W
 /** The same, as lines for the assistant: who, where, when, and the start of what they wrote. */
 export async function needsReplyText(days = 14, limit = 12, now = Date.now()): Promise<{ text: string; any: boolean }> {
   const { rows, missed } = await needsReply(days, now);
-  const line = (w: Waiting) => `- ${neutralize(w.who).slice(0, 80)} | by ${w.where} | ${formatTime(w.at)}${w.count > 1 ? ` | ${w.count} messages` : ""}${w.known ? "" : " | not someone they have written to before"} | ${neutralize(w.preview)}`;
+  const line = (w: Waiting) => `- reply:${neutralize(w.key).slice(0, 120)} | ${neutralize(w.who).slice(0, 80)} | by ${w.where} | ${formatTime(w.at)}${w.count > 1 ? ` | ${w.count} messages` : ""}${w.known ? "" : " | not someone they have written to before"} | ${neutralize(w.preview)}`;
   const shown = rows.slice(0, limit);
   const head = `Conversations where the last word is not theirs, in the last ${days} days, worked out from the messages themselves just now (people they know first, then newest first). Not every one needs an answer: a thank-you, a sign-off or a notice does not. Before saying they owe someone a reply, open that conversation and read it.`;
   const text = [head, shown.length ? shown.map(line).join("\n") : "None: in every conversation the last word is theirs.", rows.length > shown.length ? `(and ${rows.length - shown.length} more, older or from people they do not know)` : "", missed.length ? `Could not be read just now, so not counted: ${missed.join(", ")}.` : ""].filter(Boolean).join("\n");

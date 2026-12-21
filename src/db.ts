@@ -364,6 +364,11 @@ for (const sql of [
   // The words of a page that was sent, so the assistant can read it back or give its link again; and whether they were written after reading outside content.
   "ALTER TABLE documents ADD COLUMN body TEXT",
   "ALTER TABLE documents ADD COLUMN outside INTEGER NOT NULL DEFAULT 0",
+  // One list of things to do. A to-do on a list can have a time: the schedule entry that brings it up points at it.
+  // `about` is the conversation a to-do is about (as needs_reply keys it), so the two are shown as one line.
+  "ALTER TABLE tasks ADD COLUMN item_id INTEGER",
+  "ALTER TABLE tasks ADD COLUMN about TEXT",
+  "ALTER TABLE list_items ADD COLUMN about TEXT",
 ]) {
   try {
     db.exec(sql);

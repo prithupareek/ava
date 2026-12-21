@@ -11,7 +11,9 @@ import { runTool, setAfterSend } from "./tools";
 import { mailQueryInput, mailTool, whatsappReader } from "./tools/brief";
 import { googleTools } from "./tools/google";
 import { newTextsFrom } from "./tools/mac";
+import { answeredIn } from "./tools/open";
 import { ToolDef, ToolError, neutralize, parseUntil, requireString, systemCtx } from "./tools/types";
+import { notify } from "./notify";
 
 /**
  * "Tell me when Elena replies."
@@ -206,6 +208,18 @@ const WAIT_DAYS: Record<Where, number> = { texts: 2, whatsapp: 2, email: 3 };
 export function sentTo(tool: string, input: unknown): void {
   try {
     const i = (input && typeof input === "object" ? input : {}) as Record<string, any>;
+    // A to-do set about this very conversation is done now that the reply has gone.
+    try {
+      const thread = [i.thread_id, i.threadId].find((v) => typeof v === "string" && v.trim());
+      const jid = [i.recipient, i.chat_jid, i.jid].find((v) => typeof v === "string" && /@/.test(v));
+      // A WhatsApp conversation is keyed on the list by the person behind the address, not by the address a send names.
+      const chat = jid && /whatsapp/i.test(tool) ? waChatFor(String(jid).trim())?.key : undefined;
+      const keys = [thread && /gmail|e?mail/i.test(tool) ? `email:${String(thread).trim()}` : "", jid && /whatsapp/i.test(tool) ? `whatsapp:${String(jid).trim()}` : "", chat ? `whatsapp:${chat}` : ""].filter(Boolean);
+      const closed = keys.length ? answeredIn(keys) : [];
+      if (closed.length) void notify(`Closed on your list, since your reply went out: ${closed.join("; ")}.\nIf that's wrong, tell me and I'll put it back.`, { quiet: true }).catch(() => {});
+    } catch (e) {
+      console.error("[list] could not close what the reply answers:", (e as Error).message);
+    }
     const words = [i.text, i.message, i.message_body, i.body].find((v) => typeof v === "string" && v.trim()) as string | undefined;
     // Mail sent from the Mac's own Mail app is answered there, where this cannot look: no wait is begun
     // for it, since one that can never see the reply would end in a wrong "no answer yet".
