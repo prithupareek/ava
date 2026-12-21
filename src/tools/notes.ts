@@ -94,7 +94,7 @@ export const notesTools: ToolDef[] = [
   },
   {
     name: "list_add",
-    description: "Add one or more items to a named list (todo, groceries, packing, movies to watch...). The list is created if it does not exist. When the list is for a dated event or a trip (\"packing for Vegas\"), give relevant_until (the day it is over, e.g. the return date): after that the list stops being counted as open.",
+    description: "Add one or more items to a named list (todo, groceries, packing, movies to watch...). The list is created if it does not exist. When the list is for a dated event or a trip (\"packing for Vegas\"), give relevant_until (the day it is over, e.g. the return date): after that, anything still unticked on it stays on their list, marked as left over from something that has ended, until they say it is done or dropped. A general to-do list takes no end date.",
     risk: "safe",
     input_schema: {
       type: "object",
@@ -121,6 +121,11 @@ export const notesTools: ToolDef[] = [
         until = /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(`${day}T23:59:59`) : Date.parse(day);
         if (Number.isNaN(until)) throw new ToolError("relevant_until is not a date. Use YYYY-MM-DD.");
         if (until < Date.now()) throw new ToolError("relevant_until is in the past. Leave it out, or give the day the event or trip ends.");
+        // A general to-do list is not for one event: it has no end.
+        if (/^(to-?dos?|tasks?|things to do)$/i.test(list)) {
+          until = undefined;
+          note = " No end date was set: a general to-do list does not end. For things tied to a trip or an event, use a list named for it.";
+        }
         // A date takes a list off the open list when it passes. A run that has read outside
         // content may give one to a list it is starting, never to one that is already there.
         if (ctx.tainted && !isNew) {

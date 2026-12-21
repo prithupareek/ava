@@ -60,6 +60,8 @@ export interface Thing {
   text: string;
   /** The list it is on, when that says something ("packing"); plain to-do lists are left unsaid. */
   label?: string;
+  /** When the trip or event its list was made for ended, if it has. */
+  ended?: number;
   /** When it will be brought up, if a time is set and still to come. */
   due?: number;
   paused?: boolean;
@@ -107,12 +109,13 @@ const wordsOfReminder = (t: Record<string, any>) => String(t.plain ? t.prompt : 
 
 /** Everything in the records that is theirs to do, in no order yet, and the one-off jobs that are the assistant's own. */
 function recorded(now: number): { mine: Thing[]; jobs: Array<Record<string, any>> } {
-  const over = new Set(all("SELECT name FROM lists WHERE relevant_until IS NOT NULL AND relevant_until < ?", now).map((l) => String(l.name)));
+  // A list made for a trip or an event that is over keeps its unticked to-dos on the list, and says so: nothing leaves by a date passing.
+  const over = new Map(all("SELECT name, relevant_until FROM lists WHERE relevant_until IS NOT NULL AND relevant_until < ?", now).map((l) => [String(l.name), Number(l.relevant_until)]));
   const mine: Thing[] = [];
   const items = new Map<number, Thing>();
   for (const i of all("SELECT id, list, text, added_by, created_at, outside, about FROM list_items WHERE done = 0 ORDER BY id LIMIT 400")) {
-    if (over.has(i.list)) continue;
-    const thing: Thing = { key: `item:${i.id}`, text: String(i.text), label: PLAIN_LISTS.test(String(i.list)) ? undefined : String(i.list), plain: true, created: Number(i.created_at), by: i.added_by === "owner" ? "them" : "you", outside: Boolean(i.outside), about: i.about ? String(i.about) : undefined };
+    const plainList = PLAIN_LISTS.test(String(i.list));
+    const thing: Thing = { key: `item:${i.id}`, text: String(i.text), label: plainList ? undefined : String(i.list), ended: plainList ? undefined : over.get(String(i.list)), plain: true, created: Number(i.created_at), by: i.added_by === "owner" ? "them" : "you", outside: Boolean(i.outside), about: i.about ? String(i.about) : undefined };
     items.set(Number(i.id), thing);
     mine.push(thing);
   }
@@ -201,7 +204,7 @@ export async function openList(now = Date.now(), o: { replies?: boolean; from?: 
   const line = (t: Thing, n: number) => {
     const said = t.reply ? ` | they wrote ${formatTime(t.reply.at)}${t.reply.count > 1 ? ` (${t.reply.count} messages)` : ""}: "${one(t.reply.preview, 110)}"` : "";
     const how = t.task && (t.due !== undefined || t.reminded !== undefined) && t.key.startsWith("item:") ? ` (schedule entry ${t.task})` : "";
-    return `${n}. ${one(t.key, 120)} | ${standing(t, now)}${how} | ${one(t.text, 200)}${t.label ? ` | on the "${one(t.label, 40)}" list` : ""}${said}${t.key.startsWith("reply:") ? "" : ` | added ${t.by ? `by ${t.by} ` : ""}${ago(t.created, now)}${t.outside ? ", after reading mail or messages" : ""}`}`;
+    return `${n}. ${one(t.key, 120)} | ${standing(t, now)}${how} | ${one(t.text, 200)}${t.label ? ` | on the "${one(t.label, 40)}" list${t.ended ? `, made for something that ended ${today(t.ended)}: ask once whether it is still wanted` : ""}` : ""}${said}${t.key.startsWith("reply:") ? "" : ` | added ${t.by ? `by ${t.by} ` : ""}${ago(t.created, now)}${t.outside ? ", after reading mail or messages" : ""}`}`;
   };
   const from = Math.max(1, Math.floor(o.from ?? 1));
   const count = Math.max(1, Math.floor(o.count ?? 60));
@@ -269,7 +272,7 @@ export async function openList(now = Date.now(), o: { replies?: boolean; from?: 
       title: one(t.text, 240),
       detail: t.reply ? `${kind === "reply" ? "" : `${one(t.reply.who, 60)} wrote: `}${one(t.reply.preview, 140)}` : undefined,
       when: kind === "reply" ? `wrote ${formatTime(t.reply!.at)}` : standing(t, now),
-      meta: [t.label ? `${one(t.label, 40)} list` : "", kind === "reply" && t.reply!.count > 1 ? `${t.reply!.count} messages` : "", t.source ? `from ${one(t.source, 60)}` : ""].filter(Boolean).join(" · ") || undefined,
+      meta: [t.label ? `${one(t.label, 40)} list${t.ended ? ` (ended ${today(t.ended)})` : ""}` : "", kind === "reply" && t.reply!.count > 1 ? `${t.reply!.count} messages` : "", t.source ? `from ${one(t.source, 60)}` : ""].filter(Boolean).join(" · ") || undefined,
       can: kind === "reply" ? ["done"] : ["done", "snooze", ...(t.plain ? (["edit"] as const) : []), "remove"],
       outside: t.outside,
     };
@@ -478,9 +481,18 @@ export function settle(key: string, status: (typeof STATUSES)[number], what: str
     } else {
       const list = m[2].trim();
       if (!get("SELECT 1 AS x FROM list_items WHERE list = ? LIMIT 1", list)) throw new ToolError(`There is no list called "${list}".`);
-      // The list and its items are kept as they are; it just stops counting as open.
+      // Closing a list closes what is still open on it, here and now, by their word: a list is never put out of sight with things on it.
+      const left = all("SELECT id FROM list_items WHERE list = ? AND done = 0", list);
+      for (const i of left) {
+        run("UPDATE list_items SET done = 1, touched_at = ? WHERE id = ?", now, i.id);
+        for (const t of all("SELECT id FROM tasks WHERE item_id = ? AND cron IS NULL AND enabled = 1", i.id)) {
+          run("UPDATE tasks SET enabled = 0, nags_left = 0 WHERE id = ?", t.id);
+          run("INSERT INTO task_runs (task_id, at, result) VALUES (?, ?, ?)", t.id, now, "[removed by them]");
+        }
+      }
       run("INSERT INTO lists (name, relevant_until) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET relevant_until = excluded.relevant_until", list, now - 1);
-      closed = ` The ${one(list, 40)} list no longer counts as open (its items are kept; adding to it brings it back).`;
+      refreshPage(`list:${list}`);
+      closed = ` The ${one(list, 40)} list is closed${left.length ? `, and the ${left.length} thing${left.length === 1 ? "" : "s"} still open on it with it` : ""} (adding to it starts it again).`;
     }
   }
   run("INSERT INTO settled (key, note, status, at, outside) VALUES (?, ?, ?, ?, ?)", key || null, note.slice(0, 240), status, now, o.outside ? 1 : 0);

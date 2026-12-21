@@ -26,6 +26,11 @@ still ahead.
   to-do's time; words already there are not added again; a reminder that went off and is
   asked for again is moved, not copied. At start-up, once, an existing reminder and to-do for
   the same thing are joined.
+- **A date passing takes nothing off the list.** A list made for a trip or an event used to
+  drop out of sight, unticked to-dos included, once its end date passed. Now what is still
+  unticked stays on the list, marked as left over from something that ended. A general to-do
+  list takes no end date. Closing a whole list is still possible, by saying so, and ticks
+  what was on it.
 - **Conversations are on the list.** Someone you know waiting for your reply is a line on it.
   A to-do about that conversation is the same line, and closes when your reply goes out
   through the assistant. Strangers are counted, not listed.

@@ -3940,19 +3940,22 @@ test("version 2, what is open: one list built by code, with what was closed kept
   // The overview of lists gives each one's age, so an old list is not read out as today's.
   assert.match(String((await list("list_view", {})).content), /v2 packing: 3 open of 3, last changed 9 days ago/);
 
-  // "The packing list is not needed": the whole list stops counting, and the statement is kept.
-  assert.match(String((await ask("settle_item", { key: "list:v2 packing", what: "Vegas packing list", status: "ignore" }, owner)).content), /Recorded as ignore: Vegas packing list\. The v2 packing list no longer counts as open/);
+  // "The packing list is not needed": by their word the list is closed, and what was still open on it with it. The statement is kept.
+  assert.match(String((await ask("settle_item", { key: "list:v2 packing", what: "Vegas packing list", status: "ignore" }, owner)).content), /Recorded as ignore: Vegas packing list\. The v2 packing list is closed, and the 3 things still open on it with it/);
   out = String((await ask("open_items", {})).content);
   assert.doesNotMatch(listOf(out), /v2 packing|Goggles/);
   assert.match(closedOf(out), /\n- ignore, \d{4}-\d\d-\d\d: Vegas packing list(?: \([a-z]+:[^)\n]*\))?\n/);
-  assert.equal(items("v2 packing").filter((i) => i.done).length, 0, "its items are kept as they were");
+  assert.equal(items("v2 packing").filter((i) => !i.done).length, 0, "nothing is put out of sight while still open: closing the list ticks what was on it");
 
-  // A list for a trip carries the day it is over, and is left out entirely after it.
+  // A list for a trip carries the day it is over. After that day what is still unticked stays on their list, and says where it is from: nothing leaves by a date passing.
   assert.match(String((await list("list_add", { list: "v2 tahoe", items: ["Snow chains"], relevant_until: "2099-01-05", about: "Tahoe weekend" }, owner)).content), /counts as open until 2099-01-05/);
   assert.ok((await list("list_add", { list: "v2 tahoe", items: ["x"], relevant_until: "2020-01-01" }, owner)).is_error);
   assert.match(String((await ask("open_items", {})).content), /Snow chains/);
   run("UPDATE lists SET relevant_until = ? WHERE name = 'v2 tahoe'", now - DAY);
-  assert.doesNotMatch(String((await ask("open_items", {})).content), /Snow chains|v2 tahoe/);
+  assert.match(String((await ask("open_items", {})).content), /\| Snow chains \| on the "v2 tahoe" list, made for something that ended \d{4}-\d\d-\d\d: ask once whether it is still wanted \|/);
+  // A general to-do list takes no end date at all.
+  assert.match(String((await list("list_add", { list: "to-do", items: ["Sharpen the kitchen knives properly"], relevant_until: "2099-02-01" }, owner)).content), /No end date was set: a general to-do list does not end/);
+  assert.equal(get("SELECT relevant_until FROM lists WHERE name = 'to-do'")?.relevant_until ?? null, null);
   assert.match(String((await list("list_view", {})).content), /v2 tahoe: 1 open of 1, last changed [^\n]*\(for something that is over\)/);
   // A run that has read outside content cannot put an end date on a list that is already there.
   assert.match(String((await list("list_add", { list: "v2 errands", items: ["One more"], relevant_until: "2099-01-01" }, mkctx({ tainted: true }))).content), /end date was left as it was/);
