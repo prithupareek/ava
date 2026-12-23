@@ -948,7 +948,7 @@ test("the chat on the board: the same conversation, from the owner's own page on
     // From a phone's share menu: a page cannot do it, words count as somebody else's, and a command in them is only words.
     for (const h of [{}, { "x-share": "1", origin: "https://evil.example" }, { "x-share": "1", "tailscale-user-login": "someone@example.com" }]) assert.equal((await ask("POST", "/share", h as any, "x")).status, 403);
     const before = arrived.length;
-    assert.equal((await ask("POST", "/share", { "x-share": "1" }, "/policy https://news.example/a")).text, "That is with Ava.");
+    assert.equal((await ask("POST", "/share", { "x-share": "1" }, "/policy https://news.example/a")).text, `That is with ${(await import("../src/config")).config.assistantName}.`);
     assert.deepEqual([arrived[before].text, Boolean(arrived[before].forward_origin), arrived[before].entities], ["/policy https://news.example/a", true, undefined]);
     await ask("POST", "/share", { "x-share": "1" }, "%PDF-1.4 x");
     assert.equal(arrived[before + 1].document.mime_type, "application/pdf");
