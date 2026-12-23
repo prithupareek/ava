@@ -75,6 +75,9 @@ group conversations by the ids used, and it does; no message was sent to a real 
 
 ### Fixed
 
+- **Picking a day on the board waits for you.** An iPhone reports today as chosen the moment its
+  calendar opens, and the board took that as the answer. A day picked there now counts once you
+  confirm it.
 - **Setting a reminder cannot restart an old job.** A finished one-off whose name held the word
   "remind", but which was instructions to carry out, could be set going again by a reminder in
   similar words, with no card. Now only a plain line of words is ever set going that way.

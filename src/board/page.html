@@ -139,6 +139,8 @@ textarea.f{min-height:72px;resize:none;display:block}::placeholder{color:#71726d
 .quote{font-size:18px;line-height:26px;font-weight:400;overflow-wrap:anywhere}
 .row{display:flex;flex-wrap:wrap;gap:0 24px}
 .toast{position:fixed;z-index:12;left:50%;transform:translateX(-50%);bottom:calc(68px + var(--bot));background:var(--ink);color:#fff;border-radius:10px;padding:11px 16px;display:flex;gap:20px;width:max-content;max-width:calc(100% - 32px)}.toast button{font-weight:600;color:#ffb59c;flex:none}
+/* Over an open sheet it sits at the top, clear of the sheet's own buttons. */
+.open .toast{top:calc(10px + var(--top));bottom:auto;background:#fff;color:var(--ink)}.open .toast button{color:var(--late)}
 @media (min-width:64rem){
   .wrap{padding-bottom:48px}.wrap.wide{max-width:82rem;padding-inline:32px}
   .dock{position:static;border:0;background:none;padding:0 0 16px}.dock div{max-width:none}
@@ -220,7 +222,7 @@ function live() { if (!window.EventSource) return; var es = new EventSource("/ev
 document.addEventListener("visibilitychange", function () { if (!document.hidden) load(); });
 window.addEventListener("pageshow", function (e) { if (e.persisted) load(); });
 /** A field being typed in is never rebuilt under the person typing. */
-function typing() { var a = document.activeElement; return a && /^(TEXTAREA|INPUT)$/.test(a.tagName) && a.type !== "date"; }
+function typing() { var a = document.activeElement; return a && /^(TEXTAREA|INPUT)$/.test(a.tagName); }
 document.addEventListener("focusout", function () { setTimeout(function () { if (stale && !typing()) { stale = false; draw(); } }, 250); });
 
 function toast(words, undo) { clearTimeout(toastT); var h = $("say"); h.textContent = ""; var t = add(el("div", "toast"), el("span", "", words)); if (undo) t.appendChild(btn("", "Undo", function () { h.textContent = ""; undo(); })); h.appendChild(t); toastT = setTimeout(function () { h.textContent = ""; }, 6000); }
@@ -345,6 +347,8 @@ function picks(x, fn) {
   return L.reduce(function (g, q) { var d = plus(S.day, q[1]); return add(g, add(btn("btn" + (x && x.due === d && !x.why ? " sel" : ""), q[0], function () { fn(d); }), el("small", "", q[1] < 2 ? wd(d) + ", " + md(d) : md(d)))); }, el("div", "picks"));
 }
 function dayIn(label, v, fn) { var i = el("input"), w = el("label"), f = el("span", "f", v ? wd(v) + ", " + md(v) : "Pick a day"); f.style.display = "block"; i.type = "date"; i.value = v || ""; i.onclick = function () { try { i.showPicker(); } catch (e) {} }; i.onchange = function () { f.textContent = i.value ? wd(i.value) + ", " + md(i.value) : "Pick a day"; fn(i.value); }; return add(w, el("span", "cap", label), add(el("span", "dayin"), f, i)); }
+// An iPhone says "today" the moment its calendar opens, and again at every tap in it. So a day picked there only counts once it is confirmed.
+function dayPick(v, fn) { var day = "", ok = btn("btn p go", "", function () { if (day) fn(day); }); ok.hidden = true; ok.style.marginTop = "8px"; return add(el("div"), dayIn("Another day", v, function (d) { day = d; ok.hidden = !d; ok.textContent = d ? "Set to " + wd(d) + ", " + md(d) : ""; }), ok); }
 function sel(opts, v, label, fn) { var s = el("select"); s.setAttribute("aria-label", label); opts.forEach(function (o) { var n = el("option", "", o[1]); n.value = o[0]; n.selected = String(o[0]) === String(v); s.appendChild(n); }); s.onchange = function () { fn(s.value); }; return s; }
 function kv(k, node, small) { return add(el("div"), add(el("span", "k", k), small ? el("small", "", small) : null), node); }
 function remSel(x) { var opts = REM.slice(); if (x.rem != null && !REM.some(function (r) { return r[0] === String(x.rem); })) opts.unshift([String(x.rem), x.rem + " days before"]); return sel(opts, x.rem == null ? "" : String(x.rem), "Reminder", function (v) { change("", function () { x.rem = v === "" ? null : +v; x.rt = ""; }, { a: "rem", k: x.k, days: v === "" ? null : +v }); }); }
@@ -353,7 +357,7 @@ function whenSheet(c, x) {
   var go = function (d) { sheet = sheet.back; setDue(x, d); };
   c.appendChild(head("When is it due?", x.title));
   if (x.why) c.appendChild(add(el("div", "note"), el("span", "", md(x.due) + "? " + x.why), btn("btn p", "Yes", function () { go(x.due); })));
-  add(c, picks(x, go), dayIn("Another day", x.due, function (v) { if (v) go(v); }), add(el("div", "facts"), kv("Reminder", remSel(x), x.rt || "moves with the due date")));
+  add(c, picks(x, go), dayPick(x.due, go), add(el("div", "facts"), kv("Reminder", remSel(x), x.rt || "moves with the due date")));
   c.appendChild(add(el("div", "row"), lane(x) !== "today" ? btn("btn", "Do it today, keep the date", function () { sheet = null; pull(x); }) : null, x.pin ? btn("btn", "Not today after all", function () { sheet = null; change("Back to its date", function () { x.pin = false; }, { a: "today", k: x.k, on: false }); }) : null, btn("btn", "No date needed", function () { go(null); })));
 }
 function taskSheet(c, x, ft) {
@@ -382,7 +386,7 @@ function replySheet(c, r, ft) {
   add(ft, btn("btn", "No reply needed", function () { sheet = null; change("Cleared. " + first + " is back here if they write again", gone, { a: "reply_none", k: r.k }); }), btn("btn", "Later", function () { open({ s: "later", k: r.k }); }), el("span", "gap"), btn("btn p", "Draft reply", function () { sheet = null; change(S.name + " is drafting it. The card will be in the chat", null, { a: "reply_draft", k: r.k }); }));
   if (!r.need) c.appendChild(add(el("div", "row"), btn("btn", "This one does need a reply", function () { sheet = null; change("Moved up", function () { r.need = true; }, { a: "reply_need", k: r.k }); })));
 }
-function laterSheet(c, r) { var first = r.who.split(" ")[0], go = function (d) { sheet = null; change("Reply to " + first + ", " + say(d), function () { S.replies = S.replies.filter(function (y) { return y !== r; }); }, { a: "reply_later", k: r.k, day: d }); }; add(c, head("Reply to " + first + " when?", "It becomes a task with that date."), picks(null, go), dayIn("Another day", "", function (v) { if (v) go(v); })); }
+function laterSheet(c, r) { var first = r.who.split(" ")[0], go = function (d) { sheet = null; change("Reply to " + first + ", " + say(d), function () { S.replies = S.replies.filter(function (y) { return y !== r; }); }, { a: "reply_later", k: r.k, day: d }); }; add(c, head("Reply to " + first + " when?", "It becomes a task with that date."), picks(null, go), dayPick("", go)); }
 function daySheet(c, ft) {
   var d = sheet.d, L = S.tasks.filter(function (x) { return x.due === d || (d === S.day && lane(x) === "today"); }).sort(byDue), R = S.tasks.filter(function (x) { return x.remDay === d && x.due !== d; }); c.appendChild(head(fmt(d, { weekday: "long" }), md(d)));
   c.appendChild(L.length ? listOf(L, true) : el("p", "", "Nothing is due.")); if (R.length) c.appendChild(add(el("section"), el("span", "cap", "Reminders"), logList(R.map(function (x) { return { d: x.remTime, e: x.title, s: x.due ? "due " + say(x.due) : "" }; }))));
@@ -394,7 +398,7 @@ function goSheet(c, ft) {
   var late = x.due && away(x.due) < 0, step = function (words, fn, act) { s.at++; change(words, fn, act); }, set = function (d) { step("Due " + say(d), function () { x.due = d; x.why = ""; x.fyi = false; x.pin = false; }, { a: "due", k: x.k, day: d }); }, b = el("div", "bar"), i = el("i"), gone = function () { S.tasks = S.tasks.filter(function (y) { return y !== x; }); };
   add(c, head(x.title, (s.at + 1) + " of " + s.ks.length + (x.p ? ", " + pname(x.p) : ""))); i.style.width = s.at / s.ks.length * 100 + "%"; c.appendChild(add(b, i));
   if (late) c.appendChild(el("p", "", "It was due " + wd(x.due) + ", " + md(x.due) + ". When now?")); else if (x.why) { var y = btn("btn p go", "Yes, " + wd(x.due) + ", " + md(x.due), function () { set(x.due); }); y.setAttribute("data-first", ""); add(c, add(el("div"), el("p", "", x.why), el("p", "cap", "Is this the date?")), y); } else c.appendChild(el("p", "", "No date yet. When should it be done?"));
-  add(c, picks(null, set), dayIn("Another day", "", function (v) { if (v) set(v); }));
+  add(c, picks(null, set), dayPick("", set));
   add(ft, late ? btn("btn", "Already done", function () { step("Done", gone, { a: "done", k: x.k }); }) : btn("btn", "No date needed", function () { step("Kept in Low / FYI", function () { x.due = null; x.why = ""; x.fyi = true; }, { a: "due", k: x.k, day: null }); }), btn("btn", "Dismiss", function () { step("Dismissed", gone, { a: "dismiss", k: x.k }); }), el("span", "gap"), btn("btn", "Skip", function () { s.at++; draw(); }));
 }
 function projSheet(sh, c) {
@@ -447,7 +451,7 @@ function draw() {
       s.appendChild(c); if (f.childNodes.length) s.appendChild(f); else if (!tall) c.style.paddingBottom = "calc(20px + var(--bot))"; add(o, shade, s); if (!sheet.fresh) c.scrollTop = y; sheet.fresh = false;
     }
   }
-  document.body.style.overflow = sheet ? "hidden" : ""; if (k) focusOn(k);
+  document.body.style.overflow = sheet ? "hidden" : ""; document.body.classList.toggle("open", Boolean(sheet)); if (k) focusOn(k);
 }
 function setTab(t) { tab = t; proj = null; filter = null; sheet = null; draw(); window.scrollTo(0, 0); }
 document.addEventListener("keydown", function (e) {
