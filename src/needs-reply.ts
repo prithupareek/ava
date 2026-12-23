@@ -1,8 +1,9 @@
 import { formatTime } from "./config";
-import { all, run } from "./db";
+import { all, kv, run, setKv } from "./db";
 import { connectorTools } from "./connectors";
 import { Invite, invitesWaiting } from "./invites";
 import { complete } from "./llm";
+import { macWaiting, sentToMany } from "./mac-mail";
 import { lookUp } from "./tools";
 import { mailQueryInput, mailTool } from "./tools/brief";
 import { googleTools } from "./tools/google";
@@ -115,6 +116,9 @@ async function mailWaiting(days: number, now: number): Promise<Waiting[]> {
   const inbox = parse(await lookUp(tool, mailQueryInput(tool, `in:inbox -category:promotions -category:social -category:updates -category:forums newer_than:${days}d`, 60), "needs a reply"));
   const sent = parse(await lookUp(tool, mailQueryInput(tool, `in:sent newer_than:${days}d`, 80), "needs a reply"));
   const answered = new Map<string, number>();
+  // Which address this service is signed in to, so the same account in the Mac's Mail app is not read a second time.
+  const own = sent[0]?.from.match(/[^\s<>"]+@[^\s<>"]+/)?.[0]?.toLowerCase();
+  if (own && kv("connected_mail") !== own) setKv("connected_mail", own);
   for (const m of sent) if (m.thread) answered.set(m.thread, Math.max(answered.get(m.thread) ?? 0, m.at));
   const newest = new Map<string, Mail & { count: number }>();
   for (const m of inbox) {
@@ -133,6 +137,15 @@ async function mailWaiting(days: number, now: number): Promise<Waiting[]> {
   return rows;
 }
 
+/** The same for every other account signed in on this Mac, from the Mail app's own index. */
+async function macMailWaiting(days: number, now: number): Promise<Waiting[]> {
+  const rows = macWaiting(days, now).filter((m) => !AUTOMATED.test(m.from) && !CALENDAR_MAIL.test(m.subject));
+  const many = await sentToMany(rows.filter((m) => !m.wroteIn).map((m) => m.id));
+  return rows
+    .filter((m) => !many.has(m.id))
+    .map((m) => ({ key: `email:mac-${m.conversation ? `c${m.conversation}-${m.account.id.slice(0, 8)}` : `m${m.id}`}`, where: "email" as const, who: m.from.replace(/\s*<[^>]*>\s*$/, "").trim() || m.from, at: m.at, preview: `${m.subject}${m.preview ? `: ${m.preview}` : ""}`.slice(0, 140), count: m.count, known: m.wroteIn, gist: `${m.subject}: ${m.preview}` }));
+}
+
 /** Everyone waiting on the owner, people they know first, then newest first. A place that cannot be read just now is left out and named in `missed`. */
 export async function needsReply(days = 14, now = Date.now()): Promise<{ rows: Waiting[]; missed: string[] }> {
   const rows: Waiting[] = [];
@@ -149,6 +162,7 @@ export async function needsReply(days = 14, now = Date.now()): Promise<{ rows: W
   if (whatsappOn()) await attempt("WhatsApp", () => waUnanswered(days, now).map((u) => ({ key: `whatsapp:${u.key}`, where: "WhatsApp" as const, who: u.who, at: u.at, preview: u.preview, count: u.count, known: !/^an unknown number|^someone not in your contacts|not in your contacts\)/.test(u.who) })));
   // Mail and the calendar are asked for over the internet, which fails now and then: what was read a little while ago is better than nobody.
   await attempt("email", () => mailWaiting(days, now).catch((e) => (mailCache && now - mailCache.at < 2 * 3600_000 ? mailCache.rows : Promise.reject(e))));
+  if (on("mail")) await attempt("the Mail app", () => macMailWaiting(days, now));
   await attempt("the calendar", async () => (await invitesWaiting(now)) ?? []);
   // A conversation they ticked as needing no answer stays off the list until something newer arrives in it.
   // Keys are compared without regard to case: the assistant gives them back in lower case.

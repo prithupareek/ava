@@ -101,6 +101,8 @@ const REFUSED_FOR = 7 * 24 * 3600_000;
 export const lacksPermission = (tool: string) => void setKv(`noperm:${tool}`, String(Date.now()));
 const refused = () => new Set(all("SELECT key, value FROM kv WHERE key LIKE 'noperm:%'").filter((r) => Date.now() - Number(r.value) < REFUSED_FOR).map((r) => String(r.key).slice("noperm:".length)));
 
+/** The services connected now, by their short names. */
+export const connectedServices = (): string[] => [...cache.composio, ...cache.mcp].map((s) => s.toLowerCase());
 let standIn: ToolDef[] | undefined;
 /** Tests stand in for the connected services. */
 export const setConnectorTools = (tools?: ToolDef[]) => void (standIn = tools);

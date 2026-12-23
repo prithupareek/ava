@@ -6,6 +6,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { config, formatTime, today, voiceEnabled } from "./config";
+import { mailStopped } from "./accounts";
 import { all, db, get } from "./db";
 import { firstLine } from "./tools/types";
 import { incident } from "./feedback";
@@ -158,6 +159,9 @@ export async function checks(): Promise<Check[]> {
     const ok = await reachable(WHATSAPP_BRIDGE_PORT);
     out.push({ name: "WhatsApp", ok, warn: true, detail: ok ? "the bridge is running" : "The WhatsApp bridge isn't running, so I can't read or send WhatsApp messages. npm start on the Mac starts it and brings it back if it stops; if it stays down, look at the lines marked [whatsapp] in that terminal (it may need its QR code scanned again)." });
   }
+
+  const mail = await mailStopped().catch(() => undefined);
+  if (mail) out.push({ name: "Mail app", ok: false, warn: true, detail: `Mail is closed on your Mac, so nothing from ${mail.names.join(", ")} has reached me since ${formatTime(mail.since)}. Open your board, tap my name at the bottom and then "Keep Mail open", and I'll see to it from now on; or open Mail yourself.` });
 
   // Each task has its own time budget; waiting on the owner's answer can add up to half an hour.
   const stuck = all("SELECT id, title FROM workers WHERE status = 'running' AND created_at + (COALESCE(minutes, ?) + 45) * 60000 < ?", config.workerMinutes, Date.now());

@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
 import { calendarHelperBuilt } from "./tools/apple-calendar";
+import { accountsTick } from "./accounts";
 import { boardTick, startBoard, stopBoard } from "./board";
 import { moveToTodosOnce } from "./todo";
 import { joinDuplicatesOnce } from "./tools/open";
@@ -116,6 +117,9 @@ startBusyFile();
 if (process.platform === "darwin" && config.macApps.includes("calendar") && !calendarHelperBuilt()) {
   execFile("bin/calendar-helper", [], { timeout: 300_000 }, (err, out) => console.log(`[calendar] ${err ? `the calendar helper was not built: ${String(out || err.message).trim().split("\n").at(-1)}` : "built the calendar helper"}`));
 }
+// The accounts signed in on this Mac are looked for, not listed anywhere (see accounts.ts).
+setTimeout(() => void accountsTick().catch((e) => console.error("[accounts]", (e as Error).message)), 20_000).unref();
+setInterval(() => void accountsTick().catch((e) => console.error("[accounts]", (e as Error).message)), 5 * 60_000).unref();
 // Who is waiting on the owner is read every so often in the daytime, so the board has it ready (see board.ts).
 setInterval(() => void boardTick().catch(() => {}), 60_000).unref();
 // See keepPromptWarm: one tiny request when nearly an hour has passed in the daytime with nothing asked.

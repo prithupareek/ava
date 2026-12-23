@@ -8,6 +8,8 @@ import { all, get, run } from "./db";
 import { complete } from "./llm";
 import type { Waiting } from "./needs-reply";
 import { lookUp } from "./tools";
+import { macConversation, macThreadJson } from "./mac-mail";
+import { mailTools } from "./tools/mail";
 import { Rich, fromHtml, fromText, words } from "./rich";
 import { attachmentFile, groupFor, macTools, textsIn, toJpeg } from "./tools/mac";
 import { INVISIBLE, ToolDef, ToolError, neutralize, untrusted } from "./tools/types";
@@ -226,6 +228,12 @@ export async function conversationOf(w: Waiting): Promise<Conversation> {
       return { who: m.who, at: m.at, mine: m.mine, text: m.text, rich: [...fromText(m.words, true), ...(picture ? [["p", [["img", id]]] as Rich] : [])], ...(m.media && !picture ? { files: [m.file || m.media] } : {}) };
     });
     return finish({ to: chat.group ? `Everyone in the group "${chat.name}"` : chat.name, others: [], messages, pictures, tool, input: (message) => ({ recipient, message }) });
+  }
+  if (w.key.startsWith("email:mac-")) {
+    // From an account the Mail app keeps: read from this Mac, and answered through the Mail app, from the account it came to.
+    const { account: box, id: number } = macConversation(id.slice(4));
+    const { address, ...t } = mailThread(await macThreadJson(box, number), [...config.ownerEmails, ...(box.address ? [box.address] : [])]);
+    return finish({ ...t, tool: mailTools.find((x) => x.name === "mail_send")!, input: (body, all) => ({ reply_to_id: number, to: address, ...(all && t.others.length ? { cc: t.others.join(", ") } : {}), body }) });
   }
   if (w.key.startsWith("email:")) {
     const reader = tools.find((t) => t.name === "GMAIL_FETCH_MESSAGE_BY_THREAD_ID");

@@ -1,3 +1,4 @@
+import { followedAccounts } from "../mac-mail";
 import { leftOut } from "../calendars";
 import { nextInProject } from "../todo";
 import { needsReplyText } from "../needs-reply";
@@ -244,8 +245,8 @@ export const briefTools: ToolDef[] = [
           if (!tool) return "";
           return (await mailLines(tool, `in:sent after:${Math.floor(since / 1000)}`, 25, true)).join("\n");
         }),
-        ...(on("mail") ? [section("Email (Mail app on the Mac: iCloud and other accounts)", () => renderMail(searchMail({ sinceMs: since, inboxOnly: true, limit: 30 })))] : []),
-        ...(on("mail") ? [section("Email they sent from the Mail app (what is here they have already answered)", () => sentMailLines(since, 20).join("\n"))] : []),
+        ...(on("mail") ? [section("Email (Mail app on the Mac: iCloud and other accounts)", () => renderMail(searchMail({ sinceMs: since, inboxOnly: true, limit: 30, accounts: followedAccounts().map((a) => a.id) })))] : []),
+        ...(on("mail") ? [section("Email they sent from the Mail app (what is here they have already answered)", () => sentMailLines(since, 20, followedAccounts().map((a) => a.id)).join("\n"))] : []),
         ...(on("messages")
           ? [
               section("Texts received", () => {

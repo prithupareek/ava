@@ -300,6 +300,7 @@ function board(m) {
   m.appendChild(readout());
   if (sl.length > 1) ng.appendChild(nudge(" late", some(sl.length, "task") + " slipped", "Give each a new date, or close it", "Sort", through(sl)));
   if (un.length) ng.appendChild(nudge("", some(un.length, "date") + " to check", "Dates in grey are " + S.name + "’s guesses", "Check", through(un)));
+  if (S.mail && S.mail.stopped.length && !S.mail.kept) ng.appendChild(nudge(" late", "Mail is closed on your Mac", "Nothing new from " + S.mail.stopped.join(", "), "Fix", function () { setTab("ava"); }));
   if (S.cards.length) ng.appendChild(nudge("", some(S.cards.length, "thing") + " waiting for your okay", "Answer on the card in the chat", "See", function () { setTab("ava"); }));
   if (ng.childNodes.length) m.appendChild(ng);
   if (S.projects.length) m.appendChild([null].concat(S.projects.map(function (p) { return p.id; }), [0]).reduce(function (f, q) { var b = btn("", q === null ? "All" : pname(q), function () { filter = q; draw(); }, "f" + q); b.setAttribute("aria-pressed", filter === q); return add(f, b); }, el("div", "filter")));
@@ -343,6 +344,15 @@ function two(a, b, c) { return add(el("div", "sp"), add(el("div", "", a), b ? el
 function ava(m) {
   m.appendChild(add(el("header", "title"), el("h1", "", S.name), el("p", "", "What needs you, what runs by itself, and what was closed.")));
   var stop = function (r, words) { return btn("link q", "Stop", function () { change(words, null, { a: "stop", k: r.k, title: r.t }); }, "s" + r.k); };
+  // What it can see is further down, unless something there has stopped: then it comes first.
+  var broken = S.mail && S.mail.stopped.length && !S.mail.kept, sees = function () {
+    if (S.accounts && S.accounts.length) {
+      var keep = S.mail.kept ? btn("link q", "Stop keeping Mail open", function () { change("Mail is left alone from now on", function () { S.mail.kept = false; }, { a: "keep_mail", on: false }); }) : btn("btn p", "Keep Mail open", function () { change("Opening Mail in the background", function () { S.mail.kept = true; }, { a: "keep_mail", on: true }); });
+      var viaMail = S.accounts.some(function (x) { return /Mail app/.test(x.s); });
+      lines(m, "What " + S.name + " can see", S.accounts.map(function (x) { var r = two(x.t, x.s); if (!x.ok) r.querySelector("small").style.color = "var(--late)"; return r; }).concat(viaMail ? [two(S.mail.kept ? "Mail is kept open in the background" : "Mail only brings mail in while it is open", S.mail.kept ? "If it closes, it is opened again without coming to the front." : "It would run out of sight, and be opened again if it closes.", keep)] : []), "");
+    }
+  };
+  if (broken) sees();
   lines(m, "Needs you", S.cards.map(function (c) { return two(c.t, "Raised " + c.at + ". Answer on its card in the chat."); }).concat(S.asks.map(function (q) {
     var n = el("input", "f"), d = el("div", "in"), go = function () { if (n.value.trim()) { var v = n.value.trim(); n.blur(); change("Sent", function () { S.asks = S.asks.filter(function (x) { return x !== q; }); }, { a: "answer", id: q.id, text: v }); } };
     n.type = "text"; n.placeholder = "Your answer"; n.enterKeyHint = "send"; n.setAttribute("aria-label", "Answer: " + q.t); n.onkeydown = function (e) { if (e.key === "Enter") go(); }; d.style.marginTop = "8px";
@@ -350,6 +360,7 @@ function ava(m) {
   })), "Nothing. Questions that can wait are put here.");
   lines(m, "You're waiting on", S.waits.map(function (w) { return two(w.t, w.s, stop(w, "No longer waiting")); }), "Nobody.");
   lines(m, "Runs by itself", S.doing.map(function (w) { return two(w.t, w.s, w.k ? stop(w, "Stopped") : null); }), "Nothing beyond the morning plan and the evening summary.");
+  if (!broken) sees();
   if (S.did.length) lines(m, "Done without asking, last 24 hours", S.did.map(function (w) { return two(w.t, w.s); }), "");
   lines(m, "Closed in the last 7 days", S.closed.map(function (o) { return two(o.t, o.s, o.k ? btn("link", "Put back", function () { change("Back on the board", null, { a: "back", k: o.k }); }) : null); }), "Nothing.");
 }

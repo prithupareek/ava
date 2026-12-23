@@ -3,6 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { accountsSeen, keepMailOpen, mailKeptOpen, mailStopped } from "./accounts";
 import { config, today } from "./config";
 import { all, get, run } from "./db";
 import { ANSWERS, inviteTools } from "./invites";
@@ -159,6 +160,8 @@ export async function boardState(now = Date.now(), who = replies(now)) {
     hold: config.undoSeconds,
     cards: pendingCards().map((c) => ({ t: line(c.line, 200), at: moment(c.at, now) })),
     asks: all("SELECT id, text FROM questions WHERE answered_at IS NULL ORDER BY id LIMIT 30").map((q) => ({ id: Number(q.id), t: line(q.text, 400) })),
+    accounts: (await accountsSeen(now).catch(() => [])).map((a) => ({ t: line(a.name, 120), s: line(a.detail, 240), ok: a.ok })),
+    mail: { kept: mailKeptOpen(), stopped: (await mailStopped(now).catch(() => undefined))?.names ?? [] },
     waits, doing, closed: closed.slice(0, 40), did: doneUnasked(now),
     doneToday: Number(get("SELECT COUNT(*) AS n FROM list_items WHERE done = 1 AND touched_at >= ? AND (list = ? OR project_id IS NOT NULL)", momentOn(day, "00:00"), TODO)?.n ?? 0),
     projects: activeProjects().map((p) => ({ id: p.id, name: p.name, goal: p.goal, notes: p.notes, target: p.target ?? "", people: p.people.join(", "), aliases: p.aliases, log: all("SELECT at, entry FROM project_log WHERE project_id = ? ORDER BY at DESC, id DESC LIMIT 20", p.id).map((l) => ({ d: shortDay(Number(l.at)), e: line(l.entry, 400), s: "" })) })),
@@ -461,6 +464,11 @@ export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): 
     case "drop_question":
       if (!run("UPDATE questions SET answered_at = ?, answer = '(dismissed on the board)' WHERE id = ? AND answered_at IS NULL", now, Number(a.id) || 0).changes) no("That question is no longer open.");
       return {};
+    case "keep_mail": {
+      const was = mailKeptOpen();
+      void keepMailOpen(a.on === true).then(changed);
+      return { undo: canUndo(() => void keepMailOpen(was)) };
+    }
     case "stop":
       if (!/^(wait|routine|alert|reminder):\d+$/.test(k)) no("That can't be stopped here.");
       settle(k, k.startsWith("wait:") ? "done" : "cancelled", text(a.title, 200) || k, { because: "stopped on the board", now });

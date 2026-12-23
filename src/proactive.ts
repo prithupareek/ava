@@ -1,3 +1,4 @@
+import { followedAccounts } from "./mac-mail";
 import { begun, ended } from "./inbox";
 import { dueWords, openList } from "./tools/open";
 import { waSince, whatsappOn } from "./whatsapp";
@@ -78,9 +79,9 @@ async function activitySince(since: number): Promise<Section[]> {
   const x = Date.now() - since > 2 * 3600_000 ? 4 : 1;
   const tools = await connectorTools();
   const mail = mailTool(tools);
-  if (on("mail")) await add("Email received (Mail app on the Mac)", () => searchMail({ sinceMs: since, inboxOnly: true, limit: 25 * x }).filter((m) => !AUTOMATED.test(m.from)).map((m) => renderMail([m])));
+  if (on("mail")) await add("Email received (Mail app on the Mac)", () => searchMail({ sinceMs: since, inboxOnly: true, limit: 25 * x, accounts: followedAccounts().map((a) => a.id) }).filter((m) => !AUTOMATED.test(m.from)).map((m) => renderMail([m])));
   // What they sent from the Mail app themselves (their iCloud account, say), so a reply they have already written is not offered to them again.
-  if (on("mail")) await add("Email they sent (Mail app on the Mac)", () => sentMailLines(since, 15 * x));
+  if (on("mail")) await add("Email they sent (Mail app on the Mac)", () => sentMailLines(since, 15 * x, followedAccounts().map((a) => a.id)));
   if (mail) {
     // Everything Gmail has not filed as advertising, social networks or mailing lists. Its
     // "primary" tab alone is too narrow: on many accounts mail from people, bookings and

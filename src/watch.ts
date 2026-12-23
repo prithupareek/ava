@@ -10,7 +10,9 @@ import { audit } from "./policy";
 import { runTool, setAfterSend } from "./tools";
 import { mailQueryInput, mailTool, whatsappReader } from "./tools/brief";
 import { googleTools } from "./tools/google";
-import { newTextsFrom } from "./tools/mac";
+import { followedAccounts } from "./mac-mail";
+import { newTextsFrom, on } from "./tools/mac";
+import { renderMail, searchMail } from "./tools/mail";
 import { answeredIn } from "./tools/open";
 import { ToolDef, ToolError, neutralize, parseUntil, requireString, systemCtx } from "./tools/types";
 import { notify } from "./notify";
@@ -45,7 +47,15 @@ async function look(w: { where: Where; who: string; address: string | null; sinc
     // Everyone the message went to counts: a reply from the person copied in is an answer too.
     const from = (w.address ?? "").split(",").map((a) => a.trim()).filter(Boolean);
     const query = `from:(${from.length > 1 ? from.filter(plainAddress).join(" OR ") : mailFrom(w.address, w.who)}) after:${Math.floor(w.since / 1000)}`;
+    // Every other account signed in on this Mac is looked in as well: an answer can come to any of them.
+    if (on("mail")) {
+      const accounts = followedAccounts().map((a) => a.id);
+      const names = from.length ? from : [w.who];
+      const rows = names.flatMap((n) => searchMail({ from: n, sinceMs: w.since, inboxOnly: true, limit: 5, accounts }));
+      if (rows.length) return maskCodes(renderMail(rows)).slice(0, 6000);
+    }
     const tool = mailTool(tools);
+    if (!tool && on("mail")) return "";
     if (!tool) throw new ToolError("no email connection to look in");
     const r = await runTool([tool], tool.name, mailQueryInput(tool, query, 5), ctx());
     if (r.is_error) throw new Error(String(r.content).slice(0, 200));

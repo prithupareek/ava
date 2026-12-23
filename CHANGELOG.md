@@ -45,8 +45,8 @@ still ahead.
 - **Orange on the board means now**: today, what is late, a draft to read, where you are, and the
   one button a screen is for. Before, it showed only when something was late.
 
-Not tried for real: a call through the new list, and an invitation's answer really going out
-from the board.
+Not tried for real: a call through the new list, an invitation's answer really going out from
+the board, and a reply sent from it through the Mail app.
 
 - **One list of what is yours to do.** Reminders, to-do lists and "who needs a reply" were
   kept and shown as separate things, each with its own rules, and the assistant chose which
@@ -76,6 +76,11 @@ person's records. Conversations were tested through a stand-in for WhatsApp only
 
 ### Added
 
+- **Every account on the Mac is followed, with nothing to set up.** Mail from each account signed
+  in there (iCloud, work, any added later) feeds who is waiting, the regular look, the catch-up
+  and "tell me when they write", and can be answered on the board from the account it came to.
+  The assistant's page on the board lists what it can see and says when an account has stopped.
+  The Mail app brings mail in only while it is open: a button keeps it open in the background.
 - **The chat is kept on the Mac as it passes through Telegram**, for 180 days, readable only by
   the owner's account, so that it can be shown and used in the owner's own web app next. What
   is done there will run the same code as a message in Telegram. Nothing uses it yet.
@@ -96,6 +101,9 @@ group conversations by the ids used, and it does; no message was sent to a real 
 
 ### Fixed
 
+- **Silence was taken for "no mail".** With the Mail app closed, accounts read through it stood
+  still and nothing said so. And the inbox of a Google account in the Mail app was never found,
+  because it is marked there by a label and not kept as a mailbox of its own.
 - The names of the people texted most, which help a call hear a name right, came back empty.
 - **A draft survives a hiccup in the mail connection.** Reading the conversation was tried once;
   a failure of a few seconds meant no draft. It is tried again, and if it still cannot be read

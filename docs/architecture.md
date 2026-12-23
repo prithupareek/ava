@@ -87,6 +87,7 @@ the summary or in search either; the assistant's own replies about them are.
 | `src/todo.ts`, `src/tools/todo.ts` | A to-do in full: due day, project, steps, notes, what happened, and the reminder that follows its due day; the tool that writes one down or changes it |
 | `src/tools/open.ts` | What is open, as one list built from the records, in parts by due day; the one way anything kept for later is closed |
 | `src/needs-reply.ts` | Who is waiting on you: every conversation where the last word is not yours, and unanswered invitations |
+| `src/accounts.ts`, `src/mac-mail.ts` | Which accounts can be seen, found by looking, and whether each is current; mail from every account signed in on the Mac |
 | `src/rich.ts` | What somebody wrote, with its formatting, as a small safe tree: no markup of theirs reaches a page |
 | `src/chat.ts` | The chat as it passes through the bot, kept on the Mac, and the way in for a second place to use it from |
 | `src/invites.ts` | Calendar invitations: finding the unanswered ones, and answering one |

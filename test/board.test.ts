@@ -680,3 +680,101 @@ test("a conversation on the board: read ahead with its background, and still rea
     await empty();
   }
 });
+
+test("mail from every account on the Mac: found by itself, left to the connected service when that reads it, answered from the account it came to; and said to have stopped when the Mail app is closed", { skip: process.platform !== "darwin" }, async () => {
+  await empty();
+  const { DatabaseSync } = await import("node:sqlite");
+  const { config } = await import("../src/config");
+  const { setKv, run, kv } = await import("../src/db");
+  const mac = await import("../src/tools/mac");
+  const m = await import("../src/mac-mail");
+  const accounts = await import("../src/accounts");
+  const { conversationOf } = await import("../src/replies");
+  const { words } = await import("../src/rich");
+  const { setNotifier } = await import("../src/notify");
+  const home = fs.mkdtempSync(path.join(dir, "mailapp-"));
+  const saved = { ...mac.macPaths };
+  const apps = config.macApps;
+  Object.assign(mac.macPaths, { mail: path.join(home, "Mail"), accounts: path.join(home, "Accounts.sqlite") });
+  (config as any).macApps = ["mail"];
+  const box = path.join(home, "Mail", "V10");
+  fs.mkdirSync(path.join(box, "MailData"), { recursive: true });
+  const now = Date.now();
+  const sec = (h: number) => Math.floor((now - h * 3600_000) / 1000);
+  const index = new DatabaseSync(path.join(box, "MailData", "Envelope Index"));
+  // Ids as large as the real ones, which do not fit a plain number.
+  index.exec(`
+    CREATE TABLE messages (ROWID INTEGER PRIMARY KEY, message_id INTEGER, conversation_id INTEGER, sender INTEGER, subject_prefix TEXT, subject INTEGER, summary INTEGER, date_received INTEGER, mailbox INTEGER, read INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0);
+    CREATE TABLE addresses (ROWID INTEGER PRIMARY KEY, address TEXT, comment TEXT); CREATE TABLE subjects (ROWID INTEGER PRIMARY KEY, subject TEXT); CREATE TABLE summaries (ROWID INTEGER PRIMARY KEY, summary TEXT);
+    CREATE TABLE mailboxes (ROWID INTEGER PRIMARY KEY, url TEXT); CREATE TABLE labels (message_id INTEGER, mailbox_id INTEGER);
+    INSERT INTO mailboxes VALUES (1, 'imap://AAAA1111-0/INBOX'), (2, 'imap://BBBB2222-0/%5BGmail%5D/All%20Mail'), (3, 'imap://BBBB2222-0/INBOX'), (4, 'imap://AAAA1111-0/Sent%20Messages');
+    INSERT INTO addresses VALUES (1, 'ada@orchard.example', 'Ada Finch'), (2, 'sam@cloud.example', 'Sam'), (3, 'news@shop.example', 'The Shop'), (4, 'bo@work.example', 'Bo');
+    INSERT INTO subjects VALUES (1, 'Apples'), (2, 'Sale'), (3, 'Budget'), (4, 'Filed away');
+    INSERT INTO messages (ROWID, message_id, conversation_id, sender, subject, date_received, mailbox) VALUES
+      (11, -5061503540636038042, 900, 1, 1, ${sec(30)}, 1), (12, 469054468944260003, 900, 2, 1, ${sec(20)}, 4), (13, 8349810272494129802, 900, 1, 1, ${sec(2)}, 1),
+      (21, 21, 901, 3, 2, ${sec(3)}, 1), (31, 31, 902, 4, 3, ${sec(4)}, 2), (32, 32, 903, 4, 4, ${sec(5)}, 2);
+    INSERT INTO labels VALUES (31, 3);
+  `);
+  index.close();
+  const people = new DatabaseSync(mac.macPaths.accounts);
+  people.exec(`CREATE TABLE ZACCOUNT (Z_PK INTEGER PRIMARY KEY, ZPARENTACCOUNT INTEGER, ZACCOUNTDESCRIPTION VARCHAR, ZUSERNAME VARCHAR, ZIDENTIFIER VARCHAR);
+    INSERT INTO ZACCOUNT VALUES (1, NULL, 'Cloud', 'sam@cloud.example', 'AAAA1111-0'), (2, NULL, 'Work', 'sam@work.example', 'BBBB2222-0');`);
+  const keep = (id: number, raw: string) => fs.writeFileSync(path.join(box, `${id}.emlx`), `${Buffer.byteLength(raw)}\n${raw}<?xml version="1.0"?>`);
+  keep(11, "From: Ada Finch <ada@orchard.example>\r\nTo: sam@cloud.example\r\nSubject: Apples\r\n\r\nWould you like some?");
+  keep(12, "From: Sam <sam@cloud.example>\r\nTo: ada@orchard.example\r\nSubject: Re: Apples\r\n\r\nYes please");
+  keep(13, 'From: =?utf-8?q?Ada_Finch?= <ada@orchard.example>\r\nTo: sam@cloud.example\r\nCc: cy@orchard.example\r\nSubject: Re: Apples\r\nContent-Type: multipart/mixed; boundary="b1"\r\n\r\n--b1\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n<p>Caf=C3=A9 on <b>Fri=\r\nday</b>?</p>\r\n--b1\r\nContent-Type: application/pdf; name="map.pdf"\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0=\r\n--b1--\r\n');
+  keep(21, "From: The Shop <news@shop.example>\r\nList-Unsubscribe: <https://shop.example/u>\r\nSubject: Sale\r\n\r\nEverything must go");
+  let running = false;
+  const opened: number[] = [];
+  accounts.setMailApp({ running: async () => running, open: async () => Boolean(opened.push(1)) && (running = true) });
+  const told: string[] = [];
+  setNotifier(async (t) => void told.push(t));
+  try {
+    // Both accounts, though nobody listed them; the Google one's inbox by its label, and what is only filed there is not in the inbox.
+    assert.deepEqual(m.macWaiting(14, now).map((x) => [x.account.name, x.id, x.wroteIn]), [["Cloud", 13, true], ["Cloud", 21, false], ["Work", 31, false]]);
+    assert.deepEqual([...(await m.sentToMany([13, 21, 31]))], [21]);
+    // The connected service reads the work account itself: it is left to it.
+    setKv("connected_mail", "sam@work.example");
+    assert.deepEqual([...new Set(m.macWaiting(14, now).map((x) => x.account.name))], ["Cloud"]);
+
+    // The whole conversation, with its formatting; the answer goes from the account it came to, to who wrote, and copies nobody unless told to.
+    const c = await conversationOf(waiting({ key: "email:mac-c900-AAAA1111", where: "email", who: "Ada Finch" }));
+    assert.deepEqual(c.messages.map((x) => [x.mine, words(x.rich!)]), [[false, "Would you like some?"], [true, "Yes please"], [false, "Caf\u00e9 on Friday?"]]);
+    assert.deepEqual([c.to, c.others, c.messages[2].files], ["Ada Finch, ada@orchard.example", ["cy@orchard.example"], ["map.pdf"]]);
+    assert.equal(c.tool.name, "mail_send");
+    assert.deepEqual(c.input("Lovely", false), { reply_to_id: 13, to: "ada@orchard.example", body: "Lovely" });
+    await assert.rejects(conversationOf(waiting({ key: "email:mac-c900-BBBB2222", where: "email" })), /no longer in the Mail app/);
+
+    // Closed for a while: said, by account, with since when. Never opened unless they asked for that.
+    const old = new Date(now - 5 * 3600_000);
+    fs.utimesSync(path.join(box, "MailData", "Envelope Index"), old, old);
+    await accounts.accountsTick();
+    assert.equal(opened.length, 0);
+    assert.deepEqual((await accounts.mailStopped())!.names, ["Cloud"]);
+    const seen = await accounts.accountsSeen();
+    assert.deepEqual(seen.filter((a) => /mail/.test(a.detail)).map((a) => [a.name, a.ok]), [["Cloud, sam@cloud.example", false], ["Work, sam@work.example", true]]);
+    await accounts.keepMailOpen(true);
+    assert.equal(opened.length, 1);
+    assert.equal(await accounts.mailStopped(), undefined);
+
+    // An account added on the Mac is mentioned once, and the first look only takes stock.
+    assert.equal(told.length, 0);
+    people.exec("INSERT INTO ZACCOUNT VALUES (3, NULL, 'Club', 'sam@club.example', 'CCCC3333-0')");
+    const more = new DatabaseSync(path.join(box, "MailData", "Envelope Index"));
+    more.exec("INSERT INTO mailboxes VALUES (9, 'imap://CCCC3333-0/INBOX')");
+    more.close();
+    await accounts.accountsTick();
+    await accounts.accountsTick();
+    assert.equal(told.length, 1);
+    assert.match(told[0], /^Club is a new mail account on your Mac/);
+  } finally {
+    people.close();
+    accounts.setMailApp({ running: async () => true, open: async () => true });
+    setNotifier(async () => {});
+    for (const k of ["connected_mail", "keep_mail_open", "accounts_known"]) run("DELETE FROM kv WHERE key = ?", k);
+    assert.equal(kv("connected_mail"), undefined);
+    Object.assign(mac.macPaths, saved);
+    (config as any).macApps = apps;
+    await empty();
+  }
+});

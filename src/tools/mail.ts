@@ -19,14 +19,14 @@ import { ToolDef, ToolError, neutralize, requireString } from "./types";
  * "writing" below), which macOS asks the owner to allow once. Nothing here moves or deletes.
  */
 
-const mailRoot = () => {
+export const mailRoot = () => {
   const base = macPaths.mail;
   const version = fs.readdirSync(base).filter((d) => /^V\d+$/.test(d)).sort((a, b) => Number(b.slice(1)) - Number(a.slice(1)))[0];
   if (!version) throw new ToolError("The Mail app has no mail on this Mac.");
   return path.join(base, version);
 };
 
-const indexFile = () => path.join(mailRoot(), "MailData", "Envelope Index");
+export const indexFile = () => path.join(mailRoot(), "MailData", "Envelope Index");
 const needOn = () => {
   if (!on("mail")) throw new ToolError("The Mail app is not switched on. Add mail to MAC_APPS in .env and restart.");
 };
@@ -54,7 +54,7 @@ const boxName = (url: string) => decodeURIComponent(String(url ?? "").replace(/^
 /** Every account keeps its own copy of "All Mail", "Important" and so on; the same message shows up in each. */
 const SKIP_BOXES = /(\/|^)(All Mail|Important|Starred|Spam|Junk|Trash|Deleted Messages|Drafts|Outbox|SendLater)$/i;
 
-export function searchMail(o: { query?: string; from?: string; sinceMs?: number; unreadOnly?: boolean; inboxOnly?: boolean; sentOnly?: boolean; limit?: number }): Mail[] {
+export function searchMail(o: { query?: string; from?: string; sinceMs?: number; unreadOnly?: boolean; inboxOnly?: boolean; sentOnly?: boolean; limit?: number; accounts?: string[] }): Mail[] {
   needOn();
   const db = openReadOnly(indexFile());
   try {
@@ -73,7 +73,13 @@ export function searchMail(o: { query?: string; from?: string; sinceMs?: number;
       params.push(Math.floor(o.sinceMs / 1000));
     }
     if (o.unreadOnly) where.push("m.read = 0");
-    if (o.inboxOnly) where.push("mb.url LIKE '%/INBOX'");
+    // A Google account keeps everything in one mailbox, and says what is in the inbox with a label.
+    const labels = o.inboxOnly && db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'labels'").get();
+    if (o.inboxOnly) where.push(`(mb.url LIKE '%/INBOX'${labels ? " OR m.ROWID IN (SELECT l.message_id FROM labels l JOIN mailboxes lb ON lb.ROWID = l.mailbox_id WHERE lb.url LIKE '%/INBOX')" : ""})`);
+    if (o.accounts) {
+      where.push(o.accounts.length ? `(${o.accounts.map(() => "mb.url LIKE ?").join(" OR ")})` : "0");
+      params.push(...o.accounts.map((a) => `%://${a}/%`));
+    }
     // What they sent themselves: each account's own sent folder, whatever it calls it.
     if (o.sentOnly) where.push("(mb.url LIKE '%/Sent%' OR mb.url LIKE '%/Sent%20Messages' OR mb.url LIKE '%Sent%20Mail')");
     const rows = db.prepare(`${SQL} ${where.map((w) => `AND ${w}`).join(" ")} ORDER BY m.date_received DESC LIMIT ?`).all(...params, Math.min(o.limit ?? 20, 60) * 3) as any[];
@@ -101,15 +107,15 @@ export function searchMail(o: { query?: string; from?: string; sinceMs?: number;
 }
 
 /** Mail they sent from the Mail app since a time, a line each: when, what it was called, and how it began. Who it went to is not in the Mac's index. */
-export const sentMailLines = (sinceMs: number, limit: number): string[] =>
-  searchMail({ sinceMs, sentOnly: true, limit }).map((m) => `${formatTime(m.at)} | sent: ${m.subject}${m.preview ? ` | ${m.preview.replace(/\s+/g, " ").slice(0, 200)}` : ""}`);
+export const sentMailLines = (sinceMs: number, limit: number, accounts?: string[]): string[] =>
+  searchMail({ sinceMs, sentOnly: true, limit, accounts }).map((m) => `${formatTime(m.at)} | sent: ${m.subject}${m.preview ? ` | ${m.preview.replace(/\s+/g, " ").slice(0, 200)}` : ""}`);
 
 export const renderMail = (rows: Mail[]) => rows.map((m) => `[${m.id}] ${formatTime(m.at)} | ${m.unread ? "unread | " : ""}${m.mailbox} | ${m.from}: ${m.subject}${m.preview ? `\n    ${m.preview}` : ""}`).join("\n");
 
 const find = (root: string, id: number) =>
   new Promise<string>((resolve) => execFile("find", [root, "-name", `${id}.emlx`, "-o", "-name", `${id}.partial.emlx`], { timeout: 20_000, maxBuffer: 1 << 20 }, (_e, out) => resolve(String(out ?? "").split("\n").filter(Boolean)[0] ?? "")));
 
-const decodeWords = (s: string) =>
+export const decodeWords = (s: string) =>
   s.replace(/=\?([^?]+)\?([bq])\?([^?]*)\?=/gi, (_, charset: string, enc: string, text: string) => {
     try {
       const bytes = enc.toLowerCase() === "b" ? Buffer.from(text, "base64") : Buffer.from(text.replace(/_/g, " ").replace(/=([0-9a-f]{2})/gi, (_m, h) => String.fromCharCode(parseInt(h, 16))), "latin1");
@@ -196,7 +202,7 @@ export interface MailAccount {
 }
 
 /** Where a mailbox is, from the address Mail's index keeps for it: "imap://<account id>/INBOX". */
-const boxOf = (url: unknown) => {
+export const boxOf = (url: unknown) => {
   const m = String(url ?? "").match(/^([a-z]+):\/\/([^/]*)\/?(.*)$/i);
   let box = m?.[3] ?? "";
   try {
