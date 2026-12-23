@@ -186,11 +186,12 @@ export async function openList(now = Date.now(), o: { replies?: boolean | { rows
     missed = waiting.missed;
     for (const w of waiting.rows) {
       // A to-do that is about this conversation is the same thing: one line, not two.
-      const todo = kept.find((t) => !t.reply && (t.about ? t.about.toLowerCase() === w.key.toLowerCase() : namesThem(t.text, w.who)));
+      const todo = kept.find((t) => !t.reply && (t.about ? t.about.toLowerCase() === w.key.toLowerCase() : !w.invite && namesThem(t.text, w.who)));
       if (todo) todo.reply = w;
-      else if (!w.known) strangers++;
-      else if (w.need === false) quiet.push(w);
-      else things.push({ key: `reply:${w.key}`, text: `${w.who}, by ${w.where}`, created: w.at, outside: true, reply: w });
+      // Mail is judged whoever it is from; a text from an unknown number is only counted.
+      else if (!w.known && w.where !== "email") strangers++;
+      else if (w.need === false || (!w.known && !w.need)) quiet.push(w);
+      else things.push({ key: `reply:${w.key}`, text: w.invite ? `invitation from ${w.who}` : `${w.who}, by ${w.where}`, created: w.at, outside: true, reply: w });
     }
   }
   const mine = inOrder(things);
@@ -198,7 +199,7 @@ export async function openList(now = Date.now(), o: { replies?: boolean | { rows
 
   // ---- as the assistant reads it
   const line = (t: Thing, n: number) => {
-    const said = t.reply ? ` | they wrote ${formatTime(t.reply.at)}${t.reply.count > 1 ? ` (${t.reply.count} messages)` : ""}: "${one(t.reply.preview, 110)}"` : "";
+    const said = t.reply?.invite ? ` | not answered yet: "${one(t.reply.preview, 200)}"` : t.reply ? ` | they wrote ${formatTime(t.reply.at)}${t.reply.count > 1 ? ` (${t.reply.count} messages)` : ""}: "${one(t.reply.preview, 110)}"` : "";
     if (!t.lane) return `${n}. ${one(t.key, 120)} | waiting for your reply | ${one(t.text, 200)}${said}`;
     const reminder = t.comes !== undefined ? ` | reminder ${formatTime(t.comes)}${t.paused ? " (paused)" : ""}` : t.reminded !== undefined ? ` | reminded ${formatTime(t.reminded)}, not done` : "";
     const over = t.key.startsWith("list:") && t.due && t.due < today(now) ? " (what it was for is over: ask once whether it is still wanted)" : "";
@@ -426,7 +427,7 @@ export function settle(key: string, status: (typeof STATUSES)[number], what: str
       closed = status === "cancelled" ? ` "${one(row.text, 80)}" is taken off the ${one(row.list, 40)} list.` : ` "${one(row.text, 80)}" is ticked on the ${one(row.list, 40)} list.`;
     } else if (m[1] === "reply") {
       // A conversation is not closed, it is set aside: it stays off the list until something newer arrives in it.
-      if (!/^(texts|whatsapp|email):./.test(m[2])) throw new ToolError("That is not a conversation's key. Copy it from open_items as it stands there.");
+      if (!/^(texts|whatsapp|email|invite):./.test(m[2])) throw new ToolError("That is not a conversation's key. Copy it from open_items as it stands there.");
       run("INSERT INTO settled (key, note, status, at, outside) VALUES (?, ?, 'ignore', ?, ?)", key.slice(0, 226), `No reply needed: ${note}`.slice(0, 240), now, o.outside ? 1 : 0);
       return ` ${one(what, 80)} is off the list until they write again.`;
     } else if (m[1] === "wait") {
@@ -493,7 +494,7 @@ export const openTools: ToolDef[] = [
   {
     name: "settle_item",
     description:
-      'The one way to close anything kept for later, so it is never raised again. With `key` from open_items the thing itself is closed: item:412 or reminder:57 (a to-do, whether its time is still to come or has gone off; closing either closes the to-do and its time together), reply:email:abc (a conversation that needs no answer: it stays off the list until they write again), wait:9, routine:3, alert:2, or list:packing for a whole list. Status says how it ended: "done", "paid", "not_mine", "ignore" (they do not care), "cancelled" (not done and no longer wanted: a reminder will not go off, a routine or alert stops, an item is taken off its list), or "keep_quiet" for a wait they want left open without being asked about again. With no key, for a thing that is not a row anywhere ("the electricity bill is paid"), it is written down so you do not bring it up again; if the answer names a key that may be the same thing, settle that key too when it is. Use it the moment they tell you something is finished, and also when you can see for yourself that it is (they sent it, the confirmation arrived): then say what you saw in `because`, and when nobody is in conversation with you they are told in one quiet line and can have it put back.',
+      'The one way to close anything kept for later, so it is never raised again. With `key` from open_items the thing itself is closed: item:412 or reminder:57 (a to-do, whether its time is still to come or has gone off; closing either closes the to-do and its time together), reply:email:abc (a conversation that needs no answer: it stays off the list until they write again; reply:invite:abc is an invitation, which invite_answer answers and this only sets aside), wait:9, routine:3, alert:2, or list:packing for a whole list. Status says how it ended: "done", "paid", "not_mine", "ignore" (they do not care), "cancelled" (not done and no longer wanted: a reminder will not go off, a routine or alert stops, an item is taken off its list), or "keep_quiet" for a wait they want left open without being asked about again. With no key, for a thing that is not a row anywhere ("the electricity bill is paid"), it is written down so you do not bring it up again; if the answer names a key that may be the same thing, settle that key too when it is. Use it the moment they tell you something is finished, and also when you can see for yourself that it is (they sent it, the confirmation arrived): then say what you saw in `because`, and when nobody is in conversation with you they are told in one quiet line and can have it put back.',
     risk: "safe",
     // What the key really points at is read from the record and said, so the sentence cannot name one thing and close another.
     describe: (i) => `Record as ${String(i.status ?? "").replace("_", " ")}${i.key ? ` (${i.key}${rowName(String(i.key))})` : ""}: ${i.what}`,

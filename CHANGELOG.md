@@ -30,9 +30,17 @@ still ahead.
 - **A project holds its to-dos**, and is started only by the owner. The assistant can suggest one,
   on the board. A project's "next step" is now its next to-do.
 - **Something taken off a list is kept as dropped**, so it can be put back.
+- **A reply is drafted, changed and sent on the board.** "Draft reply" puts the words beside the
+  conversation, where they can be edited; Send is the approval. Who it goes to is worked out by
+  code and shown above the words, and it can be taken back for as long as any other send. This
+  changes an earlier rule, at the owner's request: until now nothing on the board was an approval.
+- **Any email that wants an answer is on the list**, not only threads the owner had written in.
+  Mail from someone new has to be judged to need one first; the rest is one tap away.
+- **Orange on the board means now**: today, what is late, a draft to read, where you are, and the
+  one button a screen is for. Before, it showed only when something was late.
 
-Not tried for real: the board on a phone over Tailscale, a call through the new list, and the
-yes or no on messages beyond the tests.
+Not tried for real: a call through the new list, and a reply or an invitation's answer really
+going out from the board.
 
 - **One list of what is yours to do.** Reminders, to-do lists and "who needs a reply" were
   kept and shown as separate things, each with its own rules, and the assistant chose which
@@ -62,6 +70,10 @@ person's records. Conversations were tested through a stand-in for WhatsApp only
 
 ### Added
 
+- **Calendar invitations.** Those not answered are on the list with who is waiting, and are
+  answered yes, no or maybe on the invitation itself: on the board, or by saying so
+  (`invite_answer`, which asks first). The answer is read back from the calendar before it is
+  called done.
 - **A text can go into a group.** `texts_send` could only reach one person, so a reply in a
   group text was impossible. It now takes a group, named by its own name or by the people in
   it, and sends into that existing conversation. The approval card names everyone in the group,
@@ -75,6 +87,9 @@ group conversations by the ids used, and it does; no message was sent to a real 
 
 ### Fixed
 
+- **A tap that ends typing is not lost.** Pressing a button on the board straight from a text field
+  could rebuild the page under the finger, so the button never took the press.
+- **A restart waits for something approved that is about to go out**, instead of losing it.
 - **Picking a day on the board waits for you.** An iPhone reports today as chosen the moment its
   calendar opens, and the board took that as the answer. A day picked there now counts once you
   confirm it.

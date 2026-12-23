@@ -4,6 +4,7 @@ import { ownerLastWrote, turnsUnderWay } from "./agent";
 import { config } from "./config";
 import { get } from "./db";
 import { approvalsWaiting } from "./policy";
+import { actionsInFlight } from "./tools";
 import { callOwner } from "./tools/calls";
 
 /**
@@ -17,6 +18,7 @@ export function busyReasons(now = Date.now()): string[] {
   const why: string[] = [];
   if (turnsUnderWay() > 0) why.push("a reply is being worked on");
   const cards = approvalsWaiting();
+  if (actionsInFlight()) why.push("something they approved is about to go out");
   if (cards) why.push(`${cards === 1 ? "an approval card is" : `${cards} approval cards are`} waiting for an answer`);
   if (callOwner.onTheLine()) why.push("a phone call is under way");
   if (ownerLastWrote() && now - ownerLastWrote() < RECENTLY) why.push("they wrote or spoke in the last two minutes");

@@ -249,6 +249,13 @@ export function waWho(address: string): string | undefined {
   return nameOf(ix, address.endsWith("@lid") ? (ix.person.get(address) ?? address) : `p:${d}`);
 }
 
+/** The last messages of one conversation, oldest first, for the owner to read on the board. */
+export function waMessages(chat: WaChat, limit = 12): Array<{ who: string; at: number; mine: boolean; text: string }> {
+  const ix = load();
+  if (!ix) return [];
+  return chat.messages.slice(-limit).map((m) => ({ who: m.mine ? "You" : chat.group ? nameOf(ix, m.from) : chat.name, at: m.at, mine: m.mine, text: m.text || (m.media ? `[${m.media}]` : "") }));
+}
+
 /** The last messages of one conversation, oldest first, as lines for the assistant to read. */
 export function waRead(chat: WaChat, o: { limit?: number; before?: number; after?: number } = {}): string {
   const ix = load();

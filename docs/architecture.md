@@ -86,7 +86,9 @@ the summary or in search either; the assistant's own replies about them are.
 | `src/tools/brief.ts` | Catch-up and the merged calendar |
 | `src/todo.ts`, `src/tools/todo.ts` | A to-do in full: due day, project, steps, notes, what happened, and the reminder that follows its due day; the tool that writes one down or changes it |
 | `src/tools/open.ts` | What is open, as one list built from the records, in parts by due day; the one way anything kept for later is closed |
-| `src/needs-reply.ts` | Who is waiting on you: every conversation where the last word is not yours |
+| `src/needs-reply.ts` | Who is waiting on you: every conversation where the last word is not yours, and unanswered invitations |
+| `src/invites.ts` | Calendar invitations: finding the unanswered ones, and answering one |
+| `src/replies.ts` | Answering from the board: reading one conversation, who an answer goes to, and the draft beside it |
 | `src/board.ts`, `src/board/` | The board: what it shows, what each thing done on it does, how it is served to your own devices only, and the page itself |
 | `src/whatsapp.ts`, `src/tools/whatsapp.ts` | Its own index of the WhatsApp message store, one conversation per person, and the tools that read it |
 | `src/tools/apple-calendar.ts`, `native/` | Changing and deleting Calendar-app events, through a small native helper |

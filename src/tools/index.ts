@@ -268,6 +268,29 @@ export async function runTool(tools: ToolDef[], name: string, input: unknown, ct
   return execute(tool, input, ctx, "approved and ran");
 }
 
+/**
+ * Something the owner has just approved by doing it themselves, on a page only they can reach:
+ * they were shown exactly who it goes to and what it says, and pressed Send. It still waits for
+ * the moment in which they can take it back (`cancelled` resolves to whether they did), an
+ * action switched off in the policy stays off, and it goes on the record like any other. No
+ * model can reach this: it is called by the board's own code, with what the owner's page sent.
+ */
+export async function runForOwner(tool: ToolDef, input: unknown, cancelled: Promise<boolean>): Promise<{ outcome: "done" | "cancelled" | "failed"; said: string }> {
+  const ctx = systemCtx("board");
+  if (loadPolicy().deny.includes(tool.name)) return { outcome: "failed", said: "You switched this action off in your policy." };
+  inFlight++;
+  try {
+    if (await cancelled) {
+      audit(ctx, tool.name, input, "cancelled by owner before sending");
+      return { outcome: "cancelled", said: "" };
+    }
+    const r = await execute(tool, input, ctx, "approved on the board and ran");
+    return { outcome: r.is_error ? "failed" : "done", said: typeof r.content === "string" ? r.content : "" };
+  } finally {
+    inFlight--;
+  }
+}
+
 // ---- what the card says ------------------------------------------------------------------
 
 /** The card for one action: the tool's own wording when it has any (its first line is the headline), or else written from the arguments. */

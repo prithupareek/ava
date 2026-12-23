@@ -5,13 +5,16 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { config, today } from "./config";
 import { all, get, run } from "./db";
+import { ANSWERS, inviteTools } from "./invites";
 import { Waiting, judgeReplies, needsReply, withNeed } from "./needs-reply";
 import { notify } from "./notify";
 import { phoneStatus, serveInside } from "./phone";
 import { audit } from "./policy";
 import { humanizeToolName, spokenAction } from "./text";
+import { Conversation, conversationOf, draftOf, dropDraft, setDraft, settleDrafts, writingEnded } from "./replies";
 import { TODO, activeProjects, addStep, adoptReminder, changeTodo, createProject, createTodo, finishProject, isDay, joinTodos, keep, logOf, momentOn, reopenTodo, restore, stepsOf } from "./todo";
-import { looseReminders, openList, settle, wordsOfReminder } from "./tools/open";
+import { runForOwner } from "./tools";
+import { answeredIn, looseReminders, openList, settle, wordsOfReminder } from "./tools/open";
 import { plainWords } from "./tools/schedule";
 import { ToolDef, ToolError } from "./tools/types";
 
@@ -24,9 +27,15 @@ import { ToolDef, ToolError } from "./tools/types";
  *
  * What it shows is built from the records when it is asked for, so it is never out of date, and
  * an open page is told the moment something changes. What the owner does on it is applied by
- * code, by kind and by key, to the assistant's own records and nothing else. Two things are
- * handed to the assistant: an answer typed to one of its questions, and "Draft reply", which
- * asks for a draft. Nothing on the board is ever an approval: a message still gets its card.
+ * code, by kind and by key, to the assistant's own records. Two things are handed to the
+ * assistant: an answer typed to one of its questions, and "Draft reply", which asks for words
+ * and nothing else.
+ *
+ * Two things done here reach another person, and both are the owner's own doing: Send on a
+ * reply they have in front of them, and Yes, No or Maybe to an invitation. Who a reply goes to is worked out by
+ * code from the conversation and shown beside the words; exactly those words go to exactly
+ * those people, after a moment in which it can be taken back. Every other approval is still
+ * its card in the chat.
  */
 
 const here = path.join(path.dirname(fileURLToPath(import.meta.url)), "board");
@@ -99,7 +108,12 @@ export async function boardState(now = Date.now(), who = replies(now)) {
   for (const t of looseReminders(now)) adoptReminder(t, wordsOfReminder(t), now);
   const list = await openList(now, { replies: who });
   const { pendingCards } = await import("./policy");
-  const said = (w: Waiting, need: boolean) => ({ k: w.key, who: line(w.who, 80), where: w.where, said: line(plain(w.preview), 300), at: wrote(w.at, now), n: w.count, need });
+  const said = (w: Waiting, need: boolean) => {
+    const d = draftOf(w.key, now);
+    return { k: w.key, who: line(w.who, 80), where: w.where, said: line(plain(w.preview), 300), at: wrote(w.at, now), v: w.at, n: w.count, need, inv: w.invite ? { title: line(w.invite.title, 160), when: w.invite.when, place: line(w.invite.place, 160), guests: w.invite.guests, repeats: w.invite.repeats } : null, draft: d ? { st: d.state, text: d.text, note: d.note, at: d.at } : null };
+  };
+  // One on its way out is off the board already; if it does not go, it is back.
+  const here = (w: Waiting) => draftOf(w.key, now)?.state !== "sending";
   const rows = new Map(all("SELECT * FROM list_items WHERE done = 0").map((i) => [`item:${i.id}`, i]));
   const tasks = list.mine.filter((t) => t.lane).map((t) => {
     if (t.key.startsWith("list:")) {
@@ -112,7 +126,7 @@ export async function boardState(now = Date.now(), who = replies(now)) {
     const told = log.find((l) => l.source && l.entry !== "Added");
     const r = t.comes ?? undefined;
     return {
-      k: t.key, title: t.text, due: t.due ?? null, why: t.why ?? "", p: Number(t.project?.id ?? 0), pin: Boolean(i.pulled) && t.lane === "today", fyi: Boolean(i.fyi), notes: String(i.notes ?? ""),
+      k: t.key, r: t.reply && here(t.reply) ? said(t.reply, true) : null, title: t.text, due: t.due ?? null, why: t.why ?? "", p: Number(t.project?.id ?? 0), pin: Boolean(i.pulled) && t.lane === "today", fyi: Boolean(i.fyi), notes: String(i.notes ?? ""),
       steps: stepsOf(id).map((s) => ({ i: s.id, t: s.text, d: s.done })),
       log: [...(t.reply ? [{ d: shortDay(t.reply.at), e: `${line(t.reply.who, 60)} wrote: ${line(plain(t.reply.preview), 200)}`, s: `by ${t.reply.where}, waiting for your reply` }] : []), ...log.map((l) => ({ d: shortDay(Number(l.at)), e: line(l.entry, 300), s: line(l.source, 80) }))],
       news: Math.max(told ? Number(told.at) : 0, t.reply ? t.reply.at : 0),
@@ -139,7 +153,8 @@ export async function boardState(now = Date.now(), who = replies(now)) {
   const day = today(now);
   return {
     name: config.assistantName, day, tasks,
-    replies: [...list.mine.filter((t) => !t.lane && t.reply).map((t) => said(t.reply!, true)), ...list.quiet.map((w) => said(w, false))],
+    replies: [...list.mine.filter((t) => !t.lane && t.reply && here(t.reply)).map((t) => said(t.reply!, true)), ...list.quiet.filter(here).map((w) => said(w, false))],
+    hold: config.undoSeconds,
     cards: pendingCards().map((c) => ({ t: line(c.line, 200), at: moment(c.at, now) })),
     asks: all("SELECT id, text FROM questions WHERE answered_at IS NULL ORDER BY id LIMIT 30").map((q) => ({ id: Number(q.id), t: line(q.text, 400) })),
     waits, doing, closed: closed.slice(0, 40), did: doneUnasked(now),
@@ -156,10 +171,59 @@ export interface BoardAnswer {
   words: string;
 }
 let answers: ((a: BoardAnswer[]) => Promise<unknown>) | undefined;
-let drafts: ((w: Waiting) => Promise<unknown>) | undefined;
-/** The main assistant registers how a typed answer, and a wish for a draft, reach it. */
+let drafts: ((w: Waiting, said: string) => Promise<unknown>) | undefined;
+let sent: ((what: string) => void) | undefined;
+/** The main assistant registers how a typed answer, a wish for a draft, and word of what the owner sent, reach it. */
 export const setBoardAnswers = (fn: typeof answers) => void (answers = fn);
 export const setBoardDrafts = (fn: typeof drafts) => void (drafts = fn);
+export const setBoardSent = (fn: typeof sent) => void (sent = fn);
+
+/** Conversations as they were last shown on an open page: what is sent goes to who was shown there, and nobody else. */
+const shown = new Map<string, Conversation>();
+/** One conversation, for the page: its newest messages, and who an answer would go to. */
+export async function threadFor(k: string, now = Date.now()) {
+  const w = read?.rows.find((r) => r.key === k && !r.invite) ?? no("That conversation is no longer waiting.");
+  const c = await conversationOf(w);
+  shown.set(k, c);
+  if (shown.size > 60) shown.delete(shown.keys().next().value!);
+  return { v: w.at, to: c.to, others: c.others, print: c.print, subject: line(plain(c.subject ?? ""), 200), m: c.messages.map((m) => ({ who: line(m.who, 60), mine: m.mine, at: moment(m.at, now), t: plain(m.text) })) };
+}
+/** Something the owner sent off from the board: held for the moment in which it can be taken back, then done. Returns how to take it back. */
+function sendOff(w: Waiting, tool: ToolDef, input: Record<string, unknown>, o: { words: string; from?: number; onBack: () => void }): () => void {
+  let settled = false;
+  let answer: (back: boolean) => void = () => {};
+  const cancelled = new Promise<boolean>((resolve) => (answer = resolve));
+  const timer = setTimeout(() => ((settled = true), answer(false)), config.undoSeconds * 1000);
+  void runForOwner(tool, input, cancelled)
+    .then(async (r) => {
+      if (r.outcome === "cancelled") return;
+      if (r.outcome === "failed") {
+        o.onBack();
+        const why = line(r.said, 200);
+        setDraft(w.key, { state: "ready", note: `It did not go out: ${why}` });
+        await notify(`${o.words} did not go out: ${why}\nIt is back on your board. If you try again, check first that it really didn't arrive.`);
+        return;
+      }
+      const now = Date.now();
+      dropDraft(w.key);
+      settle(`reply:${w.key}`, "done", line(w.who, 120), { now });
+      answeredIn([w.key], now);
+      if (o.from) run("INSERT INTO item_log (item_id, at, entry, source, outside) VALUES (?, ?, ?, 'from the board', 0)", o.from, now, `You answered ${line(w.who, 60)}`);
+      sent?.(`From their board they themselves sent this: ${o.words}. It is done; do not send it again or mention it unless they ask.`);
+    })
+    .catch((e) => {
+      console.error("[board] something sent off failed:", (e as Error).message);
+      setDraft(w.key, { state: "ready", note: "Something went wrong as this went out. Check the conversation before sending it again." });
+    })
+    .finally(changed);
+  return () => {
+    if (settled) no("It has already gone.");
+    settled = true;
+    clearTimeout(timer);
+    o.onBack();
+    answer(true);
+  };
+}
 
 const undos = new Map<string, () => void>();
 class Refused extends Error {}
@@ -171,7 +235,7 @@ const no = (why: string): never => {
  * Apply one thing the owner did. Only the assistant's own records can be touched from here, and
  * only by a key of a kind the action is for. Returns a token that undoes it.
  */
-export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): { undo?: string; made?: number } {
+export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): { undo?: string; made?: number; hold?: number } {
   const text = (v: unknown, n: number) => String(v ?? "").replace(/[\u0000-\u0008\u000b-\u001f]/g, " ").trim().slice(0, n);
   const act = String(a.a ?? "");
   const k = String(a.k ?? "").slice(0, 230);
@@ -181,6 +245,14 @@ export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): 
   const day = (v: unknown) => (isDay(v) ? v : no("That is not a day."));
   const waiting = () => read?.rows.find((w) => w.key === k) ?? no("That conversation is no longer waiting.");
   const made = { items: [] as number[], projects: [] as number[], settled: [] as number[] };
+  const canUndo = (back: () => void) => {
+    const token = crypto.randomBytes(9).toString("base64url");
+    undos.set(token, back);
+    if (undos.size > 30) undos.delete(undos.keys().next().value!);
+    return token;
+  };
+  // The to-do it was opened from, when it was.
+  const from = Number(/^item:(\d+)$/.exec(String(a.from ?? ""))?.[1] ?? 0) || undefined;
 
   if (act === "undo") {
     const u = undos.get(String(a.token)) ?? no("That can no longer be undone.");
@@ -255,13 +327,53 @@ export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): 
       break;
     case "reply_later": {
       const w = waiting();
-      made.items.push(createTodo(`Reply to ${line(w.who, 80)}`, { due: day(a.day), remindDays: 0, notes: `They wrote: ${line(plain(w.preview), 300)}`, about: w.key, outside: true, by: "owner", now }));
+      made.items.push(createTodo(w.invite ? `Answer the invitation to ${line(w.invite.title, 80)}` : `Reply to ${line(w.who, 80)}`, { due: day(a.day), remindDays: 0, notes: w.invite ? `From ${line(w.who, 80)}: ${line(w.preview, 300)}` : `They wrote: ${line(plain(w.preview), 300)}`, about: w.key, outside: true, by: "owner", now }));
       break;
     }
     case "reply_draft": {
       const w = waiting();
-      void drafts?.(w).catch((e) => console.error("[board] could not ask for a draft:", (e as Error).message));
+      if (w.invite) no("An invitation is answered with yes, no or maybe.");
+      if (draftOf(w.key)?.state === "sending") no("That one is on its way out.");
+      setDraft(w.key, { state: "writing", text: "", note: "", at: now }, now);
+      void (async () => {
+        const c = await conversationOf(w);
+        await drafts?.(w, c.messages.map((m) => `[${moment(m.at, now)}] ${m.mine ? "The owner" : m.who}: ${m.text}`).join("\n\n"));
+      })()
+        .catch((e) => console.error("[board] could not ask for a draft:", (e as Error).message))
+        .finally(() => (writingEnded(w.key), changed()));
       return {};
+    }
+    case "reply_text":
+      // Kept as they type it, so nothing is lost if the page is closed.
+      if (draftOf(waiting().key)?.state === "ready") setDraft(waiting().key, { text: text(a.text, 8000) });
+      return {};
+    case "reply_drop": {
+      const w = waiting();
+      const was = draftOf(w.key) ?? no("There is no draft there.");
+      if (was.state === "sending") no("That one is on its way out.");
+      dropDraft(w.key);
+      return was.state === "ready" && was.text ? { undo: canUndo(() => setDraft(w.key, was)) } : {};
+    }
+    case "reply_send": {
+      const w = waiting();
+      const words = text(a.text, 8000) || no("There is nothing written yet.");
+      const c = shown.get(w.key);
+      if (!c || c.print !== a.to) return no("Who this goes to has to be read again. Close it, open it again, and send it from there.");
+      if (w.at > (c.messages.at(-1)?.at ?? 0) + 1000) no("They have written again since. Read that first.");
+      if (draftOf(w.key)?.state === "sending") no("It is already on its way.");
+      setDraft(w.key, { state: "sending", text: words, note: "" });
+      const all = a.all === true && c.others.length > 0;
+      const back = sendOff(w, c.tool, c.input(words, all), { words: `Your reply to ${line(w.who, 80)}`, from, onBack: () => setDraft(w.key, { state: "ready" }) });
+      return { undo: canUndo(back), hold: config.undoSeconds };
+    }
+    case "invite": {
+      const w = waiting();
+      const how = String(a.how ?? "");
+      if (!w.invite || !Object.hasOwn(ANSWERS, how)) no("That is not an answer to an invitation.");
+      if (draftOf(w.key)?.state === "sending") no("Your answer is already on its way.");
+      setDraft(w.key, { state: "sending", text: how, note: "" });
+      const back = sendOff(w, inviteTools[0], { key: w.key, answer: how }, { words: `Your ${how} to "${line(w.invite!.title, 80)}"`, from, onBack: () => dropDraft(w.key) });
+      return { undo: canUndo(back), hold: config.undoSeconds };
     }
     case "project_new": {
       const name = text(a.name, 80) || no("A project needs a name.");
@@ -308,10 +420,7 @@ export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): 
       no("The board can't do that.");
   }
   for (const s of all("SELECT id FROM settled WHERE id > ?", before.settled)) made.settled.push(Number(s.id));
-  const token = crypto.randomBytes(9).toString("base64url");
-  undos.set(token, () => restore(before, made));
-  if (undos.size > 30) undos.delete(undos.keys().next().value!);
-  return { undo: token, made: made.projects[0] };
+  return { undo: canUndo(() => restore(before, made)), made: made.projects[0] };
 }
 
 // ---- an open page is told when something changes ----------------------------------------------------
@@ -403,6 +512,14 @@ export async function handleBoard(req: http.IncomingMessage, res: http.ServerRes
     return void res.writeHead(200, { ...COMMON, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": csp }).end(fs.readFileSync(path.join(here, "page.html"), "utf8").replace("__NONCE__", nonce));
   }
   if (url.pathname === "/state") return json(await boardState());
+  if (url.pathname === "/thread") {
+    try {
+      return json(await threadFor(String(url.searchParams.get("k") ?? "").slice(0, 230)));
+    } catch (e) {
+      if (!(e instanceof Refused || e instanceof ToolError)) console.error("[board] could not read a conversation:", (e as Error).message);
+      return json({ error: e instanceof Refused || e instanceof ToolError ? e.message : "That conversation could not be read just now." });
+    }
+  }
   if (url.pathname === "/events") {
     res.writeHead(200, { ...COMMON, "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
     res.write(": open\n\n");
@@ -431,6 +548,7 @@ async function publish(socket: string, quiet = false): Promise<void> {
 
 export function startBoard(socket = socketPath): http.Server {
   if (server) return server;
+  settleDrafts();
   fs.rmSync(socket, { force: true });
   server = http.createServer((req, res) => {
     handleBoard(req, res).catch((e) => {

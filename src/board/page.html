@@ -14,7 +14,8 @@
 <title>Tasks</title>
 <style>
 /* One dark readout, then plain lists. Everything sits on a 4px grid with one card padding (16) and one gap (12).
-   One type family. Black is a reading, orange is late, grey is a date that is only a guess. */
+   One type family. Orange means now: today, what is late, a draft to read, where you are, and the one button
+   a screen is for. Everything else is black, and grey is a date that is only a guess. */
 @font-face{font-family:Barlow;font-weight:400;font-display:swap;src:url(/fonts/barlow-400.woff2) format("woff2")}
 @font-face{font-family:Barlow;font-weight:500;font-display:swap;src:url(/fonts/barlow-500.woff2) format("woff2")}
 @font-face{font-family:Barlow;font-weight:600;font-display:swap;src:url(/fonts/barlow-600.woff2) format("woff2")}
@@ -45,7 +46,7 @@ body::before{content:"";position:fixed;z-index:4;top:0;left:0;right:0;height:var
 .grid{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));margin:12px -2px -8px}
 .grid button{display:grid;gap:3px;text-align:center;font-size:12px;line-height:16px;color:#92938e;padding:8px 2px}
 .grid i{display:block;height:7px;border-radius:2px;background:#31312f}.grid .on{background:#f4f4f1}.grid .hot{background:var(--lit)}
-.grid span{margin-top:5px;font-variant-numeric:tabular-nums}.grid .t span{color:#fff;font-weight:600}
+.grid span{margin-top:5px;font-variant-numeric:tabular-nums}.grid .t span{color:var(--lit);font-weight:600}.grid .t .on{background:var(--lit)}
 /* page titles without a readout */
 .title{padding:8px 0 4px}.title h1{font-size:28px;line-height:32px;font-weight:600;letter-spacing:-.01em;text-wrap:balance}.title p{color:var(--mid);margin-top:4px}
 .hrow{display:flex;justify-content:space-between;align-items:baseline;gap:16px}
@@ -59,7 +60,7 @@ body::before{content:"";position:fixed;z-index:4;top:0;left:0;right:0;height:var
 .nudge b{display:block;font-weight:600}.nudge small{display:block;font-size:14px;line-height:18px;color:var(--mid)}.nudge em{font-style:normal;font-weight:600}
 .nudge.late b{color:var(--late)}
 .filter{display:flex;gap:20px;padding:20px 16px 0;overflow-x:auto;scrollbar-width:none}.filter::-webkit-scrollbar{display:none}
-.filter button{white-space:nowrap;color:var(--mid);padding-bottom:4px;border-bottom:2px solid transparent}.filter [aria-pressed=true]{color:var(--ink);font-weight:600;border-color:var(--ink)}
+.filter button{white-space:nowrap;color:var(--mid);padding-bottom:4px;border-bottom:2px solid transparent}.filter [aria-pressed=true]{color:var(--ink);font-weight:600;border-color:var(--lit)}
 /* rows */
 .item{position:relative;overflow:hidden;transition:opacity .2s}.item.going{opacity:.35}
 .item+.item::before,.pr+.pr::before{content:"";position:absolute;z-index:1;top:0;right:16px;left:50px;height:1px;background:var(--rule)}
@@ -70,14 +71,14 @@ body::before{content:"";position:fixed;z-index:4;top:0;left:0;right:0;height:var
 .tick{padding:11px 0 11px 16px;display:flex;align-items:flex-start}
 .tick>span,.st button>span:first-child{width:22px;height:22px;border:1.5px solid var(--line);border-radius:6px;display:grid;place-items:center;color:transparent;font-size:15px;flex:none}
 @media (hover:hover){.tick:hover>span{border-color:var(--ink)}.date:hover,.btn:hover{text-decoration:underline;text-underline-offset:3px}}
-.going .tick>span,.st [aria-checked=true]>span:first-child{background:var(--ink);border-color:var(--ink);color:#fff}
+.going .tick>span,.st [aria-checked=true]>span:first-child{background:var(--lit);border-color:var(--lit);color:var(--ink)}
 .main{padding:11px 0;min-width:0;display:flex;flex-direction:column;justify-content:flex-start}
 .tt{overflow-wrap:anywhere;text-wrap:balance}
 .meta{font-size:14px;line-height:18px;color:var(--mid);font-weight:400;margin-top:2px}
 .meta span:not(:last-child)::after{content:", ";color:var(--mid)}.meta .bad{color:var(--late)}.meta .new{color:var(--ink);font-weight:600}
 .date{padding:11px 16px 11px 12px;align-self:stretch;display:flex;align-items:flex-start;white-space:nowrap;font-size:15px}
 .date.g{color:#747570;font-weight:400}.date.l{color:var(--late)}
-.today .tt{font-weight:600;font-size:18px}
+.today .tt{font-weight:600;font-size:18px}.today .lh i:not(.z),.people .lh i:not(.z){color:var(--late)}
 .low .tt,.low .date{font-weight:400}
 .over{box-shadow:0 0 0 2px var(--ink)}
 .none{padding:4px 16px 16px;color:var(--mid)}
@@ -103,10 +104,11 @@ body::before{content:"";position:fixed;z-index:4;top:0;left:0;right:0;height:var
 /* bar */
 .dock{position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--card);border-top:1px solid #dcdcd7;padding:8px var(--rt) calc(8px + var(--bot)) var(--l)}
 .dock div{max-width:34rem;margin:0 auto;display:flex;align-items:center;gap:8px}
-.tab{padding:9px 10px;color:var(--mid)}.tab:first-child{margin-left:-10px}.tab[aria-current=page]{color:var(--ink);font-weight:600}.tab u{text-decoration:none;color:var(--late);font-weight:600;margin-left:5px}
+.tab{padding:9px 10px;color:var(--mid)}.tab:first-child{margin-left:-10px}.tab{position:relative}.tab[aria-current=page]{color:var(--ink);font-weight:600}.tab[aria-current=page]::after{content:"";position:absolute;left:10px;right:10px;bottom:3px;height:2px;border-radius:1px;background:var(--lit)}.tab u{text-decoration:none;color:var(--late);font-weight:600;margin-left:5px}
 .plus{margin-left:auto}
 .btn{padding:9px 0;white-space:nowrap}
 .btn.p,.plus{background:var(--ink);color:#fff;font-weight:600;border-radius:8px;padding:9px 16px}.btn.p:hover{text-decoration:none}.btn:disabled{opacity:.4}
+.plus,.ft .btn.p,.hd .btn.p{background:var(--lit);color:var(--ink)}
 .go{width:100%;text-align:center;padding:12px!important}
 /* sheets */
 .shade{position:fixed;inset:0;background:rgba(23,23,22,.42);z-index:9}
@@ -135,8 +137,12 @@ textarea.f{min-height:72px;resize:none;display:block}::placeholder{color:#71726d
 .picks .btn{background:#f3f3f0;border-radius:8px;padding:9px 12px;white-space:normal;text-decoration:none}.picks small{display:block;font-size:14px;line-height:18px;color:var(--mid);font-weight:400}.picks .sel{box-shadow:inset 0 0 0 1.5px var(--ink)}
 .st{display:grid;margin-bottom:8px}.st button{display:grid;grid-template-columns:22px minmax(0,1fr);gap:12px;padding:7px 0;width:100%}.st [aria-checked=true]>span:last-child{color:var(--mid);text-decoration:line-through}
 .note{background:#f3f3f0;border-radius:10px;padding:10px 12px;display:flex;gap:16px;align-items:center;justify-content:space-between}
-.bar{height:4px;border-radius:2px;background:var(--rule);overflow:hidden}.bar i{display:block;height:100%;background:var(--ink)}
+.bar{height:4px;border-radius:2px;background:var(--rule);overflow:hidden}.bar i{display:block;height:100%;background:var(--lit)}
 .quote{font-size:18px;line-height:26px;font-weight:400;overflow-wrap:anywhere}
+.msgs{display:grid;gap:16px}.msgs p{font-weight:400;white-space:pre-wrap;overflow-wrap:anywhere}.msgs .me p{color:var(--mid)}.msgs b{font-weight:600}.msgs time{color:var(--mid);font-size:14px;font-weight:400;margin-left:8px}
+.write{min-height:132px!important;line-height:24px;overflow:hidden}
+.facts .v.w{overflow-wrap:anywhere}.copy span:first-child{min-width:0;overflow-wrap:anywhere;font-weight:400}.copy i{font-style:normal;font-weight:600;flex:none}
+.pr time.up{color:var(--late);font-weight:600}
 .row{display:flex;flex-wrap:wrap;gap:0 24px}
 .toast{position:fixed;z-index:12;left:50%;transform:translateX(-50%);bottom:calc(68px + var(--bot));background:var(--ink);color:#fff;border-radius:10px;padding:11px 16px;display:flex;gap:20px;width:max-content;max-width:calc(100% - 32px)}.toast button{font-weight:600;color:#ffb59c;flex:none}
 /* Over an open sheet it sits at the top, clear of the sheet's own buttons. */
@@ -195,6 +201,9 @@ function inLane(k, all) { return S.tasks.filter(function (x) { return lane(x) ==
 function openIn(p) { return S.tasks.filter(function (x) { return x.p === p; }).sort(byDue); }
 function slipped() { return S.tasks.filter(function (x) { return x.due && away(x.due) < 0; }).sort(byDue); }
 function unsure() { return S.tasks.filter(function (x) { return x.why && !x.list && away(x.due) >= 0; }).sort(byDue).concat(S.tasks.filter(function (x) { return !x.due && !x.fyi && !x.list; })); }
+function R(k) { return S.replies.filter(function (r) { return r.k === k; })[0] || (S.tasks.filter(function (x) { return x.r && x.r.k === k; })[0] || {}).r; }
+/** Take one off the board at once: from the list of people, and from the task it belongs to. */
+function off(r) { return function () { S.replies = S.replies.filter(function (y) { return y !== r; }); S.tasks.forEach(function (x) { if (x.r === r) x.r = null; }); }; }
 function find(k) { return S.tasks.filter(function (x) { return x.k === k; })[0]; }
 function P(id) { return S.projects.filter(function (p) { return p.id === id; })[0]; }
 function pname(id) { var p = P(id); return p ? p.name : "No project"; }
@@ -214,7 +223,7 @@ function change(words, fn, act, after) {
   return fetch("/do", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(act) }).then(function (r) { return r.json(); }).then(function (a) {
     doing--; if (a.error) { toast(a.error); return load(); }
     if (a.state && !doing) take(a.state);
-    if (words) toast(words, a.undo ? function () { change("Undone", null, { a: "undo", token: a.undo }); } : null);
+    if (words) toast(words, a.undo ? function () { change("Undone", null, { a: "undo", token: a.undo }); } : null, a.hold);
     if (after) after(a);
   }).catch(function () { doing--; banner(OFF); toast("That did not reach your Mac, so it was not saved."); });
 }
@@ -225,7 +234,7 @@ window.addEventListener("pageshow", function (e) { if (e.persisted) load(); });
 function typing() { var a = document.activeElement; return a && /^(TEXTAREA|INPUT)$/.test(a.tagName); }
 document.addEventListener("focusout", function () { setTimeout(function () { if (stale && !typing()) { stale = false; draw(); } }, 250); });
 
-function toast(words, undo) { clearTimeout(toastT); var h = $("say"); h.textContent = ""; var t = add(el("div", "toast"), el("span", "", words)); if (undo) t.appendChild(btn("", "Undo", function () { h.textContent = ""; undo(); })); h.appendChild(t); toastT = setTimeout(function () { h.textContent = ""; }, 6000); }
+function toast(words, undo, secs) { clearTimeout(toastT); var h = $("say"); h.textContent = ""; var t = add(el("div", "toast"), el("span", "", words)); if (undo) t.appendChild(btn("", "Undo", function () { h.textContent = ""; undo(); })); h.appendChild(t); toastT = setTimeout(function () { h.textContent = ""; }, secs ? Math.max(1, secs - 1) * 1000 : 6000); }
 function setDue(x, d) { change(d ? "Due " + say(d) : "No date", function () { x.due = d; x.why = ""; x.pin = false; x.fyi = !d; x.rt = ""; }, { a: "due", k: x.k, day: d }); }
 function finish(x, how) { if (sheet && sheet.k === x.k) sheet = null; var left = x.steps.filter(function (q) { return !q.d; }).length; change((how === "dismiss" ? "Dismissed" : "Done") + (how !== "dismiss" && left ? ", with " + some(left, "step") + " not ticked" : ""), function () { S.tasks = S.tasks.filter(function (y) { return y !== x; }); if (how !== "dismiss") S.doneToday++; }, { a: how || "done", k: x.k }); }
 
@@ -253,14 +262,14 @@ function swipe(li, f, x) {
   f.addEventListener("touchcancel", function () { on = false; clear(); });
 }
 function listOf(L, showP) { return L.reduce(function (u, x) { return add(u, row(x, showP)); }, el("ul", "list")); }
-function lh(t, n) { return add(el("div", "lh"), el("h2", "", t), n != null ? el("i", "", n) : null); }
+function lh(t, n) { return add(el("div", "lh"), el("h2", "", t), n != null ? el("i", n ? "" : "z", n) : null); }
 
 // ---- the board
 function readout() {
   var w = el("header", "read"), late = slipped().length, n = el("div", "nums"), go = function (id) { return function () { var e = $(id); if (e) window.scrollTo({ top: e.getBoundingClientRect().top + window.pageYOffset - 12, behavior: "smooth" }); }; };
   var need = S.replies.filter(function (r) { return r.need; }).length, one = function (c, v, t, id) { n.appendChild(add(btn(c, "", go(id), "n" + t), el("b", "", v), el("small", "", t))); };
   w.appendChild(el("h1", "", fmt(S.day, { weekday: "long", month: "long", day: "numeric" })));
-  if (late) one("hot", late, "late", "l-today"); else one("", inLane("today", 1).length, "today", "l-today");
+  if (late) one("hot", late, "late", "l-today"); else one(inLane("today", 1).length ? "hot" : "", inLane("today", 1).length, "today", "l-today");
   one("", need, "waiting", "l-people"); one("", inLane("week", 1).length, "this week", "l-week"); one("", inLane("soon", 1).length + inLane("low", 1).length, "later", "l-soon"); w.appendChild(n);
   // One cell is one task: what each of the next 14 days carries, with anything late on today.
   var g = el("div", "grid"), N = [], H = 4;
@@ -271,7 +280,7 @@ function readout() {
 function nudge(c, b, small, go, f) { return add(btn("nudge" + c, "", f, "g" + b.replace(/\d/g, "")), add(el("span"), el("b", "", b), el("small", "", small)), el("em", "", go)); }
 function people() {
   if (!S.replies.length) return null;
-  var need = S.replies.filter(function (r) { return r.need; }), q = S.replies.filter(function (r) { return !r.need; }), c = el("section", "card people"), one = function (r) { return add(btn("pr", "", function () { open({ s: "reply", k: r.k }); }, "r" + r.k), el("b", "", r.who), el("time", "", r.at), el("p", "", r.said)); };
+  var need = S.replies.filter(function (r) { return r.need; }), q = S.replies.filter(function (r) { return !r.need; }), c = el("section", "card people"), one = function (r) { var d = r.inv ? null : r.draft; return add(btn("pr", "", function () { open({ s: "reply", k: r.k }); }, "r" + r.k), el("b", "", r.inv ? r.inv.title : r.who), el("time", d ? "up" : "", r.inv ? "invitation" : d ? (d.st === "writing" ? "writing" : "draft") : r.at), el("p", "", r.inv ? r.who + ", " + r.inv.when : r.said)); };
   c.id = "l-people"; c.appendChild(lh("Waiting on you", need.length)); if (!need.length) c.appendChild(el("div", "none", "Nobody needs an answer."));
   need.concat(quiet ? q : []).forEach(function (r) { c.appendChild(one(r)); });
   if (q.length) c.appendChild(btn("more", quiet ? "Show fewer" : "Show " + q.length + " more that can probably wait", function () { quiet = !quiet; draw(); }, "quiet"));
@@ -337,8 +346,8 @@ function ava(m) {
 }
 
 // ---- sheets
-function open(s) { s.fresh = true; s.back = s.s === "when" && sheet && sheet.s === "task" ? sheet : null; var a = document.activeElement; s.from = a && a.getAttribute ? a.getAttribute("data-k") : null; sheet = s; draw(); var f = $("over").querySelector("[data-first]") || $("over").querySelector(".sheet"); if (f) f.focus(); }
-function shut() { var k = sheet && sheet.from; sheet = sheet && sheet.back || null; draw(); if (!sheet && k) focusOn(k); }
+function open(s) { s.fresh = true; if (s.s === "reply" && threads[s.k] && threads[s.k].error) delete threads[s.k]; s.back = /^(when|reply)$/.test(s.s) && sheet && sheet.s === "task" ? sheet : null; var a = document.activeElement; s.focus = a && a.getAttribute ? a.getAttribute("data-k") : null; sheet = s; draw(); var f = $("over").querySelector("[data-first]") || $("over").querySelector(".sheet"); if (f) f.focus(); }
+function shut() { var k = sheet && sheet.focus; sheet = sheet && sheet.back || null; draw(); if (!sheet && k) focusOn(k); }
 function focusOn(k) { [].some.call(document.querySelectorAll("[data-k]"), function (n) { if (n.getAttribute("data-k") === k) { n.focus({ preventScroll: true }); return true; } }); }
 function head(t, small) { var x = btn("x", "", shut); x.setAttribute("aria-label", "Close"); x.appendChild(icon("x")); return add(el("div", "top"), add(el("div"), el("h2", "big", t), small ? el("p", "cap", small) : null), x); }
 function bar(title, go, fn, ok) { var g = btn("btn p", go, fn); g.disabled = !ok; return [add(el("div", "hd"), btn("btn", "Cancel", function () { sheet = null; draw(); }), el("b", "", title), g), g]; }
@@ -366,6 +375,7 @@ function taskSheet(c, x, ft) {
   cl.setAttribute("aria-label", "Close"); cl.appendChild(icon("x")); c.appendChild(add(el("div", "top"), t, cl));
   var v = el("span", "v", x.due ? (away(x.due) < 0 ? some(-away(x.due), "day") + " late" : say(x.due).replace(/^./, function (q) { return q.toUpperCase(); })) : x.fyi ? "Not needed" : "Set a date"); if (x.due && Math.abs(away(x.due)) < 7) v.appendChild(el("small", "", md(x.due))); if (x.why) v.appendChild(el("small", "", "A guess. " + x.why));
   c.appendChild(add(el("div", "facts"), add(btn("", "", function () { open({ s: "when", k: x.k }); }, "due"), el("span", "k", "Due"), v), kv("Reminder", remSel(x), x.rt), kv("Project", sel(S.projects.map(function (p) { return [p.id, p.name]; }).concat([[0, "No project"]]), x.p, "Project", function (y) { change("Moved to " + pname(+y), function () { x.p = +y; }, { a: "project", k: x.k, p: +y }); }))));
+  if (x.r) c.appendChild(add(el("div", "note"), el("span", "", x.r.inv ? "Not answered yet: " + x.r.inv.title : x.r.who + (x.r.draft && x.r.draft.st === "ready" ? ": a draft is ready" : " is waiting for your reply")), btn("btn p", x.r.inv ? "Answer" : x.r.draft && x.r.draft.st === "ready" ? "Read it" : "Reply", function () { open({ s: "reply", k: x.r.k, from: x.k }); })));
   var hist = x.log.length ? add(el("section"), el("span", "cap", "What happened"), logList(x.log)) : null; if (hist && x.news) c.appendChild(hist);
   c.appendChild(stepsBox(x, "Steps"));
   if (x.steps.length && x.steps.every(function (q) { return q.d; })) c.appendChild(add(el("div", "note"), el("span", "", "That was the last step. Is the whole task done?"), btn("btn p", "Yes", function () { finish(x); })));
@@ -381,12 +391,50 @@ function stepsBox(x, cap) {
   return add(s, sl, a);
 }
 function listSheet(c, x, ft) { c.appendChild(head(x.title)); c.appendChild(stepsBox(x, "Items")); add(ft, el("span", "gap"), btn("btn p", "Close the list", function () { finish(x); })); }
-function replySheet(c, r, ft) {
-  var first = r.who.split(" ")[0], gone = function () { S.replies = S.replies.filter(function (y) { return y !== r; }); }; c.appendChild(head(r.who, r.where + ", " + r.at + (r.n > 1 ? ", " + r.n + " messages" : ""))); c.appendChild(el("p", "quote", r.said));
-  add(ft, btn("btn", "No reply needed", function () { sheet = null; change("Cleared. " + first + " is back here if they write again", gone, { a: "reply_none", k: r.k }); }), btn("btn", "Later", function () { open({ s: "later", k: r.k }); }), el("span", "gap"), btn("btn p", "Draft reply", function () { sheet = null; change(S.name + " is drafting it. The card will be in the chat", null, { a: "reply_draft", k: r.k }); }));
+// The conversation is read when it is opened, and again when something newer has come. What is typed is kept here, and on the Mac a moment later.
+var threads = {}, typed = {};
+function thread(r) {
+  var T = threads[r.k]; if (T && T.v === r.v && !T.error) return T; if (T && T.busy) return null;
+  if (T && T.error && T.v === r.v) return T;
+  threads[r.k] = { busy: true, v: r.v };
+  fetch("/thread?k=" + encodeURIComponent(r.k), { cache: "no-store" }).then(function (q) { return q.json(); }).catch(function () { return { error: OFF }; }).then(function (t) { if (t.error) t.v = r.v; threads[r.k] = t; if (!sheet || sheet.k !== r.k) return; if (typing()) stale = true; else draw(); });
+  return null;
+}
+function said(r, T, all) {
+  if (!T || T.error) return add(el("div"), el("p", "quote", r.said), T ? el("p", "cap", T.error) : null);
+  var from = 0; T.m.forEach(function (m, i) { if (m.mine && i < T.m.length - 1) from = i; }); if (T.m.length - from > 6) from = T.m.length - 6; if (all) from = 0;
+  var box = el("div", "msgs"); if (from) box.appendChild(btn("link q", "Show " + some(from, "earlier message"), function () { sheet.all = true; draw(); }));
+  T.m.slice(from).forEach(function (m) { box.appendChild(add(el("div", m.mine ? "me" : ""), el("b", "", m.mine ? "You" : m.who), el("time", "", m.at), el("p", "", m.t))); }); return box;
+}
+function ready(r) { return !r.inv && r.draft && r.draft.st === "ready"; }
+function replySheet(sh, c, r, ft) {
+  if (r.inv) return inviteSheet(c, r, ft); if (ready(r)) return writeSheet(sh, c, r);
+  var s = sheet, first = r.who.split(" ")[0], T = thread(r), busy = r.draft && r.draft.st === "writing"; c.appendChild(head(r.who, T && T.subject ? T.subject : r.where + ", " + r.at)); c.appendChild(said(r, T, s.all));
+  if (busy) { c.appendChild(add(el("div", "note"), el("span", "", S.name + " is writing a reply. You can close this; it will be here."), btn("link q", "Stop", function () { change("", function () { r.draft = null; }, { a: "reply_drop", k: r.k }); }))); return; }
+  add(ft, btn("btn", "No reply needed", function () { sheet = null; change("Cleared. " + first + " is back here if they write again", off(r), { a: "reply_none", k: r.k }); }), btn("btn", "Later", function () { open({ s: "later", k: r.k }); }), el("span", "gap"), btn("btn p", "Draft reply", function () { change("", function () { r.draft = { st: "writing" }; }, { a: "reply_draft", k: r.k }); }));
   if (!r.need) c.appendChild(add(el("div", "row"), btn("btn", "This one does need a reply", function () { sheet = null; change("Moved up", function () { r.need = true; }, { a: "reply_need", k: r.k }); })));
 }
-function laterSheet(c, r) { var first = r.who.split(" ")[0], go = function (d) { sheet = null; change("Reply to " + first + ", " + say(d), function () { S.replies = S.replies.filter(function (y) { return y !== r; }); }, { a: "reply_later", k: r.k, day: d }); }; add(c, head("Reply to " + first + " when?", "It becomes a task with that date."), picks(null, go), dayPick("", go)); }
+/** The draft, to read, change and send. Who it goes to is said by the Mac, never by the draft. */
+function writeSheet(sh, c, r) {
+  var s = sheet, d = r.draft, T = thread(r), ta = el("textarea", "f write"), mine = typed[r.k] && typed[r.k].at === d.at ? typed[r.k] : (typed[r.k] = { at: d.at, v: d.text }), can = function () { return Boolean(T && !T.error && ta.value.trim()); };
+  var H = bar("Reply", "Send", function () {
+    if (!can()) return; clearTimeout(mine.t); sheet = null;
+    change("To " + r.who.split(" ")[0] + (S.hold ? ", going out in " + S.hold + " seconds" : ""), off(r), { a: "reply_send", k: r.k, text: ta.value, to: T.print, all: Boolean(s.copy), from: s.from });
+  }, false); H[0].firstChild.textContent = "Close"; H[0].firstChild.onclick = shut; sh.appendChild(H[0]);
+  ta.value = mine.v; ta.setAttribute("aria-label", "Your reply"); ta.setAttribute("data-k", "write"); ta.placeholder = "Your reply";
+  ta.oninput = function () { mine.v = ta.value; H[1].disabled = !can(); clearTimeout(mine.t); mine.t = setTimeout(function () { d.text = mine.v; fetch("/do", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ a: "reply_text", k: r.k, text: mine.v }) }).catch(function () {}); }, 900); };
+  var to = add(el("div", "facts"), kv("To", el("span", "v w", T ? T.error || T.to : "Reading who this goes to"))); if (T && T.subject) to.appendChild(kv("Subject", el("span", "v w", T.subject)));
+  if (T && T.others && T.others.length) { var cp = add(btn("copy", "", function () { s.copy = !s.copy; draw(); }, "copy"), el("span", "", (s.copy ? "Copying " : "Not copying ") + T.others.join(", ")), el("i", "", s.copy ? "Leave out" : "Copy them")); to.appendChild(cp); }
+  add(c, to, d.note ? el("p", "", d.note) : null, grow(ta), add(el("div", "row"), btn("btn", "Throw away", function () { sheet = null; delete typed[r.k]; change("Draft thrown away", function () { r.draft = null; }, { a: "reply_drop", k: r.k }); })), said(r, T, s.all)); H[1].disabled = !can();
+}
+function inviteSheet(c, r, ft) {
+  var i = r.inv, s = sheet, go = function (how, w) { return function () { sheet = null; change(w + (S.hold ? ", going out in " + S.hold + " seconds" : ""), off(r), { a: "invite", k: r.k, how: how, from: s.from }); }; };
+  c.appendChild(head(i.title, "Invitation from " + r.who)); if (r.draft && r.draft.note) c.appendChild(el("p", "", r.draft.note));
+  var f = add(el("div", "facts"), kv("When", el("span", "v w", i.when))); if (i.repeats) f.appendChild(kv("Repeats", el("span", "v", "Your answer covers every date"))); if (i.place) f.appendChild(kv("Where", el("span", "v w", i.place))); f.appendChild(kv("Invited", el("span", "v", some(i.guests, "person", "people")))); c.appendChild(f);
+  c.appendChild(add(el("div", "row"), btn("btn", "Later", function () { open({ s: "later", k: r.k }); }), btn("btn", "Leave it unanswered", function () { sheet = null; change("Off the board, not answered", off(r), { a: "reply_none", k: r.k }); })));
+  add(ft, btn("btn", "No", go("no", "Declining")), btn("btn", "Maybe", go("maybe", "Answering maybe")), el("span", "gap"), btn("btn p", "Yes", go("yes", "Accepting")));
+}
+function laterSheet(c, r) { var first = r.who.split(" ")[0], go = function (d) { sheet = null; change((r.inv ? "Answer it " : "Reply to " + first + ", ") + say(d), off(r), { a: "reply_later", k: r.k, day: d }); }; add(c, head(r.inv ? "Answer it when?" : "Reply to " + first + " when?", "It becomes a task with that date."), picks(null, go), dayPick("", go)); }
 function daySheet(c, ft) {
   var d = sheet.d, L = S.tasks.filter(function (x) { return x.due === d || (d === S.day && lane(x) === "today"); }).sort(byDue), R = S.tasks.filter(function (x) { return x.remDay === d && x.due !== d; }); c.appendChild(head(fmt(d, { weekday: "long" }), md(d)));
   c.appendChild(L.length ? listOf(L, true) : el("p", "", "Nothing is due.")); if (R.length) c.appendChild(add(el("section"), el("span", "cap", "Reminders"), logList(R.map(function (x) { return { d: x.remTime, e: x.title, s: x.due ? "due " + say(x.due) : "" }; }))));
@@ -441,13 +489,19 @@ function page() {
   [["board", "Board"], ["projects", "Projects"], ["ava", S.name]].forEach(function (q) { var b = btn("tab", q[1], function () { setTab(q[0]); }, "tab" + q[0]); if (tab === q[0]) b.setAttribute("aria-current", "page"); if (q[0] === "ava" && n) { var u = el("u", "", n); u.setAttribute("aria-label", n + " need you"); b.appendChild(u); } w.appendChild(b); });
   w.appendChild(btn("plus", "Add", function () { open({ s: "add", text: "", p: (tab === "projects" && proj) || filter || 0 }); }, "plus")); d.appendChild(w);
 }
+// A press that ends a field's editing also lands on a button: the page holds still until that press is over, so the button is still there to take it.
+var held = 0;
+document.addEventListener("pointerdown", function () { clearTimeout(held); held = setTimeout(let_go, 1500); }, true);
+["pointerup", "pointercancel"].forEach(function (e) { document.addEventListener(e, function () { if (held) { clearTimeout(held); held = setTimeout(let_go, 90); } }, true); });
+document.addEventListener("click", function () { clearTimeout(held); held = 0; if (stale) setTimeout(let_go, 0); }, true);
+function let_go() { clearTimeout(held); held = 0; if (stale && !typing()) { stale = false; draw(); } }
 function draw() {
-  if (!S) return; var a = document.activeElement, k = a && a.getAttribute && a.getAttribute("data-k"), o = $("over"), old = o.querySelector(".sc"), y = old ? old.scrollTop : 0; page(); o.textContent = "";
+  if (!S) return; if (held) { stale = true; return; } var a = document.activeElement, k = a && a.getAttribute && a.getAttribute("data-k"), o = $("over"), old = o.querySelector(".sc"), y = old ? old.scrollTop : 0; page(); o.textContent = "";
   if (sheet) {
-    var x = /^(when|task)$/.test(sheet.s) ? find(sheet.k) : /^(reply|later)$/.test(sheet.s) ? S.replies.filter(function (r) { return r.k === sheet.k; })[0] : true; if (!x) { sheet = null; } else {
-      var shade = btn("shade", "", function () { sheet = null; draw(); }), tall = sheet.s === "add" || sheet.s === "proj", s = el("div", "sheet" + (tall ? " tall" : "") + (sheet.fresh ? " in" : "")), c = el("div", "sc"), f = el("div", "ft"); shade.setAttribute("aria-label", "Close"); shade.tabIndex = -1;
+    var x = /^(when|task)$/.test(sheet.s) ? find(sheet.k) : /^(reply|later)$/.test(sheet.s) ? R(sheet.k) : true; if (!x) { sheet = null; } else {
+      var shade = btn("shade", "", function () { sheet = null; draw(); }), tall = sheet.s === "add" || sheet.s === "proj" || (sheet.s === "reply" && ready(x)), s = el("div", "sheet" + (tall ? " tall" : "") + (sheet.fresh ? " in" : "")), c = el("div", "sc"), f = el("div", "ft"); shade.setAttribute("aria-label", "Close"); shade.tabIndex = -1;
       s.setAttribute("role", "dialog"); s.setAttribute("aria-modal", "true"); s.setAttribute("aria-label", x.title || x.who || { add: "New task", proj: "Project", day: "Day", go: "Dates to go through" }[sheet.s]); s.tabIndex = -1;
-      ({ when: whenSheet, task: function () { taskSheet(c, x, f); }, reply: function () { replySheet(c, x, f); }, later: laterSheet, day: function () { daySheet(c, f); }, go: function () { goSheet(c, f); }, add: function () { addSheet(s, c); }, proj: function () { projSheet(s, c); } })[sheet.s](c, x);
+      ({ when: whenSheet, task: function () { taskSheet(c, x, f); }, reply: function () { replySheet(s, c, x, f); }, later: laterSheet, day: function () { daySheet(c, f); }, go: function () { goSheet(c, f); }, add: function () { addSheet(s, c); }, proj: function () { projSheet(s, c); } })[sheet.s](c, x);
       s.appendChild(c); if (f.childNodes.length) s.appendChild(f); else if (!tall) c.style.paddingBottom = "calc(20px + var(--bot))"; add(o, shade, s); if (!sheet.fresh) c.scrollTop = y; sheet.fresh = false;
     }
   }

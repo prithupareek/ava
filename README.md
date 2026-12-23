@@ -16,7 +16,7 @@ data in one SQLite file on your disk. There is no server and no per-token bill.
 ## What it does
 
 - **Keeps track.** One list, built from the records, of everything open: who is waiting on
-  your reply across texts, WhatsApp and email, who you are waiting on, reminders, to-dos. The
+  your reply across texts, WhatsApp, email and invitations, who you are waiting on, reminders, to-dos. The
   same list, with due dates and projects, is a private page on your own phone (the board).
 - **Reads what arrives and acts on it.** New mail and messages are sorted as they come in.
   Most need nothing; when something does (a plan changed, a promise you made in a text), it

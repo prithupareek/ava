@@ -4535,13 +4535,13 @@ test("version 2, texts: photos and files show, tapbacks read as reactions, pictu
     const chat = new DatabaseSync(mac.macPaths.messages);
     chat.exec(`CREATE TABLE message (ROWID INTEGER PRIMARY KEY, guid TEXT, text TEXT, attributedBody BLOB, date INTEGER, is_from_me INTEGER, handle_id INTEGER, associated_message_type INTEGER DEFAULT 0, associated_message_guid TEXT, item_type INTEGER DEFAULT 0);
       CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT);
-      CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, chat_identifier TEXT, display_name TEXT, style INTEGER);
+      CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, guid TEXT, chat_identifier TEXT, display_name TEXT, style INTEGER);
       CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER, message_date INTEGER);
       CREATE TABLE chat_handle_join (chat_id INTEGER, handle_id INTEGER);
       CREATE TABLE attachment (ROWID INTEGER PRIMARY KEY, filename TEXT, mime_type TEXT, transfer_name TEXT, total_bytes INTEGER);
       CREATE TABLE message_attachment_join (message_id INTEGER, attachment_id INTEGER);
       INSERT INTO handle VALUES (1, '+13035550101');
-      INSERT INTO chat VALUES (1, '+13035550101', NULL, 45);
+      INSERT INTO chat VALUES (1, 'iMessage;-;+13035550101', '+13035550101', NULL, 45);
       INSERT INTO chat_handle_join VALUES (1, 1);`);
     let n = 0;
     const say = (o: { text?: string; mine?: boolean; kind?: number; about?: string; files?: Array<[string, string | null, string]> }) => {

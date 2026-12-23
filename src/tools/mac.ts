@@ -204,12 +204,16 @@ export interface Text {
   text: string;
   /** A tapback on an earlier message, not a message of its own. */
   reaction?: boolean;
+  /** The conversation as Messages knows it: its id, whether it is a group, and (for one person) the number or address. */
+  guid: string;
+  group: boolean;
+  handle: string;
 }
 
 const MESSAGE_SQL = `
   SELECT m.ROWID AS id, m.text, m.attributedBody AS body, m.date, m.is_from_me AS mine, h.id AS handle,
          m.associated_message_type AS kind, m.associated_message_guid AS about,
-         c.ROWID AS chat_id, c.chat_identifier AS chat_ident, c.display_name AS chat_name, c.style AS chat_style,
+         c.ROWID AS chat_id, c.guid AS chat_guid, c.chat_identifier AS chat_ident, c.display_name AS chat_name, c.style AS chat_style,
          (SELECT group_concat(COALESCE(a.mime_type, '') || '|' || COALESCE(a.transfer_name, a.filename, ''), char(10))
             FROM message_attachment_join maj JOIN attachment a ON a.ROWID = maj.attachment_id WHERE maj.message_id = m.ROWID) AS files
   FROM message m
@@ -286,6 +290,9 @@ function readTexts(where: string, params: any[], limit: number, reactions = fals
         who: whois(other) ?? other,
         chat: group ? String(r.chat_name || unnamed(r.chat_id)) : (whois(String(r.chat_ident ?? "")) ?? String(r.chat_ident ?? "")),
         text,
+        guid: String(r.chat_guid ?? ""),
+        group,
+        handle: group ? "" : String(r.chat_ident ?? ""),
         ...(kind ? { reaction: true } : {}),
       });
     }
@@ -354,6 +361,16 @@ export function textsUnanswered(days = 14, now = Date.now()): Array<{ who: strin
     out.push({ who: group ? `${theirs[0].who} in "${chat}"` : chat, chat, group, at: theirs[0].at, preview: theirs[0].text.replace(/\s+/g, " ").slice(0, 100), count: theirs.length, known: !/^\+?[\d\s()-]{7,}$/.test(theirs[0].who) });
   }
   return out.sort((a, b) => b.at - a.at);
+}
+
+/** One conversation as textsUnanswered names it: its newest messages, oldest first, and where an answer goes. */
+export function textsIn(chat: string, limit = 12, now = Date.now()): { name: string; group: boolean; guid: string; handle: string; messages: Array<{ who: string; at: number; mine: boolean; text: string }> } | undefined {
+  const rows = readTexts("AND m.date > ?", [toAppleNs(now - 60 * 86_400_000)], 3000).filter((t) => t.chat === chat);
+  const last = rows.find((t) => !t.fromMe) ?? rows[0];
+  if (!last) return undefined;
+  // Two groups can carry one name: only the one the newest message came in.
+  const same = rows.filter((t) => (last.group ? t.guid === last.guid : !t.group)).slice(0, limit).reverse();
+  return { name: chat, group: last.group, guid: last.guid, handle: last.handle, messages: same.map((t) => ({ who: t.fromMe ? "You" : t.who, at: t.at, mine: t.fromMe, text: t.text })) };
 }
 
 export function textsSentSince(sinceMs: number, limit = 40): Text[] {
@@ -472,7 +489,9 @@ export function groupFor(spec: string): GroupText {
   } finally {
     db.close();
   }
-  let hits = all.filter((g) => g.title.toLowerCase() === want);
+  // The id Messages knows it by means that one and no other.
+  let hits = all.filter((g) => g.guid.toLowerCase() === want);
+  if (!hits.length) hits = all.filter((g) => g.title.toLowerCase() === want);
   if (!hits.length) hits = all.filter((g) => g.title && g.title.toLowerCase().includes(want));
   if (!hits.length) {
     const people = spec.split(/\s*(?:,|;|&|\band\b)\s*/i).map((n) => n.trim()).filter(Boolean).map((n) => {

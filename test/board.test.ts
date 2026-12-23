@@ -7,7 +7,7 @@ import { tempDir } from "./helpers";
 // The board: what it shows is built by code, and what comes back from it reaches only the
 // assistant's own records. Tailscale and the conversations are stood in for.
 const dir = tempDir("assistant-board-");
-Object.assign(process.env, { COMPOSIO_API_KEY: "", MAC_APPS: "", MCP_CONFIG: path.join(dir, "mcp.json"), CLAUDE_MEMORY: "off", FILE_FOLDERS: "", OWNER_EMAIL: "", DATA_DIR: dir, TIMEZONE: "America/Los_Angeles", QUIET_HOURS: "off" });
+Object.assign(process.env, { COMPOSIO_API_KEY: "", MAC_APPS: "", MCP_CONFIG: path.join(dir, "mcp.json"), CLAUDE_MEMORY: "off", FILE_FOLDERS: "", OWNER_EMAIL: "", DATA_DIR: dir, TIMEZONE: "America/Los_Angeles", QUIET_HOURS: "off", UNDO_SECONDS: "0.4" });
 fs.writeFileSync(path.join(dir, "mcp.json"), "{}");
 
 const HOST = "mac.example-net.ts.net";
@@ -16,7 +16,7 @@ const DAY = 24 * 3600_000;
 /** Every test starts from empty records. */
 async function empty() {
   const { run } = await import("../src/db");
-  for (const table of ["list_items", "item_steps", "item_log", "tasks", "task_runs", "settled", "alerts", "questions", "projects", "project_log", "project_ideas", "watches", "reply_judged"]) run(`DELETE FROM ${table}`);
+  for (const table of ["list_items", "item_steps", "item_log", "tasks", "task_runs", "settled", "alerts", "questions", "projects", "project_log", "project_ideas", "watches", "reply_judged", "reply_drafts"]) run(`DELETE FROM ${table}`);
 }
 const waiting = (o: Partial<import("../src/needs-reply").Waiting>) => ({ key: "texts:Sam Reed", where: "text" as const, who: "Sam Reed", at: Date.now() - 3600_000, preview: "Can you bring the ladder?", count: 1, known: true, ...o });
 
@@ -144,7 +144,7 @@ test("the list in its parts: today with what is late, who is waiting, this week,
   const week = t.createTodo("Measure the wall", { due: at(3), project: garden, steps: ["Find the tape"], now });
   const far = t.createTodo("Plan the summer trip", { undated: true, now });
   for (const x of ["Tent", "Stove", "Torch"]) run("INSERT INTO list_items (list, text, created_at, outside, added_by, touched_at) VALUES ('camping', ?, ?, 0, 'owner', ?)", x, now, now);
-  const replies = { rows: [waiting({ need: true }), waiting({ key: "texts:Ola", who: "Ola", preview: "Thanks!", need: false }), waiting({ key: "email:x9", who: "A Stranger", where: "email", known: false, need: true })], missed: [] };
+  const replies = { rows: [waiting({ need: true }), waiting({ key: "texts:Ola", who: "Ola", preview: "Thanks!", need: false }), waiting({ key: "texts:+15550100", who: "+15550100", known: false, need: true })], missed: [] };
 
   const l = await openList(now, { replies });
   assert.deepEqual(l.mine.map((x) => x.key), [`item:${late}`, "reply:texts:Sam Reed", `item:${week}`, `item:${soon}`, `item:${far}`, "list:camping"]);
@@ -156,6 +156,10 @@ test("the list in its parts: today with what is late, who is waiting, this week,
   assert.match(l.text, /\(1 more conversation where the last word is not theirs, but nothing seems to need an answer/);
   assert.match(l.text, /\(1 more conversation from people they have not written to before/);
   assert.deepEqual(l.quiet.map((w) => w.who), ["Ola"]);
+  // Mail from someone new is on the list once it is judged to want an answer, and only then.
+  const mail = (need?: boolean) => openList(now, { replies: { rows: [waiting({ key: "email:x9", who: "Someone New", where: "email", known: false, need })], missed: [] } });
+  assert.ok((await mail(true)).mine.some((x) => x.key === "reply:email:x9"));
+  for (const need of [false, undefined]) assert.deepEqual((await mail(need)).quiet.map((w) => w.who), ["Someone New"]);
 
   const call = await openList(now, { replies, short: true, count: 8 });
   assert.match(call.text, /Return the library books[\s\S]*Sam Reed[\s\S]*Measure the wall/);
@@ -229,18 +233,20 @@ test("whether a message needs an answer: judged once for each new message, the o
   const { all, run } = await import("../src/db");
   const n = await import("../src/needs-reply");
   const { setDriver } = await import("../src/agent");
-  const rows = [waiting({}), waiting({ key: "texts:Ola", who: "Ola", preview: "Thanks so much!" }), waiting({ key: "whatsapp:p:1", who: "Bea", where: "WhatsApp", preview: "https://photos.example/a" }), waiting({ key: "email:1", who: "Stranger", known: false })];
-  assert.deepEqual(n.withNeed(rows).map((r) => r.need), [true, false, false, true]);
+  const rows = [waiting({}), waiting({ key: "texts:Ola", who: "Ola", preview: "Thanks so much!" }), waiting({ key: "whatsapp:p:1", who: "Bea", where: "WhatsApp", preview: "https://photos.example/a" }), waiting({ key: "email:1", where: "email", who: "Stranger", known: false, preview: "Our rates", gist: "Our rates: Dear friend, may I quote you?" }), waiting({ key: "texts:+15550100", who: "+15550100", known: false, preview: "Is this the plumber?" })];
+  // Mail from someone new waits for its yes; it is not on the list before it is judged.
+  assert.deepEqual(n.withNeed(rows).map((r) => r.need), [true, false, false, false, false]);
   let asked = "";
   setDriver(async (req) => {
     asked = JSON.stringify(req.fresh);
-    return { text: "1 NO\n2 NO\n3 YES", messages: [], usage: { calls: 1, input: 0, cached: 0, output: 0, costUsd: 0 } } as any;
+    return { text: "1 NO\n2 NO\n3 YES\n4 NO", messages: [], usage: { calls: 1, input: 0, cached: 0, output: 0, costUsd: 0 } } as any;
   });
   assert.equal(await n.judgeReplies(rows), true);
   assert.match(asked, /bring the ladder/);
-  assert.doesNotMatch(asked, /Stranger/, "only people they know");
+  assert.match(asked, /email, new sender\) Our rates: Dear friend/, "mail is judged whoever it is from, by more than its first words");
+  assert.doesNotMatch(asked, /plumber/, "a text from an unknown number is not");
   assert.deepEqual(n.withNeed(rows).slice(0, 3).map((r) => r.need), [false, false, true]);
-  assert.equal(all("SELECT key FROM reply_judged").length, 3);
+  assert.equal(all("SELECT key FROM reply_judged").length, 4);
   assert.equal(await n.judgeReplies(rows), false, "each message once");
   // They say it does need one: that stands for this message, and a newer message is judged afresh.
   run("INSERT INTO reply_judged (key, at, need, by_owner) VALUES ('texts:ola', ?, 1, 1) ON CONFLICT(key) DO UPDATE SET need = 1, by_owner = 1", rows[1].at);
@@ -347,10 +353,6 @@ test("the board: only the owner's own account reaches it, another site cannot ac
     assert.equal(r.state.replies.find((x: any) => x.who === "Ola").need, true);
     r = await act({ a: "reply_none", k: "texts:Ola" });
     assert.ok(!r.state.replies.some((x: any) => x.who === "Ola"));
-    const wanted: string[] = [];
-    board.setBoardDrafts(async (w) => wanted.push(w.key));
-    await act({ a: "reply_draft", k: "texts:Sam Reed" });
-    assert.deepEqual(wanted, ["texts:Sam Reed"]);
 
     // A project: started here with its first tasks, and finished without losing what is open in it.
     const idea = r.state.ideas[0].id;
@@ -424,4 +426,143 @@ test("what was kept twice before there was one list is joined, once: a reminder 
   run("INSERT INTO list_items (list, text, created_at, outside, added_by, touched_at) VALUES ('to-do', 'Collect the spare keys from Olu', ?, 0, 'owner', ?)", now, now);
   assert.deepEqual(joinDuplicatesOnce(now + 1000), []);
   assert.equal(all("SELECT id FROM tasks WHERE item_id IS NOT NULL AND id = ?", alone).length, 0);
+});
+
+const EVENT = (o: Record<string, unknown>, me = "needsAction") => ({ id: "ev1", status: "confirmed", created: "2026-01-02T10:00:00Z", summary: "Orchard meeting", start: { dateTime: new Date(Date.now() + 3 * DAY).toISOString() }, end: { dateTime: new Date(Date.now() + 3 * DAY + 3600_000).toISOString() }, organizer: { email: "ada@example.org", displayName: "Ada Finch" }, attendees: [{ email: "ada@example.org", organizer: true, responseStatus: "accepted" }, { email: OWNER, self: true, responseStatus: me }, { email: "bo@example.org", responseStatus: "needsAction" }], ...o });
+
+test("invitations: only the ones they have not answered, a repeating one once, and never one of their own", async () => {
+  const { invitesIn } = await import("../src/invites");
+  const wrap = (...e: object[]) => JSON.stringify({ summary_view: [], events: e.map((event) => ({ event, source_calendar_id: "home" })) });
+  const [one, ...none] = invitesIn(wrap(EVENT({}), EVENT({ id: "ev2" }, "accepted"), EVENT({ id: "ev3", organizer: { self: true } }), EVENT({ id: "ev4", status: "cancelled" }), EVENT({ id: "ev5", attendees: undefined }), EVENT({ id: "ev6", start: { dateTime: "2020-01-01T10:00:00Z" }, end: { dateTime: "2020-01-01T11:00:00Z" } })));
+  assert.equal(none.length, 0);
+  assert.deepEqual([one.key, one.who, one.need, one.invite!.title, one.invite!.guests, one.invite!.calendar], ["invite:ev1", "Ada Finch", true, "Orchard meeting", 3, "home"]);
+  // Every date unanswered: one line, for all of it. One date answered already: only the dates that are not.
+  const weekly = (n: number, me?: string) => EVENT({ id: `wk_${n}`, recurringEventId: "wk", start: { dateTime: new Date(Date.now() + (n * 7 + 1) * DAY).toISOString() }, end: { dateTime: new Date(Date.now() + (n * 7 + 1) * DAY + 1000).toISOString() } }, me);
+  assert.deepEqual(invitesIn(wrap(weekly(0), weekly(1), weekly(2))).map((w) => [w.key, w.invite!.repeats]), [["invite:wk", true]]);
+  assert.deepEqual(invitesIn(wrap(weekly(0, "accepted"), weekly(1))).map((w) => [w.key, w.invite!.repeats]), [["invite:wk_1", false]]);
+  assert.match(invitesIn(wrap(EVENT({ start: { date: "2099-03-04" }, end: { date: "2099-03-05" } })))[0].invite!.when, /Mar 4, all day$/);
+});
+
+const MAIL = (o: Record<string, unknown>, headers: Record<string, string> = {}) => ({ messageId: "m", threadId: "t1", sender: "Ada Finch <ada@example.org>", to: OWNER, subject: "Orchard", messageText: "Can you come on Friday?", messageTimestamp: "2026-12-20T10:00:00Z", labelIds: ["INBOX"], payload: { headers: Object.entries(headers).map(([name, value]) => ({ name, value })) }, ...o });
+
+test("a mail thread: who an answer goes to is read from the newest message that is not theirs, and earlier mail quoted under it is left out", async () => {
+  const { mailThread, withoutQuoted } = await import("../src/replies");
+  const read = (...messages: object[]) => mailThread(JSON.stringify({ messages }), [OWNER]);
+  const t = read(MAIL({}, { Cc: `Bo <bo@example.org>, ${OWNER}`, To: `${OWNER}, cy@example.org` }), MAIL({ messageId: "n", sender: `Owner <${OWNER}>`, labelIds: ["SENT"], messageTimestamp: "2026-12-19T10:00:00Z", messageText: "Hello" }));
+  assert.deepEqual([t.address, t.to, t.others, t.messages.map((m) => m.mine)], ["ada@example.org", "Ada Finch, ada@example.org", ["cy@example.org", "bo@example.org"], [true, false]]);
+  // Asked to be answered somewhere else: that address is what is shown, not the sender's name.
+  assert.deepEqual([read(MAIL({}, { "Reply-To": "desk@example.net" })).to, read(MAIL({}, { "Reply-To": "desk@example.net" })).others], ["desk@example.net", ["ada@example.org"]]);
+  assert.equal(withoutQuoted("Yes, Friday.\n\nOn Mon, Dec 14, 2026 at 9:00 AM Owner <o@example.com>\nwrote:\n> Are you free?"), "Yes, Friday.");
+  assert.throws(() => read(MAIL({ labelIds: ["SENT"] })), /nobody to answer/);
+});
+
+test("answering from the board: the assistant only writes the draft; what is sent is what they sent, to who was shown, once the moment to take it back is over", async () => {
+  await empty();
+  const { get, all } = await import("../src/db");
+  const board = await import("../src/board");
+  const { draftTools, draftOf, settleDrafts, setDraft } = await import("../src/replies");
+  const { setInvites, invitesIn, inviteTools } = await import("../src/invites");
+  const { setConnectorTools } = await import("../src/connectors");
+  const { openList } = await import("../src/tools/open");
+  const t = await import("../src/todo");
+  const later = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+  const over = () => later(560);
+  const sends: any[] = [];
+  let fails = "";
+  let answer = "needsAction";
+  const tool = (name: string, risk: "read" | "redline", run: (i: any) => string) => ({ name, risk, description: name, input_schema: { type: "object" as const, properties: {} }, service: name.split("_")[0].toLowerCase(), run });
+  setConnectorTools([
+    tool("GMAIL_FETCH_MESSAGE_BY_THREAD_ID", "read", () => JSON.stringify({ messages: [MAIL({}, { Cc: "bo@example.org", "Delivered-To": OWNER })] })),
+    tool("GMAIL_REPLY_TO_THREAD", "redline", (i) => {
+      if (fails) throw new Error(fails);
+      return sends.push(i), "sent";
+    }),
+    tool("GOOGLECALENDAR_EVENTS_GET", "read", () => JSON.stringify({ data: EVENT({}, answer) })),
+    tool("GOOGLECALENDAR_BATCH_EVENTS", "redline", (i) => {
+      sends.push(i);
+      answer = i.operations[0].body.attendees.find((a: any) => a.self).responseStatus;
+      return "ok";
+    }),
+  ]);
+  const invites = invitesIn(JSON.stringify({ events: [{ event: EVENT({}), source_calendar_id: "home" }] }));
+  setInvites(invites);
+  const mail = waiting({ key: "email:t1", where: "email", who: "Ada Finch", at: Date.parse("2026-12-20T10:00:00Z") });
+  const rows = [mail, ...invites];
+  board.setBoardReplies(rows);
+  const state = () => board.boardState();
+  const row = async (k: string) => (await state()).replies.find((r) => r.k === k);
+  const put = (key: string, text: string, note = "") => draftTools[0].run({ key, text, note }, {} as any);
+  const act = (a: Record<string, unknown>) => board.applyBoardAction(a);
+  try {
+    // The one list has the invitation on it as well, by a key the assistant can answer it with.
+    assert.match((await openList(Date.now(), { replies: { rows, missed: [] } })).text, /reply:invite:ev1 \| waiting for your reply \| invitation from Ada Finch/);
+
+    // Nothing can be put in a box they did not open.
+    assert.throws(() => put("email:t1", "Yes"), /have not asked/);
+    let handed = "";
+    board.setBoardDrafts(async (w, said) => {
+      handed = said;
+      await later(15);
+      put(`reply:${w.key}`, "Friday\u200b works.", "Say which train.");
+    });
+    act({ a: "reply_draft", k: "email:t1" });
+    assert.equal((await row("email:t1"))!.draft!.st, "writing");
+    await later(60);
+    assert.match(handed, /Ada Finch: Can you come on Friday\?/);
+    assert.deepEqual([(await row("email:t1"))!.draft!.text, (await row("email:t1"))!.draft!.note], ["Friday works.", "Say which train."]);
+    assert.throws(() => put("email:t1", "And bring money"), /have not asked/, "not once it is theirs to read");
+
+    // Sent only to who the page showed. Without that, or with somebody else's mark, it stays.
+    assert.throws(() => act({ a: "reply_send", k: "email:t1", text: "Yes", to: "x" }), /has to be read again/);
+    const shown = await board.threadFor("email:t1");
+    assert.deepEqual([shown.to, shown.others], ["Ada Finch, ada@example.org", ["bo@example.org"]]);
+    // Taken back in time: nothing goes, and their words are still there.
+    let r = act({ a: "reply_send", k: "email:t1", text: "Friday it is.", to: shown.print });
+    assert.equal(r.hold, 0.4);
+    assert.equal(await row("email:t1"), undefined);
+    assert.throws(() => act({ a: "reply_send", k: "email:t1", text: "Twice", to: shown.print }), /already on its way/);
+    act({ a: "undo", token: r.undo });
+    await over();
+    assert.equal(sends.length, 0);
+    assert.equal((await row("email:t1"))!.draft!.text, "Friday it is.");
+    // It could not be sent: it is back, and says why.
+    fails = "mailbox full";
+    act({ a: "reply_send", k: "email:t1", text: "Friday it is.", to: shown.print });
+    await over();
+    assert.match((await row("email:t1"))!.draft!.note, /did not go out: .*mailbox full/);
+    fails = "";
+    // Sent: their words and nobody copied unless they said so; the to-do about it is closed, and it is off the board.
+    const todo = t.createTodo("Answer Ada", { about: "email:t1" });
+    r = act({ a: "reply_send", k: "email:t1", text: "Friday it is, 10 AM.", to: shown.print });
+    await over();
+    assert.deepEqual([...sends], [{ thread_id: "t1", recipient_email: "ada@example.org", message_body: "Friday it is, 10 AM.", is_html: false }]);
+    assert.throws(() => act({ a: "undo", token: r.undo }), /already gone/);
+    assert.deepEqual([await row("email:t1"), draftOf("email:t1"), get("SELECT done FROM list_items WHERE id = ?", todo)!.done], [undefined, undefined, 1]);
+    assert.equal(all("SELECT 1 FROM audit WHERE tool = 'GMAIL_REPLY_TO_THREAD' AND outcome = 'approved on the board and ran'").length, 1);
+    // Something newer has come since it was shown: that is read first.
+    board.setBoardReplies([{ ...mail, at: Date.now() }, ...invites]);
+    assert.throws(() => act({ a: "reply_send", k: "email:t1", text: "Yes", to: shown.print }), /written again/);
+
+    // An invitation is answered on the invitation: only their own line changes, and it is read back.
+    assert.throws(() => act({ a: "invite", k: "invite:ev1", how: "constructor" }), /not an answer/);
+    assert.throws(() => act({ a: "reply_draft", k: "invite:ev1" }), /yes, no or maybe/);
+    assert.equal((inviteTools[0].risk as string), "redline", "asked in the chat, it is a card");
+    assert.match(String(inviteTools[0].describe!({ key: "reply:invite:ev1", answer: "no" })), /^Answer no to the invitation "Orchard meeting" from Ada Finch/);
+    act({ a: "invite", k: "invite:ev1", how: "maybe" });
+    assert.equal(await row("invite:ev1"), undefined);
+    await over();
+    const op = (sends as any[])[1].operations[0];
+    assert.deepEqual([op.method, op.event_id, op.calendar_id, Object.keys(op.body), op.body.attendees.map((a: any) => a.responseStatus)], ["PATCH", "ev1", "home", ["attendees"], ["accepted", "tentative", "needsAction"]]);
+    assert.equal(await row("invite:ev1"), undefined);
+
+    // Stopped while one was about to go: it is back in its box, with a warning, and nothing waits for ever.
+    setDraft("email:t9", { state: "sending", text: "Hello" });
+    setDraft("email:t8", { state: "writing" });
+    settleDrafts();
+    assert.deepEqual([draftOf("email:t9")!.state, /restarted/.test(draftOf("email:t9")!.note), draftOf("email:t8")], ["ready", true, undefined]);
+  } finally {
+    setConnectorTools(undefined);
+    setInvites(undefined);
+    await empty();
+  }
 });

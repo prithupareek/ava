@@ -101,7 +101,11 @@ const REFUSED_FOR = 7 * 24 * 3600_000;
 export const lacksPermission = (tool: string) => void setKv(`noperm:${tool}`, String(Date.now()));
 const refused = () => new Set(all("SELECT key, value FROM kv WHERE key LIKE 'noperm:%'").filter((r) => Date.now() - Number(r.value) < REFUSED_FOR).map((r) => String(r.key).slice("noperm:".length)));
 
+let standIn: ToolDef[] | undefined;
+/** Tests stand in for the connected services. */
+export const setConnectorTools = (tools?: ToolDef[]) => void (standIn = tools);
 export async function connectorTools(): Promise<ToolDef[]> {
+  if (standIn) return standIn;
   if (!composioEnabled() && !mcpConfigured()) return [];
   if (Date.now() - cache.at > (Date.now() < expectingUntil ? 20_000 : REFRESH_MS)) {
     loading ??= refresh()

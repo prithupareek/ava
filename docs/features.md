@@ -20,9 +20,11 @@ Everything here works by text in Telegram and, unless it says otherwise, on a ph
 - **Nothing leaves the list by itself.** Not when a date passes, not when a reminder goes off,
   not when the last step is ticked: it asks. One thing is on the list once, and what happens on
   it (someone wrote back, a date was agreed) is added to it with where that was seen.
-- **Who is waiting on you.** People you know who seem to need an answer are on the list, from
-  texts, WhatsApp and email. A thank-you or a bare link is counted, not listed. A to-do about a
-  conversation is one line with it, and closes when your reply goes out through the assistant.
+- **Who is waiting on you.** People who seem to need an answer are on the list, from texts,
+  WhatsApp and email, and so are calendar invitations you have not answered. A thank-you or a
+  bare link is counted, not listed; so is mail from someone new until it is judged to want an
+  answer. A to-do about a conversation is one line with it, and closes when your reply goes out
+  through the assistant. "Accept the invitation from Ada" answers the invitation itself.
 - **Projects** are what you are working towards over weeks: a goal, the people, the to-dos, where
   it stands, and a dated record of what happened. You start one by asking or on the board; the
   assistant may suggest one, and never starts one unasked. A packing or shopping list is a
@@ -32,8 +34,11 @@ Everything here works by text in Telegram and, unless it says otherwise, on a ph
   without asking, put back what was closed, and undo. "Send me the board" texts its link. It is served by your Mac over Tailscale
   (`npm run phone-setup`, the same step as signing in from your phone), so it is up to date the
   moment anything changes and only your devices can open it. On an iPhone, Share, then "Add to
-  Home Screen", makes it an app. A tick is never an approval: anything that would send, spend or
-  share still gets its card.
+  Home Screen", makes it an app.
+- **Answering on the board.** Open a conversation to read it, and "Draft reply" has the reply
+  written there, for you to change and send; the address it goes to is shown above it.
+  Invitations have Yes, Maybe and No. Send is your approval, with the usual few seconds to
+  undo. Everything else that would send, spend or share still gets its card in the chat.
 - On WhatsApp it reads whole conversations by the person's name, finds messages by who wrote
   them, and names people only from your contacts: a number nobody has a name for is called an
   unknown number, never guessed at.

@@ -390,6 +390,8 @@ for (const sql of [
   "CREATE TABLE IF NOT EXISTS project_ideas (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, goal TEXT NOT NULL DEFAULT '', item_id INTEGER, at INTEGER NOT NULL, answered INTEGER NOT NULL DEFAULT 0)",
   // Whether a message seems to need an answer, as judged once for the newest message in a conversation. by_owner: they said so.
   "CREATE TABLE IF NOT EXISTS reply_judged (key TEXT PRIMARY KEY, at INTEGER NOT NULL, need INTEGER NOT NULL, by_owner INTEGER NOT NULL DEFAULT 0)",
+  // A reply being written on the board, one for each conversation, kept until it is sent or thrown away.
+  "CREATE TABLE IF NOT EXISTS reply_drafts (key TEXT PRIMARY KEY, state TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL)",
 ]) {
   try {
     db.exec(sql);
