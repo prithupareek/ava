@@ -460,7 +460,7 @@ test("answering from the board: the assistant only writes the draft; what is sen
   await empty();
   const { get, all } = await import("../src/db");
   const board = await import("../src/board");
-  const { draftTools, draftOf, settleDrafts, setDraft } = await import("../src/replies");
+  const { again, draftTools, draftOf, settleDrafts, setDraft } = await import("../src/replies");
   const { setInvites, invitesIn, inviteTools } = await import("../src/invites");
   const { setConnectorTools } = await import("../src/connectors");
   const { openList } = await import("../src/tools/open");
@@ -468,11 +468,17 @@ test("answering from the board: the assistant only writes the draft; what is sen
   const later = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
   const over = () => later(560);
   const sends: any[] = [];
+  let reads = 0;
+  again.waits = [5, 5];
   let fails = "";
   let answer = "needsAction";
   const tool = (name: string, risk: "read" | "redline", run: (i: any) => string) => ({ name, risk, description: name, input_schema: { type: "object" as const, properties: {} }, service: name.split("_")[0].toLowerCase(), run });
   setConnectorTools([
-    tool("GMAIL_FETCH_MESSAGE_BY_THREAD_ID", "read", () => JSON.stringify({ messages: [MAIL({}, { Cc: "bo@example.org", "Delivered-To": OWNER })] })),
+    // The first try fails, as it now and then does: it is asked again, and nobody notices.
+    tool("GMAIL_FETCH_MESSAGE_BY_THREAD_ID", "read", () => {
+      if (reads++ === 0) throw new Error("Error executing the tool");
+      return JSON.stringify({ messages: [MAIL({}, { Cc: "bo@example.org", "Delivered-To": OWNER })] });
+    }),
     tool("GMAIL_REPLY_TO_THREAD", "redline", (i) => {
       if (fails) throw new Error(fails);
       return sends.push(i), "sent";

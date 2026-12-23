@@ -39,8 +39,8 @@ still ahead.
 - **Orange on the board means now**: today, what is late, a draft to read, where you are, and the
   one button a screen is for. Before, it showed only when something was late.
 
-Not tried for real: a call through the new list, and a reply or an invitation's answer really
-going out from the board.
+Not tried for real: a call through the new list, and an invitation's answer really going out
+from the board.
 
 - **One list of what is yours to do.** Reminders, to-do lists and "who needs a reply" were
   kept and shown as separate things, each with its own rules, and the assistant chose which
@@ -90,6 +90,9 @@ group conversations by the ids used, and it does; no message was sent to a real 
 
 ### Fixed
 
+- **A draft survives a hiccup in the mail connection.** Reading the conversation was tried once;
+  a failure of a few seconds meant no draft. It is tried again, and if it still cannot be read
+  the assistant is asked all the same and opens it itself.
 - **A calendar left out is left out everywhere.** The setting covered the agenda and what is
   built from it, but a direct look-up of the Mac's calendars or the connected one still showed
   it. Now its events are dropped where a calendar is read, and nothing is added to it.

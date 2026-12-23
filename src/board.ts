@@ -336,8 +336,10 @@ export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): 
       if (draftOf(w.key)?.state === "sending") no("That one is on its way out.");
       setDraft(w.key, { state: "writing", text: "", note: "", at: now }, now);
       void (async () => {
-        const c = await conversationOf(w);
-        await drafts?.(w, c.messages.map((m) => `[${moment(m.at, now)}] ${m.mine ? "The owner" : m.who}: ${m.text}`).join("\n\n"));
+        // As the page showed it, when nothing newer has come. If it cannot be read at all, the assistant is still asked, and told to open it itself.
+        const seen = shown.get(w.key);
+        const c = seen && w.at <= (seen.messages.at(-1)?.at ?? 0) + 1000 ? seen : await conversationOf(w).catch((e) => void console.error("[board] could not read a conversation to draft from:", (e as Error).message));
+        await drafts?.(w, c ? c.messages.map((m) => `[${moment(m.at, now)}] ${m.mine ? "The owner" : m.who}: ${m.text}`).join("\n\n") : `(It could not be read just now. All that is known is how it begins: "${w.preview}". Open the conversation yourself before writing.)`);
       })()
         .catch((e) => console.error("[board] could not ask for a draft:", (e as Error).message))
         .finally(() => (writingEnded(w.key), changed()));

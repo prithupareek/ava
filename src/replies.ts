@@ -32,6 +32,19 @@ export interface Conversation {
   input: (text: string, all: boolean) => Record<string, unknown>;
 }
 
+/** Reading over the internet fails for a moment now and then. A look-up is safe to repeat, so it is: twice more, a little later each time. */
+export const again = { waits: [1000, 4000] };
+async function patiently<T>(read: () => Promise<T>): Promise<T> {
+  for (const wait of again.waits) {
+    try {
+      return await read();
+    } catch {
+      await new Promise((ok) => setTimeout(ok, wait));
+    }
+  }
+  return read();
+}
+
 const ADDRESS = /[^\s<>"',;:()[\]]+@[^\s<>"',;:()[\]]+\.[^\s<>"',;:()[\]]+/g;
 const addresses = (v: unknown) => (String(v ?? "").match(ADDRESS) ?? []).map((a) => a.toLowerCase());
 const nameIn = (from: string) => from.replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "").trim() || from;
@@ -100,7 +113,7 @@ export async function conversationOf(w: Waiting): Promise<Conversation> {
     const reader = tools.find((t) => t.name === "GMAIL_FETCH_MESSAGE_BY_THREAD_ID");
     const tool = tools.find((t) => t.name === "GMAIL_REPLY_TO_THREAD");
     if (!reader || !tool) throw new ToolError("The connected mail can't answer a thread.");
-    const { address, ...t } = mailThread(await lookUp(reader, { thread_id: id }, "board"));
+    const { address, ...t } = mailThread(await patiently(() => lookUp(reader, { thread_id: id }, "board")));
     return finish({ ...t, tool, input: (message_body, all) => ({ thread_id: id, recipient_email: address, ...(all && t.others.length ? { cc: t.others } : {}), message_body, is_html: false }) });
   }
   throw new ToolError("That can't be answered with a message.");
