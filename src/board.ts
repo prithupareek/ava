@@ -7,7 +7,7 @@ import { config, today } from "./config";
 import { all, get, run } from "./db";
 import { Waiting, judgeReplies, needsReply, withNeed } from "./needs-reply";
 import { notify } from "./notify";
-import { phoneStatus, tailscale } from "./phone";
+import { phoneStatus, serveInside } from "./phone";
 import { audit } from "./policy";
 import { humanizeToolName, spokenAction } from "./text";
 import { TODO, activeProjects, addStep, adoptReminder, changeTodo, createProject, createTodo, finishProject, isDay, joinTodos, keep, logOf, momentOn, reopenTodo, restore, stepsOf } from "./todo";
@@ -424,7 +424,7 @@ async function publish(socket: string, quiet = false): Promise<void> {
   if (socket !== socketPath || !fs.existsSync(config.tailscaleSocket)) return;
   const url = await boardUrl();
   if (!url) return void (quiet || console.log("[board] off until this Mac is on the owner's private network: run `npm run phone-setup`"));
-  await tailscale(["serve", "--bg", `--https=${BOARD_PORT}`, `unix:${socket}`], 20_000)
+  await serveInside(BOARD_PORT, socket)
     .then(() => quiet || console.log(`[board] at ${url}, reachable only from the owner's own devices`))
     .catch((e) => console.error(`[board] could not be published inside Tailscale: ${(e as Error).message}`));
 }

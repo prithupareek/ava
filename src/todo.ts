@@ -81,7 +81,8 @@ export function placeReminder(item: number, now = Date.now()): number | undefine
     return undefined;
   }
   const words = String(t.text).slice(0, 240);
-  if (had) run("UPDATE tasks SET enabled = 1, paused = 0, attempts = 0, next_run = ? WHERE id = ?", at, had.id);
+  // One that is finished with and was instructions to carry out, not a line of words, is not set going again: a plain one takes its place.
+  if (had && (had.plain || had.enabled)) run("UPDATE tasks SET enabled = 1, paused = 0, attempts = 0, next_run = ? WHERE id = ?", at, had.id);
   else run("INSERT INTO tasks (name, prompt, cron, next_run, deliver, created_at, outside, plain, source, item_id, about) VALUES (?, ?, NULL, ?, 'telegram', ?, ?, 1, ?, ?, ?)", words.slice(0, 80), words, at, now, t.outside, DUE_SOURCE, item, t.about ?? null);
   return at;
 }

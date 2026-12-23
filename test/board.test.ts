@@ -102,6 +102,20 @@ test("a to-do: a day nobody gave is a guess, the reminder follows the due day, p
   t.changeTodo(boiler, { remindDays: 7 }, now);
   assert.equal(t.reminderOf(boiler)!.next_run, t.momentOn(t.dayPlus(later, -7), "09:00"));
 
+  // An old reminder that was instructions to carry out, finished with, is not set going again by giving its to-do a day or by "remind me": a plain line takes its place.
+  const { scheduleTools } = await import("../src/tools/schedule");
+  const remind = (text: string) => scheduleTools.find((x) => x.name === "remind_me")!.run({ text, run_at: new Date(now + 2 * DAY).toISOString() }, { channel: "telegram", label: "main", tainted: true } as any);
+  for (const by of ["a day", "a reminder"]) {
+    const words = `Air the attic, ${by === "a day" ? "north" : "south"} window`;
+    const job = Number(run("INSERT INTO tasks (name, prompt, cron, next_run, deliver, created_at, plain, enabled, last_run) VALUES (?, 'Remind them, then look up the forecast and text it to them.', NULL, NULL, 'telegram', ?, 0, 0, ?)", words, now - 9 * DAY, now - 8 * DAY).lastInsertRowid);
+    run("INSERT INTO task_runs (task_id, at, result) VALUES (?, ?, 'Air the attic.')", job, now - 8 * DAY);
+    const item = t.adoptReminder(get("SELECT * FROM tasks WHERE id = ?", job)!, words, now);
+    if (by === "a day") t.changeTodo(item, { due: t.dayPlus(day, 6) }, now);
+    else await remind(words);
+    assert.equal(get("SELECT enabled FROM tasks WHERE id = ?", job)!.enabled, 0, by);
+    assert.deepEqual([t.reminderOf(item)!.plain, t.reminderOf(item)!.enabled, t.reminderOf(item)!.prompt], [1, 1, words], by);
+  }
+
   // Where each belongs, by its day. One pulled up to today is in today, whatever its day; a day passing moves it nowhere but up.
   const lane = (d: string | null, pulled?: string) => t.laneOf({ due: d, pulled }, now);
   assert.deepEqual([lane(t.dayPlus(day, -3)), lane(day), lane(t.dayPlus(day, 7)), lane(t.dayPlus(day, 8)), lane(t.dayPlus(day, 30)), lane(t.dayPlus(day, 31)), lane(null), lane(t.dayPlus(day, 40), day)], ["today", "today", "week", "soon", "soon", "low", "low", "today"]);

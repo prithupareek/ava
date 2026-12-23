@@ -75,6 +75,9 @@ group conversations by the ids used, and it does; no message was sent to a real 
 
 ### Fixed
 
+- **Setting a reminder cannot restart an old job.** A finished one-off whose name held the word
+  "remind", but which was instructions to carry out, could be set going again by a reminder in
+  similar words, with no card. Now only a plain line of words is ever set going that way.
 - **A group text always asks.** The check that lets a text to your own number through as a
   note to self looked at `to`, while the send looked at `group`. A recipient given as a list
   or a number, beside a group, could have passed as that note and gone into the group with no

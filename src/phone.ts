@@ -46,8 +46,20 @@ const waiting = new Map<string, Waiting>();
 
 // ---- Tailscale -------------------------------------------------------------------------------
 
-export const tailscale = (args: string[], ms = 10_000) =>
+const tailscale = (args: string[], ms = 10_000) =>
   new Promise<string>((resolve, reject) => execFile(config.tailscaleBin, ["--socket", config.tailscaleSocket, ...args], { timeout: ms, maxBuffer: 4 << 20 }, (e, out, err) => (e ? reject(new Error(String(err || e.message).trim().split("\n")[0])) : resolve(String(out)))));
+
+let serving: Promise<unknown> = Promise.resolve();
+/**
+ * Publish a private socket inside the owner's network, on a port of its own. Tailscale refuses
+ * two changes at once, so they are made one after another, and one that is refused is tried again.
+ */
+export function serveInside(port: number, socket: string): Promise<string> {
+  const once = () => tailscale(["serve", "--bg", `--https=${port}`, `unix:${socket}`], 20_000);
+  const job = serving.then(() => once().catch(() => new Promise((r) => setTimeout(r, 1500)).then(once)));
+  serving = job.catch(() => {});
+  return job;
+}
 
 type PhoneStatus = { base: string; login: string } | { problem: string };
 
@@ -201,7 +213,7 @@ export function startPhone(socket = socketPath): http.Server {
     if (socket !== socketPath || !fs.existsSync(config.tailscaleSocket)) return;
     void statusOf().then((s) => {
       if ("problem" in s) return console.log("[phone] signing in from the phone is off: run `npm run phone-setup` to set it up");
-      tailscale(["serve", "--bg", `--https=${PRIVATE_PORT}`, `unix:${socket}`], 20_000)
+      serveInside(PRIVATE_PORT, socket)
         .then(() => console.log(`[phone] the sign-in page is at ${s.base}, reachable only from ${s.login}'s own devices`))
         .catch((e) => console.error(`[phone] could not publish the sign-in page inside Tailscale: ${(e as Error).message}. Run \`npm run phone-setup\`.`));
     });

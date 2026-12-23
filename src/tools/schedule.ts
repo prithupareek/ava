@@ -205,8 +205,9 @@ export const scheduleTools: ToolDef[] = [
       // One thing is on the list once. What is already there gets this time; it is not written down a second time.
       const same = input.separate === true ? undefined : sameOpen(text, { about });
       if (same?.comes !== undefined) throw new ToolError(`Not set: this is already on their list with a time. ${same.key}, "${same.text.replace(/\s+/g, " ").slice(0, 120)}", comes up ${formatTime(same.comes)}. To change when, use update_task (move, id ${same.task}). If it truly is a different thing, call again with separate: true.`);
-      if (same?.reminded !== undefined && same.task) {
-        // It went off and was not done: it is put off to the new time, as the same thing.
+      if (same?.reminded !== undefined && same.task && get("SELECT plain FROM tasks WHERE id = ?", same.task)?.plain) {
+        // It went off and was not done: it is put off to the new time, as the same thing. (One that was
+        // instructions to carry out is left finished: only a line of words is set going from here.)
         run("UPDATE tasks SET enabled = 1, attempts = 0, paused = 0, next_run = ? WHERE id = ?", at, same.task);
         remindersIn.set(ctx, n + 1);
         return `This was already on their list (${same.key}, "${same.text.replace(/\s+/g, " ").slice(0, 120)}", brought up ${formatTime(same.reminded)} and not done), so it was moved to ${formatTime(at)} and not set a second time. Say so in a few words.`;
