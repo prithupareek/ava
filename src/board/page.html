@@ -257,7 +257,7 @@ function row(x, showP) {
   if (x.pin && x.due && away(x.due) > 0) me.push(["", "pulled up"]);
   if (x.remDay && x.rt && away(x.remDay) >= 0 && away(x.remDay) <= 2) me.push(["", "reminder " + x.rt]);
   if (x.steps.length && !x.list) me.push(["", x.steps.filter(function (q) { return q.d; }).length + " of " + x.steps.length + " steps"]);
-  if (fresh(x)) me.push(["new", "new update"]);
+  if (x.wrote) me.push(["", "you wrote back " + x.wrote]); else if (fresh(x)) me.push(["new", "new update"]);
   m.appendChild(el("span", "tt", x.title));
   if (me.length) m.appendChild(me.reduce(function (s, q) { return add(s, el("span", q[0], q[1])); }, el("span", "meta")));
   add(li, add(el("div", "under"), el("span", "", "Done"), el("span", "", "Move")), add(f, k, m, dateCell(x)));
@@ -289,7 +289,7 @@ function readout() {
 function nudge(c, b, small, go, f) { return add(btn("nudge" + c, "", f, "g" + b.replace(/\d/g, "")), add(el("span"), el("b", "", b), el("small", "", small)), el("em", "", go)); }
 function people() {
   if (!S.replies.length) return null;
-  var need = S.replies.filter(function (r) { return r.need; }), q = S.replies.filter(function (r) { return !r.need; }), c = el("section", "card people"), one = function (r) { var d = r.inv ? null : r.draft; return add(btn("pr", "", function () { open({ s: "reply", k: r.k }); }, "r" + r.k), el("b", "", r.inv ? r.inv.title : r.who), el("time", d ? "up" : "", r.inv ? "invitation" : d ? (d.st === "writing" ? "writing" : "draft") : r.at), el("p", "", r.inv ? r.who + ", " + r.inv.when : r.said)); };
+  var need = S.replies.filter(function (r) { return r.need; }), q = S.replies.filter(function (r) { return !r.need; }), c = el("section", "card people"), one = function (r) { var d = r.inv ? null : r.draft; return add(btn("pr", "", function () { open({ s: "reply", k: r.k }); }, "r" + r.k), el("b", "", r.inv ? r.inv.title : r.who), el("time", d || (r.due && away(r.due) <= 0) ? "up" : "", d ? (d.st === "writing" ? "writing" : "draft") : r.due ? "due " + (away(r.due) === 0 ? "today" : short(r)) : r.inv ? "invitation" : r.at), el("p", "", r.inv ? r.who + ", " + r.inv.when : r.said)); };
   c.id = "l-people"; c.appendChild(lh("Waiting on you", need.length)); if (!need.length) c.appendChild(el("div", "none", "Nobody needs an answer."));
   need.concat(quiet ? q : []).forEach(function (r) { c.appendChild(one(r)); });
   if (q.length) c.appendChild(btn("more", quiet ? "Show fewer" : "Show " + q.length + " more that can probably wait", function () { quiet = !quiet; draw(); }, "quiet"));
@@ -396,6 +396,7 @@ function taskSheet(c, x, ft) {
   var v = el("span", "v", x.due ? (away(x.due) < 0 ? some(-away(x.due), "day") + " late" : say(x.due).replace(/^./, function (q) { return q.toUpperCase(); })) : x.fyi ? "Not needed" : "Set a date"); if (x.due && Math.abs(away(x.due)) < 7) v.appendChild(el("small", "", md(x.due))); if (x.why) v.appendChild(el("small", "", "A guess. " + x.why));
   c.appendChild(add(el("div", "facts"), add(btn("", "", function () { open({ s: "when", k: x.k }); }, "due"), el("span", "k", "Due"), v), kv("Reminder", remSel(x), x.rt), kv("Project", sel(S.projects.map(function (p) { return [p.id, p.name]; }).concat([[0, "No project"]]), x.p, "Project", function (y) { change("Moved to " + pname(+y), function () { x.p = +y; }, { a: "project", k: x.k, p: +y }); }))));
   if (x.r) c.appendChild(add(el("div", "note"), el("span", "", x.r.inv ? "Not answered yet: " + x.r.inv.title : x.r.who + (x.r.draft && x.r.draft.st === "ready" ? ": a draft is ready" : " is waiting for your reply")), btn("btn p", x.r.inv ? "Answer" : x.r.draft && x.r.draft.st === "ready" ? "Read it" : "Reply", function () { open({ s: "reply", k: x.r.k, from: x.k }); })));
+  if (x.wrote) c.appendChild(add(el("div", "note"), el("span", "", "You wrote back on " + x.wrote + ". Is this done?"), btn("btn p", "Yes", function () { finish(x); })));
   var hist = x.log.length ? add(el("section"), el("span", "cap", "What happened"), logList(x.log)) : null; if (hist && x.news) c.appendChild(hist);
   c.appendChild(stepsBox(x, "Steps"));
   if (x.steps.length && x.steps.every(function (q) { return q.d; })) c.appendChild(add(el("div", "note"), el("span", "", "That was the last step. Is the whole task done?"), btn("btn p", "Yes", function () { finish(x); })));
@@ -451,7 +452,7 @@ function said(r, T, all) {
 function ready(r) { return !r.inv && r.draft && r.draft.st === "ready"; }
 function replySheet(sh, c, r, ft) {
   if (r.inv) return inviteSheet(c, r, ft); if (ready(r)) return writeSheet(sh, c, r);
-  var s = sheet, first = r.who.split(" ")[0], T = thread(r), busy = r.draft && r.draft.st === "writing"; c.appendChild(head(r.who, T && T.subject ? T.subject : r.where + ", " + r.at)); add(c, gist(r, T), said(r, T, s.all));
+  var s = sheet, first = r.who.split(" ")[0], T = thread(r), busy = r.draft && r.draft.st === "writing"; c.appendChild(head(r.who, (T && T.subject ? T.subject : r.where + ", " + r.at) + (r.due ? ". Due " + say(r.due) : ""))); add(c, gist(r, T), said(r, T, s.all));
   if (busy) { c.appendChild(add(el("div", "note"), el("span", "", S.name + " is writing a reply. You can close this; it will be here."), btn("link q", "Stop", function () { change("", function () { r.draft = null; }, { a: "reply_drop", k: r.k }); }))); return; }
   add(ft, btn("btn", "No reply needed", function () { sheet = null; change("Cleared. " + first + " is back here if they write again", off(r), { a: "reply_none", k: r.k }); }), btn("btn", "Later", function () { open({ s: "later", k: r.k }); }), el("span", "gap"), btn("btn p", "Draft reply", function () { change("", function () { r.draft = { st: "writing" }; }, { a: "reply_draft", k: r.k }); }));
   if (!r.need) c.appendChild(add(el("div", "row"), btn("btn", "This one does need a reply", function () { sheet = null; change("Moved up", function () { r.need = true; }, { a: "reply_need", k: r.k }); })));
@@ -485,7 +486,7 @@ function inviteSheet(c, r, ft) {
   c.appendChild(add(el("div", "row"), btn("btn", "Later", function () { open({ s: "later", k: r.k }); }), btn("btn", "Leave it unanswered", function () { sheet = null; change("Off the board, not answered", off(r), { a: "reply_none", k: r.k }); })));
   add(ft, btn("btn", "No", go("no", "Declining")), btn("btn", "Maybe", go("maybe", "Answering maybe")), el("span", "gap"), btn("btn p", "Yes", go("yes", "Accepting")));
 }
-function laterSheet(c, r) { var first = r.who.split(" ")[0], go = function (d) { sheet = null; change((r.inv ? "Answer it " : "Reply to " + first + ", ") + say(d), off(r), { a: "reply_later", k: r.k, day: d }); }; add(c, head(r.inv ? "Answer it when?" : "Reply to " + first + " when?", "It becomes a task with that date."), picks(null, go), dayPick("", go)); }
+function laterSheet(c, r) { var first = r.who.split(" ")[0], go = function (d) { sheet = null; change((r.inv ? "Answer it " : "Reply to " + first + ", ") + say(d), off(r), { a: "reply_later", k: r.k, day: d }); }; add(c, head(r.inv ? "Answer it when?" : "Reply to " + first + " when?", "It stays with who is waiting, due that day."), picks(null, go), dayPick("", go)); }
 function daySheet(c, ft) {
   var d = sheet.d, L = S.tasks.filter(function (x) { return x.due === d || (d === S.day && lane(x) === "today"); }).sort(byDue), R = S.tasks.filter(function (x) { return x.remDay === d && x.due !== d; }); c.appendChild(head(fmt(d, { weekday: "long" }), md(d)));
   c.appendChild(L.length ? listOf(L, true) : el("p", "", "Nothing is due.")); if (R.length) c.appendChild(add(el("section"), el("span", "cap", "Reminders"), logList(R.map(function (x) { return { d: x.remTime, e: x.title, s: x.due ? "due " + say(x.due) : "" }; }))));

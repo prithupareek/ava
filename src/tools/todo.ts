@@ -41,6 +41,7 @@ export const todoTools: ToolDef[] = [
         update_from: { type: "string", description: 'Where you saw that: "from an email", "from your text to Sam".' },
         today: { type: "boolean", description: "True when they want to do it today though it is due later: the due date stays." },
         fyi: { type: "boolean", description: "True for something that is only good to know and needs no date." },
+        about: { type: "string", description: "When it is about answering or writing to someone in a conversation there already is: that conversation's key, copied from open_items or needs_reply (reply:email:abc), or email: and the thread's id. It is then one line with the conversation, and is known to be done when they write back." },
         same_as: { type: "string", description: "The key of another to-do that is the same thing: this one is joined into it." },
         separate: { type: "boolean", description: "Only after being told it is already on their list, when it truly is a different thing." },
       },
@@ -59,6 +60,7 @@ export const todoTools: ToolDef[] = [
       const time = typeof input.remind_time === "string" ? input.remind_time.trim() : undefined;
       if (time !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new ToolError('"remind_time" is HH:MM, 24-hour.');
       const guess = words(input.guess, 160);
+      const about = typeof input.about === "string" ? (input.about.trim().replace(/^reply:/i, "").match(/^(?:texts|whatsapp|email|invite):\S.{0,200}$/i)?.[0] ?? "") : "";
 
       let id: number | undefined;
       let made = false;
@@ -71,7 +73,7 @@ export const todoTools: ToolDef[] = [
         if (row.outside) ctx.outputIsOutside = true;
       } else {
         if (!text) throw new ToolError('"text" is required for a new to-do.');
-        const same = input.separate === true ? undefined : sameOpen(text);
+        const same = input.separate === true ? undefined : sameOpen(text, { about });
         if (same) {
           if (same.outside) ctx.outputIsOutside = true;
           throw new ToolError(`Not written down again: it is already on their list. ${same.key}, "${one(same.text)}", ${dueWords(same, now)}. Change that one with its key, or call again with separate: true if it truly is a different thing.`);
@@ -83,7 +85,7 @@ export const todoTools: ToolDef[] = [
         id = createTodo(text, {
           due: due && isDay(due) ? due : undefined, why: guess || (due && isDay(due) && ctx.unattended ? "This day was picked for you." : ""), undated: due !== undefined && none.test(due), fyi: input.fyi === true,
           project: p?.id ?? null, remindDays: days, remindTime: time, pulled: input.today === true ? today_ : null,
-          outside: read, by: ctx.ownerWords && !ctx.unattended && !ctx.tainted ? "owner" : "assistant", from: words(input.update_from, 80) || undefined, now,
+          outside: read, by: ctx.ownerWords && !ctx.unattended && !ctx.tainted ? "owner" : "assistant", from: words(input.update_from, 80) || undefined, about: about || undefined, now,
         });
         made = true;
       }
@@ -96,6 +98,7 @@ export const todoTools: ToolDef[] = [
           ...(days !== undefined ? { remindDays: days } : {}), ...(time ? { remindTime: time } : {}),
           ...(input.fyi !== undefined ? { fyi: input.fyi === true } : {}),
         }, now);
+        if (about) run("UPDATE list_items SET about = ? WHERE id = ?", about, id);
         if (input.today !== undefined) changeTodo(id, { pulled: input.today === true ? today(now) : null }, now);
       }
       for (const s of strings(input.steps)) addStep(id, words(s, 200));

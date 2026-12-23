@@ -147,7 +147,7 @@ const fromMail = (tool: ToolDef): Fetch => async (message_id, attachment_id, fil
 };
 
 /** A mail thread, from the service's answer: its messages, and who an answer to the newest one from someone else goes to. */
-export function mailThread(text: string, own: string[] = config.ownerEmails, fetchFile?: Fetch): Pick<Conversation, "subject" | "messages" | "pictures"> & { to: string; address: string; others: string[] } {
+export function mailThread(text: string, own: string[] = config.ownerEmails, fetchFile?: Fetch, binned = false): Pick<Conversation, "subject" | "messages" | "pictures"> & { to: string; address: string; others: string[] } {
   const raw = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
   const list: any[] = [];
   const walk = (o: any, depth = 0) => {
@@ -162,7 +162,7 @@ export function mailThread(text: string, own: string[] = config.ownerEmails, fet
   const me = new Set(own.map((a) => a.toLowerCase()));
   for (const m of list) if ((m.labelIds ?? []).includes("SENT")) addresses(m.sender ?? m.from).forEach((a) => me.add(a));
   const mine = (m: any) => (m.labelIds ?? []).includes("SENT") || addresses(m.sender ?? m.from).some((a) => me.has(a));
-  const sorted = list.filter((m) => !(m.labelIds ?? []).some((l: string) => l === "DRAFT" || l === "TRASH")).sort((a, b) => time(a) - time(b));
+  const sorted = list.filter((m) => !(m.labelIds ?? []).some((l: string) => l === "DRAFT" || (l === "TRASH" && !binned))).sort((a, b) => time(a) - time(b));
   const last = sorted.filter((m) => !mine(m)).at(-1);
   if (!last) throw new ToolError("There is nobody to answer in that thread.");
   for (const a of addresses(header(last, "delivered-to"))) me.add(a);
@@ -240,7 +240,7 @@ export async function conversationOf(w: Waiting): Promise<Conversation> {
     const tool = tools.find((t) => t.name === "GMAIL_REPLY_TO_THREAD");
     if (!reader || !tool) throw new ToolError("The connected mail can't answer a thread.");
     const files = tools.find((t) => t.name === "GMAIL_GET_ATTACHMENT");
-    const { address, ...t } = mailThread(await patiently(() => lookUp(reader, { thread_id: id }, "board")), undefined, files && fromMail(files));
+    const { address, ...t } = mailThread(await patiently(() => lookUp(reader, { thread_id: id }, "board")), undefined, files && fromMail(files), w.tied);
     return finish({ ...t, tool, input: (message_body, all) => ({ thread_id: id, recipient_email: address, ...(all && t.others.length ? { cc: t.others } : {}), message_body, is_html: false }) });
   }
   throw new ToolError("That can't be answered with a message.");

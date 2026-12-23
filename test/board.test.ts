@@ -346,9 +346,17 @@ test("the board: only the owner's own account reaches it, another site cannot ac
 
     // A conversation: set aside, put off as a to-do about it, or said to need an answer after all. A draft is asked of the assistant, never sent from here.
     r = await act({ a: "reply_later", k: "texts:Sam Reed", day: day(1) });
-    const reply = r.state.tasks.find((x: any) => x.title === "Reply to Sam Reed");
-    assert.ok(reply.log[0].e.includes("I'm free Friday") && !r.state.replies.some((x: any) => x.who === "Sam Reed"), "one line, not two");
-    await act({ a: "undo", token: r.undo });
+    // Still one line, with the message, and now with a day: an answer owed is not a task among the others.
+    const reply = r.state.replies.filter((x: any) => x.who === "Sam Reed");
+    assert.deepEqual([reply.length, reply[0].title, reply[0].due, r.state.tasks.some((x: any) => /Sam Reed/.test(x.title))], [1, "Reply to Sam Reed", day(1), false]);
+    // Put off again, it is the same one with another day; said to need no answer, it goes, and comes back when that is undone.
+    r = await act({ a: "reply_later", k: "texts:Sam Reed", day: day(4) });
+    assert.deepEqual(all("SELECT due FROM list_items WHERE text = 'Reply to Sam Reed' AND done = 0").map((x) => x.due), [day(4)]);
+    r = await act({ a: "reply_none", k: "texts:Sam Reed" });
+    assert.ok(!r.state.replies.some((x: any) => x.who === "Sam Reed") && !r.state.tasks.some((x: any) => /Sam Reed/.test(x.title)));
+    r = await act({ a: "undo", token: r.undo });
+    assert.equal(r.state.replies.filter((x: any) => x.who === "Sam Reed").length, 1);
+    run("UPDATE list_items SET done = 2 WHERE text = 'Reply to Sam Reed'");
     r = await act({ a: "reply_need", k: "texts:Ola" });
     assert.equal(r.state.replies.find((x: any) => x.who === "Ola").need, true);
     r = await act({ a: "reply_none", k: "texts:Ola" });
@@ -775,6 +783,59 @@ test("mail from every account on the Mac: found by itself, left to the connected
     assert.equal(kv("connected_mail"), undefined);
     Object.assign(mac.macPaths, saved);
     (config as any).macApps = apps;
+    await empty();
+  }
+});
+
+test("a to-do that is an answer owed is tied to its conversation by code, wherever that is filed, and is known to be done when they write back", async () => {
+  await empty();
+  const { get, all } = await import("../src/db");
+  const t = await import("../src/todo");
+  const { tieTodos, personIn, isReplyTodo, forgetTies } = await import("../src/tie");
+  const { openList } = await import("../src/tools/open");
+  const { again } = await import("../src/replies");
+  const { setConnectorTools } = await import("../src/connectors");
+  assert.deepEqual([personIn("Reply to Ada Finch with times to chat"), personIn("Email Jo about the plan", "same thread as Jo Marsh's"), personIn("Email Jo about the plan"), personIn("Reply to the landlord"), personIn("Ask Tim Bell about it")], ["Ada Finch", "Jo Marsh", "", "", ""]);
+  assert.deepEqual(["Reply to Ada", "email the club", "Textbook for Ada", "Book the hall"].map(isReplyTodo), [true, true, false, false]);
+  again.waits = [1, 1];
+  const now = Date.now();
+  const iso = (h: number) => new Date(now - h * 3600_000).toISOString();
+  // Ada's is in the bin; Jo's they have answered.
+  const mails: Record<string, object[]> = {
+    a: [MAIL({ messageId: "a1", threadId: "a", labelIds: ["SENT"], sender: `Me <${OWNER}>`, messageTimestamp: iso(60) }), MAIL({ messageId: "a2", threadId: "a", labelIds: ["TRASH"], messageTimestamp: iso(30) })],
+    j: [MAIL({ messageId: "j1", threadId: "j", sender: "Jo Marsh <jo@club.example>", messageTimestamp: iso(40) }), MAIL({ messageId: "j2", threadId: "j", labelIds: ["SENT"], sender: `Me <${OWNER}>`, messageTimestamp: iso(-1) })],
+  };
+  const asked: string[] = [];
+  const tool = (name: string, run: (i: any) => string) => ({ name, risk: "read" as const, description: "", input_schema: { type: "object" as const }, service: "gmail", run });
+  setConnectorTools([
+    tool("GMAIL_FETCH_EMAILS", (i) => (asked.push(i.query), JSON.stringify({ messages: Object.values(mails).flat() }))),
+    tool("GMAIL_FETCH_MESSAGE_BY_THREAD_ID", (i) => JSON.stringify({ messages: mails[i.thread_id] })),
+    { ...tool("GMAIL_REPLY_TO_THREAD", () => ""), risk: "redline" as const },
+  ]);
+  try {
+    const ada = t.createTodo("Reply to Ada Finch with times to chat", { due: "2099-01-02", now });
+    const jo = t.createTodo("Reply to Jo Marsh", { now });
+    const plan = t.createTodo("Email Jo Marsh about the plan", { now });
+    const other = t.createTodo("Reply to Nobody Known", { now });
+    forgetTies();
+    const rows = await tieTodos([], now);
+    assert.deepEqual([ada, jo, plan, other].map((id) => get("SELECT about FROM list_items WHERE id = ?", id)!.about), ["email:a", "email:j", "email:j", null]);
+    assert.deepEqual(rows.map((r) => [r.key, r.who, r.need]), [["email:a", "Ada Finch", true]], "in the bin, and still owed");
+    // Answering was all the first of Jo's asked: done. The other may be more than the mail: noted, and left to them.
+    assert.deepEqual([jo, plan].map((id) => get("SELECT done FROM list_items WHERE id = ?", id)!.done), [1, 0]);
+    assert.deepEqual(all("SELECT entry FROM item_log WHERE item_id = ?", plan).map((l) => l.entry), ["You wrote back to Jo Marsh"]);
+    // Nobody is looked for again at every look.
+    const n = asked.length;
+    await tieTodos([], now + 60_000);
+    assert.equal(asked.length, n);
+
+    const l = await openList(now, { replies: { rows, missed: [] } });
+    const line = l.mine.find((x) => x.key === `item:${ada}`)!;
+    assert.deepEqual([line.lane, line.reply?.key], [undefined, "email:a"]);
+    assert.match(l.text, new RegExp(`item:${ada} \\| waiting for your reply \\| due `));
+  } finally {
+    setConnectorTools(undefined);
+    forgetTies();
     await empty();
   }
 });

@@ -3,6 +3,7 @@ import { all, kv, run, setKv } from "./db";
 import { connectorTools } from "./connectors";
 import { Invite, invitesWaiting } from "./invites";
 import { complete } from "./llm";
+import { tieTodos } from "./tie";
 import { macWaiting, sentToMany } from "./mac-mail";
 import { lookUp } from "./tools";
 import { mailQueryInput, mailTool } from "./tools/brief";
@@ -33,6 +34,8 @@ export interface Waiting {
   gist?: string;
   /** All a mail says, as the inbox gave it: shown when its thread cannot be read just then. */
   full?: string;
+  /** Here because an open to-do says an answer is owed, wherever the conversation is filed. */
+  tied?: boolean;
   /** For an invitation: what it is to. */
   invite?: Invite;
 }
@@ -45,7 +48,7 @@ export function withNeed(rows: Waiting[]): Waiting[] {
   return rows.map((w) => {
     const j = judged.get(w.key.toLowerCase());
     // Mail from someone they have never written to waits for its yes: until then it is with the ones that can probably wait.
-    return { ...w, need: w.invite ? true : j && Number(j.at) >= w.at ? Boolean(j.need) : w.known && !ASKS_NOTHING.test(w.preview.trim()) };
+    return { ...w, need: w.invite || w.tied ? true : j && Number(j.at) >= w.at ? Boolean(j.need) : w.known && !ASKS_NOTHING.test(w.preview.trim()) };
   });
 }
 
@@ -169,6 +172,8 @@ export async function needsReply(days = 14, now = Date.now()): Promise<{ rows: W
   const dismissed = new Map<string, number>();
   for (const s of all("SELECT key, at FROM settled WHERE key LIKE 'reply:%' AND at > ? ORDER BY at", now - 90 * 24 * 3600_000)) dismissed.set(String(s.key).slice(6).toLowerCase(), Number(s.at));
   const open = rows.filter((w) => !((dismissed.get(w.key.slice(0, 220).toLowerCase()) ?? 0) >= w.at));
+  // A to-do that is an answer someone is waiting for belongs with its conversation, even one that has been filed away.
+  open.push(...(await tieTodos(open, now).catch((e) => (console.error("[needs a reply] could not tie the to-dos:", (e as Error).message), []))));
   open.sort((a, b) => Number(b.known) - Number(a.known) || b.at - a.at);
   return { rows: withNeed(open), missed };
 }

@@ -14,6 +14,11 @@ still ahead.
 
 ### Changed
 
+- **An answer owed is shown with who is waiting, not as a task.** A to-do such as "Reply to Ada" is
+  tied to its conversation by code, even one that was filed or thrown away, and sits there with
+  the message and its due date. When the owner writes back, from anywhere, a to-do that only asked
+  for an answer is closed and said so; one that may ask for more notes it and asks. `todo_save`
+  takes the conversation it is about.
 - **A message on the board is read in full, with its background.** A sentence or two on what it
   says and wants, who the person is, then the whole message with its formatting, links that say
   where they go, and the photos sent in it (mail, texts, WhatsApp). It stays in view while the

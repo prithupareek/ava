@@ -14,6 +14,7 @@ import { audit } from "./policy";
 import { humanizeToolName, spokenAction } from "./text";
 import { Conversation, conversationOf, draftOf, dropDraft, gistOf, makeGist, setDraft, settleDrafts, whoIs, withoutQuoted, writingEnded } from "./replies";
 import { fromText } from "./rich";
+import { isReplyTodo } from "./tie";
 import { TODO, activeProjects, addStep, adoptReminder, changeTodo, createProject, createTodo, finishProject, isDay, joinTodos, keep, logOf, momentOn, reopenTodo, restore, stepsOf } from "./todo";
 import { runForOwner } from "./tools";
 import { answeredIn, looseReminders, openList, settle, wordsOfReminder } from "./tools/open";
@@ -132,6 +133,7 @@ export async function boardState(now = Date.now(), who = replies(now)) {
       k: t.key, r: t.reply && here(t.reply) ? said(t.reply, true) : null, title: t.text, due: t.due ?? null, why: t.why ?? "", p: Number(t.project?.id ?? 0), pin: Boolean(i.pulled) && t.lane === "today", fyi: Boolean(i.fyi), notes: String(i.notes ?? ""),
       steps: stepsOf(id).map((s) => ({ i: s.id, t: s.text, d: s.done })),
       log: [...(t.reply ? [{ d: shortDay(t.reply.at), e: `${line(t.reply.who, 60)} wrote: ${line(plain(t.reply.preview), 200)}`, s: `by ${t.reply.where}, waiting for your reply` }] : []), ...log.map((l) => ({ d: shortDay(Number(l.at)), e: line(l.entry, 300), s: line(l.source, 80) }))],
+      wrote: ((l) => (l ? shortDay(Number(l.at)) : ""))(log.find((l) => String(l.entry).startsWith("You wrote back"))),
       news: Math.max(told ? Number(told.at) : 0, t.reply ? t.reply.at : 0),
       rem: i.remind_days == null ? null : Number(i.remind_days), remDay: r ? today(r) : "", remTime: r ? clock(r) : "", rt: r ? moment(r, now) : t.reminded ? `reminded ${moment(t.reminded, now)}` : "",
     };
@@ -156,7 +158,7 @@ export async function boardState(now = Date.now(), who = replies(now)) {
   const day = today(now);
   return {
     name: config.assistantName, day, tasks,
-    replies: [...list.mine.filter((t) => !t.lane && t.reply && here(t.reply)).map((t) => said(t.reply!, true)), ...list.quiet.filter(here).map((w) => said(w, false))],
+    replies: [...list.mine.filter((t) => !t.lane && t.reply && here(t.reply)).map((t) => ({ ...said(t.reply!, true), ...(t.key.startsWith("item:") ? { task: t.key, due: t.due ?? null, title: t.text } : {}) })), ...list.quiet.filter(here).map((w) => said(w, false))],
     hold: config.undoSeconds,
     cards: pendingCards().map((c) => ({ t: line(c.line, 200), at: moment(c.at, now) })),
     asks: all("SELECT id, text FROM questions WHERE answered_at IS NULL ORDER BY id LIMIT 30").map((q) => ({ id: Number(q.id), t: line(q.text, 400) })),
@@ -274,6 +276,8 @@ function sendOff(w: Waiting, tool: ToolDef, input: Record<string, unknown>, o: {
   };
 }
 
+/** The open to-dos that are about answering in this conversation. */
+const tiedTo = (k: string) => all("SELECT id, text FROM list_items WHERE done = 0 AND about = ? COLLATE NOCASE", k).filter((i) => isReplyTodo(String(i.text))).map((i) => Number(i.id));
 const undos = new Map<string, () => void>();
 class Refused extends Error {}
 const no = (why: string): never => {
@@ -311,7 +315,7 @@ export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): 
   }
   const list = /^list:.{1,60}$/.test(k) ? k.slice(5) : "";
   const listIds = list ? all("SELECT id FROM list_items WHERE list = ?", list).map((r) => Number(r.id)) : [];
-  const touches = act === "join" ? [item, Number(String(a.into ?? "").match(/^item:(\d+)$/)?.[1] ?? 0)] : act === "project_finish" ? all("SELECT id FROM list_items WHERE project_id = ? AND done = 0", Number(a.id)).map((r) => Number(r.id)) : act === "project_new" ? all("SELECT item_id FROM project_ideas WHERE id = ? AND item_id IS NOT NULL", Number(a.idea) || 0).map((r) => Number(r.item_id)) : list ? listIds : [item];
+  const touches = act === "join" ? [item, Number(String(a.into ?? "").match(/^item:(\d+)$/)?.[1] ?? 0)] : act === "project_finish" ? all("SELECT id FROM list_items WHERE project_id = ? AND done = 0", Number(a.id)).map((r) => Number(r.id)) : act === "project_new" ? all("SELECT item_id FROM project_ideas WHERE id = ? AND item_id IS NOT NULL", Number(a.idea) || 0).map((r) => Number(r.item_id)) : list ? listIds : /^reply_(?:none|later)$/.test(act) ? tiedTo(k) : [item];
   const before = keep(touches.filter(Boolean), /^project_/.test(act) && Number(a.id) ? [Number(a.id)] : []);
 
   switch (act) {
@@ -370,12 +374,19 @@ export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): 
       break;
     case "reply_none":
       settle(`reply:${waiting().key}`, "ignore", line(waiting().who, 120), { now });
+      // The to-do that said an answer was owed goes with it.
+      for (const id of tiedTo(k)) settle(`item:${id}`, "cancelled", String(open(id).text), { because: "no reply needed", now });
       break;
     case "reply_need":
       run("INSERT INTO reply_judged (key, at, need, by_owner) VALUES (?, ?, 1, 1) ON CONFLICT(key) DO UPDATE SET at = excluded.at, need = 1, by_owner = 1", waiting().key.toLowerCase(), waiting().at);
       break;
     case "reply_later": {
       const w = waiting();
+      const already = tiedTo(k);
+      if (already.length) {
+        for (const id of already) changeTodo(id, { due: day(a.day), why: "" }, now);
+        break;
+      }
       made.items.push(createTodo(w.invite ? `Answer the invitation to ${line(w.invite.title, 80)}` : `Reply to ${line(w.who, 80)}`, { due: day(a.day), remindDays: 0, notes: w.invite ? `From ${line(w.who, 80)}: ${line(w.preview, 300)}` : `They wrote: ${line(plain(w.preview), 300)}`, about: w.key, outside: true, by: "owner", now }));
       break;
     }

@@ -2,6 +2,7 @@ import { formatTime, today } from "../config";
 import { all, get, kv, run, setKv } from "../db";
 import { refreshPage } from "../documents";
 import { Waiting, needsReply } from "../needs-reply";
+import { isReplyTodo } from "../tie";
 import { notify } from "../notify";
 import { pendingCards } from "../policy";
 import { sameThing, tellingWords } from "../similar";
@@ -187,7 +188,11 @@ export async function openList(now = Date.now(), o: { replies?: boolean | { rows
     for (const w of waiting.rows) {
       // A to-do that is about this conversation is the same thing: one line, not two.
       const todo = kept.find((t) => !t.reply && (t.about ? t.about.toLowerCase() === w.key.toLowerCase() : !w.invite && namesThem(t.text, w.who)));
-      if (todo) todo.reply = w;
+      if (todo) {
+        todo.reply = w;
+        // When writing to them is what it is, it is shown with who is waiting, not among the tasks.
+        if (isReplyTodo(todo.text)) todo.lane = undefined;
+      }
       // Mail is judged whoever it is from; a text from an unknown number is only counted.
       else if (!w.known && w.where !== "email") strangers++;
       else if (w.need === false || (!w.known && !w.need)) quiet.push(w);
@@ -200,10 +205,10 @@ export async function openList(now = Date.now(), o: { replies?: boolean | { rows
   // ---- as the assistant reads it
   const line = (t: Thing, n: number) => {
     const said = t.reply?.invite ? ` | not answered yet: "${one(t.reply.preview, 200)}"` : t.reply ? ` | they wrote ${formatTime(t.reply.at)}${t.reply.count > 1 ? ` (${t.reply.count} messages)` : ""}: "${one(t.reply.preview, 110)}"` : "";
-    if (!t.lane) return `${n}. ${one(t.key, 120)} | waiting for your reply | ${one(t.text, 200)}${said}`;
+    if (!t.lane && !t.key.startsWith("item:")) return `${n}. ${one(t.key, 120)} | waiting for your reply | ${one(t.text, 200)}${said}`;
     const reminder = t.comes !== undefined ? ` | reminder ${formatTime(t.comes)}${t.paused ? " (paused)" : ""}` : t.reminded !== undefined ? ` | reminded ${formatTime(t.reminded)}, not done` : "";
     const over = t.key.startsWith("list:") && t.due && t.due < today(now) ? " (what it was for is over: ask once whether it is still wanted)" : "";
-    return `${n}. ${one(t.key, 120)} | ${dueWords(t, now)}${over} | ${one(t.text, 200)}${t.project ? ` | project: ${one(t.project.name, 60)}` : ""}${t.steps ? ` | ${t.steps.done} of ${t.steps.total} steps done` : ""}${reminder}${reminder && t.task ? ` (schedule entry ${t.task})` : ""}${said} | added ${t.by ? `by ${t.by} ` : ""}${ago(t.created, now)}${t.outside ? ", after reading mail or messages" : ""}`;
+    return `${n}. ${one(t.key, 120)} | ${t.lane ? "" : "waiting for your reply | "}${dueWords(t, now)}${over} | ${one(t.text, 200)}${t.project ? ` | project: ${one(t.project.name, 60)}` : ""}${t.steps ? ` | ${t.steps.done} of ${t.steps.total} steps done` : ""}${reminder}${reminder && t.task ? ` (schedule entry ${t.task})` : ""}${said} | added ${t.by ? `by ${t.by} ` : ""}${ago(t.created, now)}${t.outside ? ", after reading mail or messages" : ""}`;
   };
   const inLane = (id: Lane) => mine.filter((t) => t.lane === id).length;
   const near = mine.filter((t) => !t.lane || t.lane === "today" || t.lane === "week").length;
