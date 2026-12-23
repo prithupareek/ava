@@ -87,6 +87,9 @@ group conversations by the ids used, and it does; no message was sent to a real 
 
 ### Fixed
 
+- **A calendar left out is left out everywhere.** The setting covered the agenda and what is
+  built from it, but a direct look-up of the Mac's calendars or the connected one still showed
+  it. Now its events are dropped where a calendar is read, and nothing is added to it.
 - **A tap that ends typing is not lost.** Pressing a button on the board straight from a text field
   could rebuild the page under the finger, so the button never took the press.
 - **A restart waits for something approved that is about to go out**, instead of losing it.

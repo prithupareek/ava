@@ -1,3 +1,4 @@
+import { leftOut } from "../calendars";
 import { nextInProject } from "../todo";
 import { needsReplyText } from "../needs-reply";
 import { waSince, whatsappOn } from "../whatsapp";
@@ -79,18 +80,8 @@ export function eventsIn(json: unknown, out: AgendaItem[] = [], depth = 0, listi
   return out;
 }
 
-/** Calendars the owner asked to have left out of everything (a shared family calendar that is not theirs to follow), by name. */
-function agendaSkip(): string[] {
-  try {
-    const list = JSON.parse(kv("agenda_skip") ?? "[]");
-    return Array.isArray(list) ? list.filter((n) => typeof n === "string" && n.trim()) : [];
-  } catch {
-    return [];
-  }
-}
-
 /** The one line that says which calendars are being left out, so it is never a silent omission. Empty when none are. */
-const leftOutLine = (names = agendaSkip()) => (names.length ? `(Left out because they asked: the ${names.map((n) => `"${n}"`).join(", ")} calendar${names.length === 1 ? "" : "s"}. agenda_calendars changes that.)` : "");
+const leftOutLine = (names = leftOut()) => (names.length ? `(Left out because they asked: the ${names.map((n) => `"${n}"`).join(", ")} calendar${names.length === 1 ? "" : "s"}. agenda_calendars changes that.)` : "");
 
 /**
  * One calendar: the Mac's Calendar app (which shows every account added to it) together with
@@ -103,7 +94,7 @@ export async function agenda(from: number, to: number, everything = false): Prom
   const problems: string[] = [];
   if (on("calendar")) {
     try {
-      for (const e of calendarEvents(from, to)) items.push({ start: e.start, end: e.end, allDay: e.allDay, title: e.title, calendar: e.calendar, on: [e.calendar], place: e.where || undefined, macId: e.id });
+      for (const e of calendarEvents(from, to, { everything })) items.push({ start: e.start, end: e.end, allDay: e.allDay, title: e.title, calendar: e.calendar, on: [e.calendar], place: e.where || undefined, macId: e.id });
     } catch (e) {
       problems.push(`Mac calendar: ${(e as Error).message}`);
     }
@@ -120,7 +111,7 @@ export async function agenda(from: number, to: number, everything = false): Prom
   } catch (e) {
     problems.push(`Google calendar: ${(e as Error).message.slice(0, 160)}`);
   }
-  return { items: mergeAgenda(items, from, to, everything ? [] : agendaSkip()), problems };
+  return { items: mergeAgenda(items, from, to, everything ? [] : leftOut()), problems };
 }
 
 /** The events of every source as one list in order of time, each once, without those on a left-out calendar. */
@@ -322,7 +313,7 @@ export const briefTools: ToolDef[] = [
       const add = (n: string) => void (n.trim() && !names.some((x) => x.toLowerCase() === n.trim().toLowerCase()) && names.push(n.trim()));
       if (on("calendar")) {
         try {
-          calendarNames().forEach(add);
+          calendarNames({ everything: true }).forEach(add);
         } catch {
           // The agenda below reports what could not be read.
         }
@@ -331,7 +322,7 @@ export const briefTools: ToolDef[] = [
       const seen = await agenda(now - 7 * DAY, now + 30 * DAY, true);
       // Only what a calendar is really called: an organiser's name is not a calendar.
       seen.items.forEach((i) => (i.on ?? []).forEach(add));
-      let skip = agendaSkip();
+      let skip = leftOut();
       const has = (list: string[], n: string) => list.some((x) => x.toLowerCase() === n.toLowerCase());
       const unknown = [...out.filter((n) => !has(names, n)), ...back.filter((n) => !has(names, n) && !has(skip, n))];
       if (unknown.length) throw new ToolError(`There is no calendar called ${unknown.map((n) => `"${n}"`).join(" or ")}. Nothing was changed. The calendars are: ${names.join(", ") || "(none could be read)"}.`);

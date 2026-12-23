@@ -1,5 +1,6 @@
 import { Composio } from "@composio/core";
 import { learnLabels } from "../labels";
+import { refuseLeftOut, withoutLeftOut } from "../calendars";
 import { config } from "../config";
 import { connectorRisk } from "../policy";
 import { ToolDef, ToolError, describeTool, requireString } from "../tools/types";
@@ -40,13 +41,16 @@ export async function loadComposio(): Promise<{ services: string[]; tools: ToolD
         untrustedOutput: true, // whatever a service returns may contain other people's text
         deferred: true,
         async run(input, ctx) {
+          // A calendar they have left out is neither asked about nor passed on, whichever action it is.
+          const calendar = /calendar/i.test(service);
+          if (calendar) refuseLeftOut(input);
           const res = await composio().tools.execute(t.slug, {
             userId: config.composioUserId,
             arguments: input,
             ...(t.version ? { version: t.version } : { dangerouslySkipVersionCheck: true }),
           });
           if (!res.successful) throw new ToolError(`${t.slug} failed: ${res.error ?? "unknown error"}`);
-          const out = JSON.stringify(res.data);
+          const out = JSON.stringify(calendar ? withoutLeftOut(res.data) : res.data);
           // Names are learned from the whole answer, before it is cut down for the model.
           learnLabels(out);
           return out.length > MAX_OUTPUT && !ctx?.whole ? `${out.slice(0, MAX_OUTPUT)}\n[output cut at ${MAX_OUTPUT} characters; ask for less at a time]` : out;

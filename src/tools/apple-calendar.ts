@@ -1,3 +1,4 @@
+import { LEFT_OUT, isLeftOut } from "../calendars";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -69,7 +70,8 @@ function find(input: any): { one?: Found; out: any } {
   const out = hit && Date.now() - hit.at < 20_000 ? hit.out : helper({ do: "find", ...names(input) });
   seen.set(key, { at: Date.now(), out });
   if (seen.size > 50) seen.delete(seen.keys().next().value!);
-  const events: Found[] = Array.isArray(out?.events) ? out.events : [];
+  // An event on a calendar they have left out is not found.
+  const events: Found[] = (Array.isArray(out?.events) ? out.events : []).filter((e: Found) => !isLeftOut(e.calendar));
   return { one: events.length === 1 ? events[0] : undefined, out: events.length > 1 ? { error: "several", events } : events.length === 0 && !out?.error ? { error: "not-found" } : out };
 }
 /** The one event meant, or a readable error saying why there is not exactly one. */
@@ -143,6 +145,7 @@ export const appleCalendarTools: ToolDef[] = [
       if (typeof input.location === "string") set.location = input.location.trim();
       if (typeof input.notes === "string") set.notes = input.notes;
       if (typeof input.move_to_calendar === "string" && input.move_to_calendar.trim()) set.calendar = input.move_to_calendar.trim();
+      if (isLeftOut(set.calendar)) throw new ToolError(LEFT_OUT);
       if (!Object.keys(set).length) throw new ToolError("Nothing to change was given.");
       seen.clear();
       const out = helper({ do: "update", ...names(input), exact_time: true, on: e.start, calendar: e.calendar, scope: scopeOf(input), set });

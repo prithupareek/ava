@@ -4801,6 +4801,12 @@ test("version 2, the calendar: a calendar can be left out everywhere, said each 
     assert.match(listing, /Swim/);
     assert.doesNotMatch(listing, /Soccer/);
     assert.match(listing, /\n\n\(Left out because they asked: the "Family" calendar\. agenda_calendars changes that\.\)\n<\/untrusted_content>$/);
+    // Not in a raw look-up of the Mac's calendars either, and nothing is added to it.
+    const raw = async (name: string, input: any) => String((await runTool(mac.macTools, name, input, mkctx())).content);
+    assert.doesNotMatch(await raw("mac_calendar_events", range), /Soccer|Family/);
+    assert.match(await raw("mac_calendar_events", { ...range, calendar: "Family" }), /No events in that time/);
+    assert.doesNotMatch(await raw("mac_calendar_list", {}), /Family/);
+    assert.match(await raw("mac_calendar_create_event", { title: "Picnic", start: range.from, end: range.to, calendar: "Family" }), /There is no calendar called "Family"/);
     // The same holds for everything else that reads the calendar: the morning plan, the meeting brief, the home page.
     assert.deepEqual((await brief.agenda(start - 3600_000, start + 6 * 3600_000)).items.map((i) => i.title), ["Swim"]);
     assert.match(String((await ask("catch_up", {}, mkctx({ agent: "main" }))).content), /## Calendar, today and tomorrow\n[\s\S]*Swim[\s\S]*\(Left out because they asked: the "Family" calendar/);

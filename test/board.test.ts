@@ -566,3 +566,27 @@ test("answering from the board: the assistant only writes the draft; what is sen
     await empty();
   }
 });
+
+test("a calendar they left out: nothing from it comes back from a connected calendar, whichever action is used, and nothing is asked of it", async () => {
+  const { run, setKv } = await import("../src/db");
+  const { withoutLeftOut, refuseLeftOut } = await import("../src/calendars");
+  const id = "abc@group.calendar.example";
+  const own = { event: { id: "e1", summary: "Dentist", start: {}, organizer: { email: OWNER } }, source_calendar_id: OWNER, source_calendar_summary: "Mine" };
+  const theirs = { event: { id: "e2", summary: "Bake sale", start: {}, organizer: { email: id } }, source_calendar_id: id, source_calendar_summary: "The Family" };
+  const answer = { calendars_queried: [{ id: OWNER, summary: "Mine" }, { id, summary: "The Family" }], errors_by_calendar: {}, events: [own, theirs], summary_view: [{ event_id: "e1", title: "Dentist", calendar: "Mine" }, { event_id: "e2", title: "Bake sale", calendar: "The Family" }] };
+  try {
+    assert.deepEqual(withoutLeftOut(answer), answer, "nothing left out, nothing touched");
+    refuseLeftOut({ calendar_id: id });
+    setKv("agenda_skip", '["the family"]');
+    assert.deepEqual(withoutLeftOut(answer), { calendars_queried: [{ id: OWNER, summary: "Mine" }], errors_by_calendar: {}, events: [own], summary_view: [answer.summary_view[0]] });
+    // Its id was learned from that answer, so it holds where no name is given: one event read alone, busy times.
+    assert.deepEqual(withoutLeftOut({ data: theirs.event }), {});
+    assert.deepEqual(withoutLeftOut({ calendars: { [OWNER]: { busy: [1] }, [id]: { busy: [2] } } }), { calendars: { [OWNER]: { busy: [1] } } });
+    for (const input of [{ calendar_id: id }, { calendar_ids: [OWNER, id] }, { operations: [{ method: "PATCH", calendar_id: id }] }, { calendar: "The Family" }]) assert.throws(() => refuseLeftOut(input), /left out of everything/);
+    // An event of their own that only happens to be called that is theirs.
+    refuseLeftOut({ calendar_id: "primary", summary: "The Family" });
+    assert.deepEqual(withoutLeftOut({ id: "e3", summary: "The Family", start: {} }), { id: "e3", summary: "The Family", start: {} });
+  } finally {
+    run("DELETE FROM kv WHERE key IN ('agenda_skip', 'agenda_skip_ids')");
+  }
+});

@@ -1,3 +1,4 @@
+import { isLeftOut, leftOut } from "../calendars";
 import { notify } from "../notify";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
@@ -660,7 +661,9 @@ interface CalEvent {
   id: number;
 }
 
-export function calendarEvents(from: number, to: number, file = calendarDb()): CalEvent[] {
+/** Events in the Mac's calendars. Those on a calendar the owner has left out are dropped here, unless everything is asked for (to list which calendars there are). */
+export function calendarEvents(from: number, to: number, { file = calendarDb(), everything = false } = {}): CalEvent[] {
+  const skip = everything ? [] : leftOut().map((n) => n.toLowerCase());
   const db = openReadOnly(file);
   try {
     const rows = db
@@ -684,6 +687,7 @@ export function calendarEvents(from: number, to: number, file = calendarDb()): C
       const end = r.finish ? fromAppleSec(r.finish) : start + length;
       // All-day events have no timezone: their date is the one written, wherever the Mac is.
       const overlaps = allDay ? today(end - 1000, "UTC") >= today(from, config.timezone) && today(start, "UTC") <= today(to, config.timezone) : end > from && start < to;
+      if (skip.includes(String(r.calendar ?? "").trim().toLowerCase())) continue;
       const key = `${r.summary}|${start}|${r.calendar}`;
       if (!overlaps || seen.has(key)) continue;
       seen.add(key);
@@ -698,10 +702,10 @@ export function calendarEvents(from: number, to: number, file = calendarDb()): C
   }
 }
 
-export function calendarNames(file = calendarDb()): string[] {
+export function calendarNames({ file = calendarDb(), everything = false } = {}): string[] {
   const db = openReadOnly(file);
   try {
-    return (db.prepare("SELECT DISTINCT c.title AS title FROM Calendar c JOIN Store s ON s.ROWID = c.store_id WHERE COALESCE(s.disabled, 0) = 0 AND c.title IS NOT NULL AND c.title != '' ORDER BY c.title").all() as any[]).map((r) => String(r.title));
+    return (db.prepare("SELECT DISTINCT c.title AS title FROM Calendar c JOIN Store s ON s.ROWID = c.store_id WHERE COALESCE(s.disabled, 0) = 0 AND c.title IS NOT NULL AND c.title != '' ORDER BY c.title").all() as any[]).map((r) => String(r.title)).filter((n: string) => everything || !isLeftOut(n));
   } finally {
     db.close();
   }
