@@ -117,6 +117,8 @@ assumes the model *can* be fooled and limits what a fooled model is able to do:
    runs without the model. It is kept on your Mac for 180 days and no model reads that copy. A
    picture is shown as a JPEG your Mac has made; a file is handed back to be saved and never
    opened as a page. While Telegram is mirrored, everything still passes through it.
+   A Shortcut on your phone can hand something over from another app: only from your own
+   account on the private network, never from a web page, and its words count as someone else's.
 15. **Notifications are sealed for your device.** They go through the phone maker's service, as all
    notifications do, encrypted on your Mac with a key only that device has: the service sees that
    something was sent and when, and not what. They are sent only to the services browsers use.

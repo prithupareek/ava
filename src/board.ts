@@ -4,7 +4,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { accountsSeen, keepMailOpen, mailKeptOpen, mailStopped } from "./accounts";
-import { chatAction, chatGet, chatSettings, chatUpload, startRinging } from "./board-chat";
+import { chatAction, chatGet, chatSettings, chatShare, chatUpload, startRinging } from "./board-chat";
 import { onChat } from "./chat";
 import { config, today } from "./config";
 import { all, get, run } from "./db";
@@ -572,6 +572,17 @@ export async function handleBoard(req: http.IncomingMessage, res: http.ServerRes
   const url = new URL(req.url ?? "/", base);
   const json = (v: unknown) => void res.writeHead(200, { ...COMMON, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }).end(JSON.stringify(v));
 
+  if (req.method === "POST" && url.pathname === "/share") {
+    // From a Shortcut, never from a browser: a web page always says where it is from, and cannot add this header without asking first, which is refused.
+    if (req.headers["x-share"] !== "1" || req.headers.origin || req.headers["sec-fetch-site"]) return deny(403, "Not allowed.");
+    const say = (code: number, words: string) => void res.writeHead(code, { ...COMMON, "Content-Type": "text/plain; charset=utf-8" }).end(words);
+    try {
+      return say(200, `${await chatShare(await bytesOf(req, 20_500_000))} ${config.assistantName}.`);
+    } catch (e) {
+      if (!(e instanceof ToolError)) console.error("[board] something shared could not be taken:", (e as Error).message);
+      return say(200, e instanceof ToolError ? e.message : "That could not be shared just now.");
+    }
+  }
   if (req.method === "POST" && url.pathname === "/send") {
     // Another site cannot send this either: the origin is checked, and a request with this header is one a browser asks about first.
     if (req.headers.origin !== base || req.headers["x-board"] !== "1" || (req.headers["sec-fetch-site"] && req.headers["sec-fetch-site"] !== "same-origin")) return deny(403, "Not allowed.");

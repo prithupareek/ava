@@ -941,6 +941,15 @@ test("the chat on the board: the same conversation, from the owner's own page on
     assert.match((await act({ a: "chat_tap", id: said.id, d: "ap:x:approve" })).error ?? "", /no longer there/);
     assert.match((await act({ a: "chat_place", lat: 999, lon: 0 })).error ?? "", /not a place/);
 
+    // From a phone's share menu: a page cannot do it, words count as somebody else's, and a command in them is only words.
+    for (const h of [{}, { "x-share": "1", origin: "https://evil.example" }, { "x-share": "1", "tailscale-user-login": "someone@example.com" }]) assert.equal((await ask("POST", "/share", h as any, "x")).status, 403);
+    const before = arrived.length;
+    assert.equal((await ask("POST", "/share", { "x-share": "1" }, "/policy https://news.example/a")).text, "That is with Ava.");
+    assert.deepEqual([arrived[before].text, Boolean(arrived[before].forward_origin), arrived[before].entities], ["/policy https://news.example/a", true, undefined]);
+    await ask("POST", "/share", { "x-share": "1" }, "%PDF-1.4 x");
+    assert.equal(arrived[before + 1].document.mime_type, "application/pdf");
+    assert.match((await ask("POST", "/share", { "x-share": "1" }, Buffer.from([0, 1, 2, 3, 0, 9]))).text, /can't be shared here/);
+
     // The page gets it as a small tree, a card's folded part apart, and only what is new when it asks for that.
     await bot.api.sendMessage(7, "Text Sam?\n\nDetails\nFrom your number", { entities: [{ type: "expandable_blockquote", offset: 11, length: 24 }], reply_markup: { inline_keyboard: [[{ text: "Approve", callback_data: "ap:q:approve" }]] } });
     const all_ = JSON.parse((await ask("GET", "/chat")).text);

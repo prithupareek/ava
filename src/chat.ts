@@ -235,7 +235,7 @@ export async function chatFile(id: number): Promise<{ bytes: Buffer; name: strin
 // ---- what the owner does somewhere other than Telegram ---------------------------------------------
 
 export type FromOwner =
-  | { kind: "text"; text: string; replyTo?: number }
+  | { kind: "text"; text: string; replyTo?: number; /** Passed on from another app: somebody else's words, not the owner's. */ passedOn?: boolean }
   | { kind: "photo"; bytes: Buffer; caption?: string }
   | { kind: "voice"; bytes: Buffer; mime: string; seconds: number }
   | { kind: "file"; bytes: Buffer; name: string; mime: string; caption?: string }
@@ -284,7 +284,7 @@ export async function ownerSays(m: FromOwner): Promise<number> {
   const answered = m.kind === "text" && m.replyTo ? String(get("SELECT text FROM chat_log WHERE tg = ? AND tg != 0 LIMIT 1", m.replyTo)?.text ?? "") : "";
   const file_ = { file_id: id, file_unique_id: id };
   const body =
-    m.kind === "text" ? { text, ...(answered ? { reply_to_message: { message_id: m.replyTo, ...person(), text: answered } } : {}), ...(/^\/[a-z]\w*/i.test(text) ? { entities: [{ type: "bot_command", offset: 0, length: text.match(/^\/\w+/)![0].length }] } : {}) }
+    m.kind === "text" ? { text, ...(m.passedOn ? { forward_origin: { type: "hidden_user", sender_user_name: "another app", date: person().date } } : {}), ...(answered ? { reply_to_message: { message_id: m.replyTo, ...person(), text: answered } } : {}), ...(!m.passedOn && /^\/[a-z]\w*/i.test(text) ? { entities: [{ type: "bot_command", offset: 0, length: text.match(/^\/\w+/)![0].length }] } : {}) }
     : m.kind === "photo" ? { photo: [{ ...file_, width: 0, height: 0 }], ...(text ? { caption: text } : {}) }
     : m.kind === "voice" ? { voice: { ...file_, duration: Math.round(m.seconds), mime_type: m.mime } }
     : m.kind === "file" ? { document: { ...file_, file_name: m.name.replace(/[\u0000-\u001f/\\<>"]/g, " ").trim().slice(0, 120) || "file", mime_type: m.mime, file_size: m.bytes.length }, ...(text ? { caption: text } : {}) }

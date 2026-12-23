@@ -44,6 +44,10 @@ Everything here works by text in Telegram and, unless it says otherwise, on a ph
   slash), and approval cards with their buttons. It can be searched, and begins with the last
   month. Added to a phone's Home Screen it rings and shows a count: turn that on under "Behind
   the chat", where Telegram can also be told to keep quiet. Answering a message says which.
+- **From another app's share menu.** An iPhone web app cannot be in that menu, but a Shortcut can.
+  In Shortcuts, make a new one with "Show in Share Sheet" on, and one action, "Get Contents of
+  URL": your board's address followed by `/share`, method POST, a header `X-Share` with the value
+  `1`, and as request body File, the Shortcut Input. Pictures, PDFs, links and text can be shared.
 - On WhatsApp it reads whole conversations by the person's name, finds messages by who wrote
   them, and names people only from your contacts: a number nobody has a name for is called an
   unknown number, never guessed at.

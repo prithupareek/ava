@@ -144,6 +144,30 @@ export async function chatUpload(url: URL, bytes: Buffer): Promise<{ id: number 
   return { id: await ownerSays(m) };
 }
 
+/**
+ * Something handed over from another app's share menu, by a Shortcut on the owner's phone. What
+ * it is, is told from the thing itself. Words shared are somebody else's, and count as that.
+ */
+export async function chatShare(bytes: Buffer): Promise<string> {
+  const head = bytes.subarray(0, 16);
+  const heic = /^ftyp(?:heic|heix|mif1|msf1|avif)/.test(head.subarray(4, 12).toString("latin1"));
+  if ((head[0] === 0xff && head[1] === 0xd8) || head.subarray(1, 4).toString() === "PNG" || heic || head.subarray(0, 4).toString() === "GIF8" || head.subarray(8, 12).toString() === "WEBP") {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chat-share-"));
+    try {
+      fs.writeFileSync(path.join(dir, "p"), bytes, { mode: 0o600 });
+      await ownerSays({ kind: "photo", bytes: await toJpeg(path.join(dir, "p")) });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    return "The picture is with";
+  }
+  if (head.subarray(0, 5).toString() === "%PDF-") return await ownerSays({ kind: "file", bytes, name: "shared.pdf", mime: "application/pdf" }), "The PDF is with";
+  const text = bytes.toString("utf8");
+  if (!text.trim() || text.includes("\u0000") || text.includes("\ufffd")) throw new ToolError("That kind of thing can't be shared here: pictures, PDFs, links and text can.");
+  await ownerSays({ kind: "text", text: text.slice(0, 20_000), passedOn: true });
+  return "That is with";
+}
+
 /** What the owner did in the chat, by name. Undefined when it is not one of these. */
 export async function chatAction(a: Record<string, unknown>): Promise<Record<string, unknown> | undefined> {
   switch (a.a) {

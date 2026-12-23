@@ -92,6 +92,8 @@ person's records. Conversations were tested through a stand-in for WhatsApp only
   cards. It has search, the last month of conversation, and notifications on a phone that has the
   board on its Home Screen, sealed for that device. Telegram can be told to stay silent. The chat
   is kept on the Mac for 180 days, readable only by the owner's account.
+- A picture, a PDF, a link or text can be shared to the chat from another app on a phone, with a
+  Shortcut (`docs/features.md`). Words shared that way count as somebody else's.
 - Answering one particular message now tells the assistant which one, in both places.
 - **Calendar invitations.** Those not answered are on the list with who is waiting, and are
   answered yes, no or maybe on the invitation itself: on the board, or by saying so
