@@ -39,6 +39,16 @@ change to something that is waiting replaces its card. After you approve a messa
 there are 20 seconds in which to cancel it. A card left unanswered expires after 24 hours (20
 minutes for a step inside a background task), nothing happens, and you are told what it was.
 
+On a phone call, a yes covers only what was said aloud. A message can be approved that way when
+the sentence, built by the program, names everyone it goes to (three people at most, or one
+WhatsApp group by its name) and reads its words whole. A group text counts when it has at most
+three others in it and all of them are in your contacts. Anything longer, wider or that cannot
+be read out goes to its card. "Send that" is a yes; "send that to Bo" is not.
+
+A group text is tied to one conversation before you are asked. Anyone in a group can rename it,
+so a name that is also the people of another group is asked about, a larger group is never used
+in place of the one you named, and if somebody joins while the card waits, nothing is sent.
+
 Standing permissions live in `data/policy.json`, which you can also edit by hand: `alwaysAllow`,
 `alwaysAsk` (extra actions that should ask every time) and `deny` (switched off).
 

@@ -4,6 +4,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { Bot } from "grammy";
 import { config } from "./config";
 import { all, get, kv, run, setKv } from "./db";
+import { CardView, cardView } from "./policy";
 import { ToolError } from "./tools/types";
 
 /**
@@ -28,6 +29,8 @@ export interface ChatRow {
   marks: Array<{ type: string; offset: number; length: number }>;
   buttons: Array<Array<{ text: string; data?: string; url?: string }>>;
   file?: { name: string; mime: string; seconds?: number };
+  /** An approval card, taken apart. */
+  card?: CardView;
   replyTo?: number;
   /** Sent without a sound. */
   silent: boolean;
@@ -71,6 +74,7 @@ const parse = <T,>(v: unknown, none: T): T => {
 const shape = (r: Record<string, any>): ChatRow => ({
   id: Number(r.id), tg: Number(r.tg), mine: Boolean(r.mine), kind: r.kind, text: String(r.text), marks: parse(r.marks, []), buttons: parse(r.buttons, []),
   ...(r.file_id ? { file: { name: String(r.file_name || "file"), mime: String(r.file_mime || ""), ...(r.seconds ? { seconds: Number(r.seconds) } : {}) } } : {}),
+  ...(r.card ? { card: parse<CardView | undefined>(r.card, undefined) } : {}),
   ...(r.reply_to ? { replyTo: Number(r.reply_to) } : {}), silent: Boolean(r.silent), reaction: String(r.reaction), via: r.via, at: Number(r.at), edited: Boolean(r.edited), rev: Number(r.rev),
 });
 
@@ -122,13 +126,14 @@ interface New {
   buttons?: unknown;
   file?: { id: string; name?: string; mime?: string; seconds?: number };
   replyTo?: number;
+  card?: CardView;
   silent?: boolean;
   via?: "telegram" | "web";
 }
 function keep(m: New, now = Date.now()): number {
   const r = run(
-    "INSERT INTO chat_log (tg, mine, kind, text, marks, buttons, file_id, file_name, file_mime, seconds, reply_to, silent, via, at, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    m.tg, m.mine ? 1 : 0, m.kind ?? "text", m.text ?? "", m.marks ? JSON.stringify(m.marks) : null, m.buttons ? JSON.stringify(m.buttons) : null, m.file?.id ?? null, m.file?.name ?? null, m.file?.mime ?? null, m.file?.seconds ?? null, m.replyTo ?? null, m.silent ? 1 : 0, m.via ?? "telegram", now, nextRev(),
+    "INSERT INTO chat_log (tg, mine, kind, text, marks, buttons, file_id, file_name, file_mime, seconds, reply_to, card, silent, via, at, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    m.tg, m.mine ? 1 : 0, m.kind ?? "text", m.text ?? "", m.marks ? JSON.stringify(m.marks) : null, m.buttons ? JSON.stringify(m.buttons) : null, m.file?.id ?? null, m.file?.name ?? null, m.file?.mime ?? null, m.file?.seconds ?? null, m.replyTo ?? null, m.card ? JSON.stringify(m.card) : null, m.silent ? 1 : 0, m.via ?? "telegram", now, nextRev(),
   );
   tell({ type: "changed" });
   return Number(r.lastInsertRowid);
@@ -139,6 +144,11 @@ function change(tg: number, set: Record<string, string | number | null>) {
 }
 const buttonsOf = (markup: any) => (markup?.inline_keyboard?.length ? markup.inline_keyboard.map((row: any[]) => row.map((b) => ({ text: String(b.text), ...(b.callback_data ? { data: String(b.callback_data) } : {}), ...(b.url ? { url: String(b.url) } : {}) }))) : undefined);
 
+/** The parts of the approval card these buttons belong to. */
+const cardOn = (markup: any): CardView | undefined => {
+  const id = (markup?.inline_keyboard ?? []).flat().map((b: any) => String(b?.callback_data ?? "").match(/^ap:([\w-]+):/)?.[1]).find(Boolean);
+  return id ? cardView(id) : undefined;
+};
 /** What a message holds, in whichever of Telegram's shapes it came. */
 function holds(m: any): Pick<New, "kind" | "text" | "file"> {
   const text = String(m.text ?? m.caption ?? "");
@@ -194,7 +204,7 @@ export function keepChat(b: Bot, owner: number) {
     if (!out.ok || Number(p.chat_id) !== owner || repeating.getStore()) return out;
     safely(method, () => {
       const m = out.result as any;
-      if (method === "sendMessage" || method === "sendPhoto" || method === "sendDocument") keep({ tg: Number(m.message_id), mine: false, ...holds({ text: p.text, caption: p.caption, photo: m.photo, document: m.document }), marks: p.entities, buttons: buttonsOf(p.reply_markup), replyTo: p.reply_parameters?.message_id, silent: !loud });
+      if (method === "sendMessage" || method === "sendPhoto" || method === "sendDocument") keep({ tg: Number(m.message_id), mine: false, ...holds({ text: p.text, caption: p.caption, photo: m.photo, document: m.document }), marks: p.entities, buttons: buttonsOf(p.reply_markup), card: cardOn(p.reply_markup), replyTo: p.reply_parameters?.message_id, silent: !loud });
       else if (method === "editMessageText") change(Number(p.message_id), { text: String(p.text), marks: p.entities ? JSON.stringify(p.entities) : null, buttons: buttonsOf(p.reply_markup) ? JSON.stringify(buttonsOf(p.reply_markup)) : null, edited: 1 });
       else if (method === "editMessageReplyMarkup") change(Number(p.message_id), { buttons: buttonsOf(p.reply_markup) ? JSON.stringify(buttonsOf(p.reply_markup)) : null });
       else if (method === "setMessageReaction") change(Number(p.message_id), { reaction: String(p.reaction?.[0]?.emoji ?? "") });

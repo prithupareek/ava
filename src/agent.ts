@@ -738,6 +738,23 @@ async function turn(opts: TurnOptions): Promise<string> {
   let reply: string;
   let untrustedResults = new Set<string>();
   const used: string[] = [];
+  const calls: Array<{ name: string; how: "started" | "done" | "held" | "waiting" | "failed" }> = [];
+  /**
+   * What became of the actions of a turn that was cut short, for the next one to know. What was
+   * held back while they were speaking was NOT done, and used to be written down as if it had been.
+   */
+  const outcomes = async () => {
+    // The word that one was held back can arrive a moment after the turn itself has ended.
+    for (let i = 0; i < 10 && calls.some((c) => c.how === "started"); i++) await new Promise((r) => setTimeout(r, 25));
+    const of = (how: (typeof calls)[number]["how"]) => [...new Set(calls.filter((c) => c.how === how && toolChanges(c.name)).map((c) => c.name))].join(", ");
+    return [
+      of("done") && ` Done in this turn, and it stands: ${of("done")}.`,
+      of("waiting") && ` On a card, waiting for their answer: ${of("waiting")}.`,
+      of("held") && ` NOT done, because they were still talking: ${of("held")}. If what they went on to say still wants it, do it now.`,
+      of("failed") && ` Tried, and did not work: ${of("failed")}.`,
+      of("started") && ` Begun, and not known to have finished: ${of("started")}. Check before doing it again.`,
+    ].filter(Boolean).join("");
+  };
   lastMainRequest = Date.now();
   try {
     const result = await loop({
@@ -755,7 +772,12 @@ async function turn(opts: TurnOptions): Promise<string> {
       onText: opts.onText,
       onTool: (name) => {
         used.push(name);
+        calls.push({ name, how: "started" });
         opts.onTool?.(name);
+      },
+      onToolEnd: (name, how) => {
+        const c = calls.find((x) => x.name === name && x.how === "started");
+        if (c) c.how = how;
       },
       warm: live,
       closingOnly: true,
@@ -767,7 +789,7 @@ async function turn(opts: TurnOptions): Promise<string> {
       // The caller talked over us. Record what they had heard by then, so the next turn knows
       // where the conversation really stands. Tools that already ran are noted either way.
       const heard = opts.interrupted ? opts.interrupted() : "";
-      const done = used.length ? ` Tools already called in this turn, whose effects stand: ${used.join(", ")}.` : "";
+      const done = await outcomes();
       if (heard !== null || used.length) {
         const said = heard ? `${heard} [They cut in here; the rest of your reply was not said.${done}]` : `[They started talking again before you had said anything, so this reply was never heard.${done}]`;
         persist(turnId, [storedUserMsg, { role: "assistant", content: said }], undefined, ctx.tainted);

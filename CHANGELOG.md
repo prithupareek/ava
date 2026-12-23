@@ -14,6 +14,12 @@ still ahead.
 
 ### Changed
 
+- **Approval cards are laid out.** In the app a card shows what will happen, the facts about it,
+  and the exact words on their own ground, with everything else folded underneath. It is taken
+  apart by code from the same card Telegram prints, and holds everything that one says.
+- **On a call, a yes covers a message to up to three people**, or to a WhatsApp group said by its
+  name, when all of them and the whole message are read out. "Send that" and "let's send it" are
+  taken as a yes. At the owner's word: this loosens a rule.
 - **One frame for every page of the board.** A compact header stays at the top with where you are
   and what that page is for; the tabs are only tabs; and while a keyboard is up the page is the
   size of what can be seen, whichever way the phone makes room for it. Before, on some phones,
@@ -86,6 +92,9 @@ person's records. Conversations were tested through a stand-in for WhatsApp only
 
 ### Added
 
+- **A note can be pinned to an event** (`event_note`), and is brought up before it whatever kind of
+  event it is, even if the event is moved or taken off. The assistant may not promise that
+  something will come up beforehand in any other way.
 - **Every account on the Mac is followed, with nothing to set up.** Mail from each account signed
   in there (iCloud, work, any added later) feeds who is waiting, the regular look, the catch-up
   and "tell me when they write", and can be answered on the board from the account it came to.
@@ -116,6 +125,14 @@ group conversations by the ids used, and it does; no message was sent to a real 
 
 ### Fixed
 
+- **A group text cannot be steered by a group's name.** It is tied to one conversation before the
+  card. A name that is also the people of another group is asked about, a larger group is never
+  taken for a smaller one, and nothing is sent if who is in it changed while the card waited.
+- **What was held back is not recorded as done.** When the owner spoke over the assistant on a
+  call, an action that had been held back was noted as if it had happened. The note now says
+  what was done, what was not, and what is waiting on a card.
+- A morning plan or evening summary that could not be written is tried again when the model
+  answers again, for up to three hours.
 - A mail that comes only formatted, with no plain version, showed an empty first line on the board.
 - **Silence was taken for "no mail".** With the Mail app closed, accounts read through it stood
   still and nothing said so. And the inbox of a Google account in the Mail app was never found,

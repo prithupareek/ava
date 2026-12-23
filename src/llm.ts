@@ -12,7 +12,7 @@ import { incident } from "./feedback";
 import { modelAuthFailed, modelWorked } from "./health";
 import { notify } from "./notify";
 import { audit } from "./policy";
-import { runTool } from "./tools";
+import { STILL_TALKING, runTool } from "./tools";
 import { ToolDef, ToolOutput, TurnContext, firstLine } from "./tools/types";
 
 /**
@@ -256,6 +256,8 @@ interface LoopOptions {
   ctx: TurnContext;
   onText?: (delta: string) => void;
   onTool?: (name: string) => void;
+  /** How a call ended, in the order they were made. A call that never ended is not told. */
+  onToolEnd?: (name: string, how: "done" | "held" | "waiting" | "failed") => void;
   maxIterations?: number;
   /** Text to add to the end of the next tool result (a change to a running task's brief). */
   amend?: () => string | undefined;
@@ -303,6 +305,8 @@ export async function loop(o: LoopOptions): Promise<LoopResult> {
       const shownAs = name === "use_tool" && typeof (input as any)?.name === "string" ? String((input as any).name).slice(0, 64) : name;
       o.onTool?.(shownAs);
       const r = await runTool(offer.run, name, input, o.ctx);
+      const said = typeof r.content === "string" ? r.content : "";
+      o.onToolEnd?.(shownAs, said.startsWith(STILL_TALKING) ? "held" : /^(?:ALREADY )?WAITING FOR APPROVAL/.test(said) ? "waiting" : r.is_error ? "failed" : "done");
       const extra = o.amend?.();
       if (extra) r.content = typeof r.content === "string" ? `${r.content}\n\n${extra}` : [...r.content, { type: "text" as const, text: extra }];
       const id = `call_${o.ctx.turn}_${++n}`;

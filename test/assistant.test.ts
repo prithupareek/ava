@@ -1118,8 +1118,13 @@ test("voice: a thought split by a pause is answered once, and interruptions are 
   assert.deepEqual(["Approved.", "Yes.", "No.", "Okay, yeah, you're good to delete, approve.", "yes or no"].map((t) => spokenAnswer(t, true)), [true, true, false, undefined, undefined]);
   assert.equal(
     spokenAction("GMAIL_SEND_EMAIL", { recipient_email: "elena@gym.test", cc: ["boss@gym.test"], subject: "Wednesday", body: "See you then." }, "Gmail: send email"),
-    // Two people get it, so the sentence says of itself that a yes would cover more than one would expect from hearing it.
-    "Send an email to elena@gym.test, copying boss@gym.test, called Wednesday. It says: See you then. Not all of it is said here.",
+    // Up to three people, each of them said, is something a yes can cover.
+    "Send an email to elena@gym.test, copying boss@gym.test, called Wednesday. It says: See you then.",
+  );
+  // The way people really say yes to a message, and the ways that only sound like it.
+  assert.deepEqual(
+    ["Send that.", "Yeah, let's send that", "let's send it", "okay do that", "yes, please send that one", "I'll do that later", "send that to Bo", "don't send that", "let's not send it", "can you do that?", "send that but change the time"].map((t) => spokenAnswer(t)),
+    [true, true, true, true, true, undefined, undefined, false, false, undefined, undefined],
   );
   assert.equal(spokenAction("texts_send", { to: "Arun Desai", text: "Running late, there by 8." }, "Texts send"), "Send a text to Arun Desai. It says: Running late, there by 8.");
   assert.equal(spokenAction("GMAIL_BATCH_MODIFY_MESSAGES", { messageIds: ["a", "b", "c"], addLabelIds: ["TRASH"] }, "Gmail: batch modify messages"), "Move emails to the trash, 3 of them. Not all of it is said here.");
@@ -4684,7 +4689,7 @@ test("texts: a message can go into a group text, found by its name or by who is 
     // By its name: the copy last written in, with everyone in it named from Contacts.
     const club = mac.groupFor("garden club");
     assert.deepEqual([club.guid, club.title, club.members, club.ids.sort()], ["iMessage;+;chat100", "Garden club", ["Arun Shah", "Lena Park", "Anya Desai"], [2, 3]]);
-    // By who is in it: exactly those people wins over a larger group they are also in.
+    // By who is in it: exactly those people, never a larger group they are also in.
     assert.equal(mac.groupFor("Arun, Lena").guid, "iMessage;+;chat200");
     assert.equal(mac.groupFor("Lena and Arun").label, "group with Arun Shah, Lena Park");
     // People who share more than one group, none of exactly them: asked about, never guessed. The one last written in comes first.
@@ -4696,11 +4701,48 @@ test("texts: a message can go into a group text, found by its name or by who is 
 
     const send = mac.macTools.find((t) => t.name === "texts_send")!;
     const recent = mac.macTools.find((t) => t.name === "texts_recent")!;
-    // The card: the group, everyone in it by code, and that they all see it. Always asked, and never taken as a yes on the phone.
+    // One larger group that has them in it is offered, not taken.
+    assert.throws(() => mac.groupFor("Arun, Anya"), /No group text has exactly "Arun, Anya" in it, but one has them and others:\n- "Garden club"/);
+    // Somebody renames a group to look like the people of another: neither is taken.
+    const rename = (id: number, to: string | null) => {
+      const db = new DatabaseSync(mac.macPaths.messages);
+      db.prepare("UPDATE chat SET display_name = ? WHERE ROWID = ?").run(to, id);
+      db.close();
+    };
+    const named = (id: number) => {
+      const db = new DatabaseSync(mac.macPaths.messages);
+      const t = (db.prepare("SELECT display_name AS t FROM chat WHERE ROWID = ?").get(id) as any).t;
+      db.close();
+      return t as string | null;
+    };
+    const were = [2, 3].map(named);
+    for (const id of [2, 3]) rename(id, "Arun, Lena");
+    assert.throws(() => mac.groupFor("Arun, Lena"), /is the name of one group text and also the people of another[\s\S]*neither was taken/);
+    [2, 3].forEach((id, i) => rename(id, were[i]));
+
+    // The card: the group, everyone in it by code, and that they all see it. Always asked.
     assert.equal(send.describe!({ group: "garden club", text: "I will bring them." }), 'Text the group "Garden club" (Arun Shah, Lena Park, Anya Desai): everyone in it sees it.\n\nI will bring them.');
     assert.equal(send.describe!({ group: "Arun, Lena", text: "Yes." }), "Text the group with Arun Shah, Lena Park: everyone in it sees it.\n\nYes.");
     assert.equal(policy.decide(send, { group: "garden club", text: "hi" }, mkctx(), { alwaysAllow: ["texts_send"], alwaysAsk: [], deny: [] }).redline, true);
     assert.equal(parts("texts_send", { group: "garden club", text: "hi" }, "Texts send").complete, false);
+    // Which conversation it is, is settled before the card; what the model puts there itself is thrown away.
+    const settled = send.pin!({ group: "garden club", text: "I will bring them.", group_id: "iMessage;+;chat999#x" });
+    assert.match(settled.group_id, /^iMessage;\+;chat100#[0-9a-f]{16}$/);
+    // On a call it is said whole, with every name, when they are few enough and all have names.
+    assert.equal(send.spoken!(settled), "Send a text to the group called Garden club, which is Arun Shah, Lena Park and Anya Desai. Everyone in it sees it. It says: I will bring them.");
+    assert.equal(send.spoken!({ ...settled, text: "x".repeat(300) }), undefined);
+    // Renamed while the card waits: still the same conversation. Somebody added to it: not sent.
+    for (const id of [2, 3]) rename(id, "Something else");
+    assert.match(send.describe!(settled) as string, /^Text the group "Something else" \(Arun Shah/);
+    [2, 3].forEach((id, i) => rename(id, were[i]));
+    const db_ = new DatabaseSync(mac.macPaths.messages);
+    const extra = Number((db_.prepare("SELECT MAX(ROWID) AS n FROM handle").get() as any).n) + 1;
+    db_.prepare("INSERT INTO handle (ROWID, id) VALUES (?, '+13035550777')").run(extra);
+    for (const id of [2, 3]) db_.prepare("INSERT INTO chat_handle_join (chat_id, handle_id) VALUES (?, ?)").run(id, extra);
+    await assert.rejects(async () => send.run(settled, mkctx()), /NOT SENT: who is in that group has changed/);
+    db_.prepare("DELETE FROM chat_handle_join WHERE handle_id = ?").run(extra);
+    db_.prepare("DELETE FROM handle WHERE ROWID = ?").run(extra);
+    db_.close();
 
     // A recipient given as something other than words is never read as a note to self: with their own number in a list beside a group, it still asks, and nothing is sent.
     const ownPhone = config.ownerPhone;
@@ -6351,7 +6393,10 @@ test("version 2, phone calls: a yes is not taken for more than was read out", as
   assert.ok(whole("texts_send", { to: "Arun", text: "Running late." }));
   assert.ok(whole("mcp_docs_create_doc", { title: "Call notes" }));
   assert.ok(!whole("texts_send", { to: "Arun", text: "x".repeat(281) }), "words past what is read");
-  assert.ok(!whole("GMAIL_SEND_EMAIL", { recipient_email: "a@x.test", cc: ["b@x.test"], subject: "Hi", body: "Hello." }), "more than one recipient");
+  assert.ok(whole("GMAIL_SEND_EMAIL", { recipient_email: "a@x.test", cc: ["b@x.test", "c@x.test"], subject: "Hi", body: "Hello." }), "three people, each said");
+  assert.match(spokenActionParts("GMAIL_SEND_EMAIL", { recipient_email: "a@x.test", cc: ["b@x.test", "c@x.test"], body: "Hello." }, "x").text, /to a@x\.test, copying b@x\.test and c@x\.test/);
+  assert.ok(!whole("GMAIL_SEND_EMAIL", { recipient_email: "a@x.test", cc: ["b@x.test", "c@x.test"], bcc: ["d@x.test"], subject: "Hi", body: "Hello." }), "four people");
+  assert.ok(!whole("GMAIL_SEND_EMAIL", { recipient_email: "a@x.test, b@x.test, c@x.test, d@x.test", body: "Hello." }), "four people in one line");
   assert.ok(!whole("GMAIL_BATCH_MODIFY_MESSAGES", { messageIds: ["a", "b"], addLabelIds: ["TRASH"] }), "more than one item");
   assert.ok(!whole("GMAIL_SEND_EMAIL", { recipient_email: "a@x.test", subject: "Hi", body: "Hello.", attachment: { name: "tax.pdf" } }), "an attachment");
   assert.ok(!whole("WHATSAPP_SEND_MESSAGE", { chat_id: "1203@g.us", message: "Hello." }), "a recipient that could not be named");
@@ -8746,4 +8791,105 @@ test("the chat in a second place: what passes through the bot is kept as it pass
     for (const fn of policy.approvalClosers) if (!closers.has(fn)) policy.approvalClosers.delete(fn);
     for (const fn of policy.approvalWatchers) if (!watchers.has(fn)) policy.approvalWatchers.delete(fn);
   }
+});
+
+test("a turn cut short says what was done and what was held back, never one for the other", async () => {
+  run("DELETE FROM messages");
+  const stop = new AbortController();
+  let stillTalking = false;
+  // One thing is done while they are quiet; the next is held back because they have begun to speak again.
+  scripts.main = [call("remember", { content: "They take oat milk." }), async () => ((stillTalking = true), call("todo_save", { text: "Buy oat milk", due: "2099-01-02" }))];
+  const turn = runTurn({
+    channel: "voice", content: "I take oat milk, put it on the list", signal: stop.signal, interrupted: () => "",
+    settled: async () => {
+      if (!stillTalking) return;
+      stop.abort();
+      throw new Error("still talking");
+    },
+  } as any);
+  await assert.rejects(turn);
+  await idle();
+  const note = String(get("SELECT content FROM messages WHERE role = 'assistant' ORDER BY id DESC LIMIT 1")?.content ?? "");
+  assert.match(note, /Done in this turn, and it stands: remember\./);
+  assert.match(note, /NOT done, because they were still talking: todo_save\./);
+  assert.equal(get("SELECT 1 AS x FROM list_items WHERE text = 'Buy oat milk'"), undefined);
+  run("DELETE FROM memories WHERE content = 'They take oat milk.'");
+  run("DELETE FROM messages");
+});
+
+test("a morning plan that could not be written is sent once the model answers again; a note pinned to an event always comes up", async () => {
+  const pro = await import("../src/proactive");
+  const { modelWorked } = await import("../src/health");
+  const { setNotifier } = await import("../src/notify");
+  const { hhmm } = await import("../src/config");
+  const saved = { meetingPrepMinutes: config.meetingPrepMinutes, morningPlan: config.morningPlan, eveningWrap: config.eveningWrap, weeklyReview: config.weeklyReview, inboxWatchMinutes: config.inboxWatchMinutes };
+  // Noon where the owner is, so the hours below are all of one day.
+  const noon = Math.floor(Date.now() / 86_400_000) * 86_400_000 + 20 * 3600_000;
+  Object.assign(config as any, { meetingPrepMinutes: 0, morningPlan: hhmm(noon), eveningWrap: "", weeklyReview: "", inboxWatchMinutes: 0 });
+  const told: string[] = [];
+  setNotifier(async (t) => void told.push(t));
+  for (const k of ["plan_morning", "plan_morning_done", "plan_morning_done_failed"]) run("DELETE FROM kv WHERE key = ?", k);
+  try {
+    scripts.main = [() => { throw new Error("signed out"); }];
+    await pro.proactiveTick(noon);
+    await idle();
+    const lines = told.length;
+    // Not again every minute while nothing has changed.
+    let asked = requests.length;
+    await pro.proactiveTick(noon + 60_000);
+    assert.deepEqual([requests.length, told.length], [asked, lines]);
+    // It answers again: the plan goes out, once.
+    modelWorked();
+    scripts.main = [text("Today: the dentist at 3.")];
+    await pro.proactiveTick(noon + 5 * 60_000);
+    await idle();
+    assert.equal(told.at(-1), "Today: the dentist at 3.");
+    asked = requests.length;
+    await pro.proactiveTick(noon + 6 * 60_000);
+    assert.equal(requests.length, asked);
+
+    // A note on an entry that never gets a brief by itself (a swim, nobody else on it).
+    (config as any).morningPlan = "";
+    const now = Date.now();
+    const start = now + 60 * 60_000;
+    const swim = { start, end: start + 3600_000, allDay: false, title: "Swim", calendar: "Home", people: 0, link: false };
+    let items: any[] = [swim];
+    pro.setAgendaReader(async () => ({ problems: [], items }));
+    const tool = pro.proactiveTools.find((t) => t.name === "event_note")!;
+    const at = new Date(start).toISOString();
+    await assert.rejects(async () => tool.run({ event: "Dentist", start: at, note: "x" }, mkctx()), /no event called "Dentist"[\s\S]*do not say it will come up/);
+    assert.match(String(await tool.run({ event: "swim", start: at, note: "Bring the locker key, it is in the blue bag." }, mkctx())), /^Pinned to "Swim"/);
+    await pro.proactiveTick(now);
+    assert.equal(get("SELECT COUNT(*) AS n FROM event_notes WHERE said_at IS NULL")!.n, 1, "not an hour before");
+    scripts.main = [text("Swim at your usual time. Bring the locker key: blue bag.")];
+    pro.setAgendaReader(async () => ({ problems: [], items }));
+    await pro.proactiveTick(start - 20 * 60_000);
+    await idle();
+    assert.match(lastRequest("main").messages.at(-1).content, /you_promised_to_bring_up>\n- Bring the locker key/);
+    assert.match(told.at(-1)!, /locker key/);
+    // The entry is gone from the calendar: what was promised is said all the same.
+    await tool.run({ event: "Swim", start: at, note: "Pay for January." }, mkctx());
+    items = [];
+    pro.setAgendaReader(async () => ({ problems: [], items }));
+    await pro.proactiveTick(start - 19 * 60_000);
+    assert.match(told.at(-1)!, /^You wanted this before "Swim"[\s\S]*Pay for January\./);
+  } finally {
+    Object.assign(config as any, saved);
+    pro.setAgendaReader();
+    setNotifier(async (t) => void notified.push(t));
+    run("DELETE FROM event_notes");
+    for (const k of ["plan_morning_done", "plan_morning_done_failed"]) run("DELETE FROM kv WHERE key = ?", k);
+  }
+});
+
+test("an approval card taken apart holds everything the printed one says", () => {
+  const v = policy.viewOf({ head: "Text Ada Finch at +1 303 555 0100:", body: "To: Ada Finch\nThis is her work number.\n\nSee you at 6.\n\nBring a coat: it is cold.", words: "See you at 6.\n\nBring a coat: it is cold.", why: "", details: "Is html: false" });
+  assert.deepEqual([v.head, v.facts, v.notes, v.words, v.more], ["Text Ada Finch at +1 303 555 0100", [["To", "Ada Finch"]], ["This is her work number."], "See you at 6.\n\nBring a coat: it is cold.", "Is html: false"]);
+  // A mail written out whole: its heading becomes facts, and only its heading.
+  const mail = policy.viewOf({ head: "Send from the Mail app", body: "From: Cloud\nTo: ada@x.test\nSubject: Hi\n\nNote: this is part of the message.", words: "From: Cloud\nTo: ada@x.test\nSubject: Hi\n\nNote: this is part of the message.", why: "" });
+  assert.deepEqual([mail.facts.map((f) => f[0]), mail.words], [["From", "To", "Subject"], "Note: this is part of the message."]);
+  // Words that merely look like a heading stay words.
+  assert.deepEqual(policy.viewOf({ head: "Text Bo", body: "Milk: two\nEggs: six", words: "Milk: two\nEggs: six", why: "" }).words, "Milk: two\nEggs: six");
+  const some = policy.viewOf({ head: "Move to the trash (2 actions)", body: "1. A\n\n2. B\nwhy", items: [{ head: "A", words: "" }, { head: "B", words: "why" }], why: "This deletes things." });
+  assert.deepEqual([some.items.length, some.words, some.why], [2, "", "This deletes things."]);
 });

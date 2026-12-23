@@ -116,7 +116,9 @@ interface Said {
   says: string[];
   cut?: boolean;
 }
-const READ_ALOUD = 280;
+export const READ_ALOUD = 280;
+/** How many people a spoken yes can cover, each said aloud. */
+export const SPOKEN_PEOPLE = 3;
 const read = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, READ_ALOUD);
 const long = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim().length > READ_ALOUD;
 const when = (v: unknown) => (Number.isNaN(Date.parse(String(v))) ? String(v ?? "") : formatTime(Date.parse(String(v))));
@@ -194,8 +196,10 @@ export function spokenActionParts(name: string, input: unknown, title: string, a
   const to = firstText(i, TO);
   const subject = firstText(i, SUBJECT);
   const words = firstText(i, WORDS);
-  const many = Object.values(i).find((v) => Array.isArray(v) && v.length > 1);
-  const also = ALSO.flatMap((k) => (Array.isArray(i[k]) ? i[k] : typeof i[k] === "string" && i[k] ? [i[k]] : [])).map(String);
+  // Several of something is more than a yes can cover, except the people a message is copied to: those are said, one by one.
+  const many = Object.entries(i).find(([k, v]) => Array.isArray(v) && v.length > 1 && !ALSO.includes(k))?.[1];
+  const also = ALSO.flatMap((k) => (Array.isArray(i[k]) ? i[k] : typeof i[k] === "string" && i[k] ? String(i[k]).split(/[,;]/) : [])).map((x) => String(x).trim()).filter(Boolean);
+  const everyone = [...to.split(/[,;]/).filter((x) => x.trim()), ...also].length;
   const number = firstText(i, NUMBER);
   const parts = [what + (to ? ` to ${to}` : "") + (number ? ` at ${number.split("").join(" ")}` : "") + (also.length ? `, copying ${also.join(" and ")}` : "")];
   if (Array.isArray(many)) parts.push(`${many.length} of them`);
@@ -207,7 +211,7 @@ export function spokenActionParts(name: string, input: unknown, title: string, a
   // Something that goes to a person, where the sentence could not say who.
   const unnamed = /send|reply|forward|^call_person$/i.test(name) && !to && !number;
   const said = [keyOf(TO), subject && subject !== to ? keyOf(SUBJECT) : undefined, keyOf(WORDS), keyOf(NUMBER), ...ALSO.filter((k) => filled(i[k]))].filter((k): k is string => Boolean(k));
-  const complete = !Object.keys(i).length || (words.length <= READ_ALOUD && !Array.isArray(many) && (to ? 1 : 0) + also.length <= 1 && !attached && !otherWords && !unnamed && !unsaid(said));
+  const complete = !Object.keys(i).length || (words.length <= READ_ALOUD && !Array.isArray(many) && everyone <= SPOKEN_PEOPLE && !attached && !otherWords && !unnamed && !unsaid(said));
   return { text: out.replace(/[.\s]+$/, "") + ".", complete };
 }
 

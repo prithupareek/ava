@@ -27,8 +27,16 @@ function shape(r: ChatRow) {
   // The part of a card that is folded away is kept apart from what is said on it.
   const fold = r.marks.find((m) => m.type === "expandable_blockquote");
   const main = fold ? r.text.slice(0, fold.offset).trimEnd() : r.text;
+  // What was written above a card since it was raised: how it ended, and any words of the assistant's own about it.
+  const at = r.card ? r.text.indexOf(r.card.head) : -1;
+  const above = at > 0 ? r.text.slice(0, at).replace(/\u2014{3}[^\n]*\u2014{3}/g, "").trim().split(/\n{2,}/) : [];
+  const ended = r.card && !r.buttons.length ? (above.shift() ?? "Answered") : "";
+  const card = r.card && at >= 0 ? {
+    head: r.card.head, facts: r.card.facts, notes: r.card.notes, words: r.card.words ? fromText(r.card.words) : null, items: r.card.items.map((x) => ({ head: x.head.replace(/:$/, ""), words: x.words ? fromText(x.words) : null })), why: r.card.why,
+    more: r.card.more.split("\n").filter((l) => l.trim()).map((l) => l.match(/^\s*([A-Z][^:\n]{0,28}): (.+)$/)?.slice(1, 3) ?? ["", l]), ended: ended.slice(0, 400), lead: above.length ? fromText(above.join("\n\n")) : null,
+  } : null;
   return {
-    id: r.id, mine: r.mine, kind: r.kind, b: fromText(main) as Rich[], more: fold ? fromText(r.text.slice(fold.offset, fold.offset + fold.length).replace(/^Details\n/, "")) : null,
+    id: r.id, mine: r.mine, kind: r.kind, card, b: fromText(main) as Rich[], more: fold ? fromText(r.text.slice(fold.offset, fold.offset + fold.length).replace(/^Details\n/, "")) : null,
     btns: r.buttons.map((row) => row.map((x) => ({ t: x.text, d: x.data ?? "", u: x.url ?? "" }))), file: r.file ? { name: r.file.name, secs: r.file.seconds ?? 0, pdf: r.file.mime === "application/pdf" } : null,
     re: r.replyTo ?? 0, tg: r.tg, on: r.reaction, at: label(r.at), day: today(r.at), rev: r.rev, quiet: r.silent,
   };

@@ -56,6 +56,9 @@ const REFUSALS = {
   unavailable: "This needs the user's approval, and no approval channel (Telegram) is set up. It was not done.",
 };
 
+/** How an action begins its answer when it was held back because the owner had not finished speaking. */
+export const STILL_TALKING = "Not done: they were still talking.";
+
 /** The first argument of one of the assistant's own tools that is declared as text and was given as something else. */
 function notText(tool: ToolDef, input: unknown): string | undefined {
   if (tool.deferred || !input || typeof input !== "object") return undefined;
@@ -94,6 +97,13 @@ export async function runTool(tools: ToolDef[], name: string, input: unknown, ct
   // could be read one way by the first and another way by the second. Refused before either looks.
   const wrong = notText(tool, input);
   if (wrong) return { content: `Invalid input: "${wrong}" must be text (a string). Nothing was done.`, is_error: true };
+  if (tool.pin) {
+    try {
+      input = tool.pin(input);
+    } catch (e) {
+      return { content: (e as Error).message, is_error: true };
+    }
+  }
   const risk = riskOf(tool, input);
 
   // A run that was started only to look something up cannot do anything else, whatever it has
@@ -107,7 +117,7 @@ export async function runTool(tools: ToolDef[], name: string, input: unknown, ct
     try {
       await ctx.settled();
     } catch {
-      return { content: "Not done: they were still talking. Wait for the rest of what they have to say.", is_error: true };
+      return { content: `${STILL_TALKING} Wait for the rest of what they have to say.`, is_error: true };
     }
   }
 
@@ -172,17 +182,26 @@ export async function runTool(tools: ToolDef[], name: string, input: unknown, ct
   // Said aloud, a person is their name as code found it, never an id.
   const sayable = to.name && to.key ? { ...(input as Record<string, unknown>), [to.key]: to.name } : input;
   const said = [thread ? `${thread}.` : "", spokenAction(name, sayable, title, { says: [...namedIdKeys(input), ...(thread ? ["thread_id", "threadId"] : [])] }), sayIds(input)].filter(Boolean).join(" ");
+  // On a call: an action that says itself in full does so. A WhatsApp group is said by its name, and that everyone in it sees the message.
+  let aloud: string | undefined;
+  try {
+    aloud = tool.spoken?.(input);
+  } catch {
+    aloud = undefined;
+  }
+  const groupSaid = to.group && to.name && !facts && !tool.spoken ? said.replace(" It says:", " Everyone in it sees it. It says:") : undefined;
   const ask = {
     title,
     headline: nameOnCard(card.headline, input, false),
     // With no words of its own to show, the card says what the things it is aimed at are.
     body: [notes, card.body ? nameOnCard(card.body, input, false) : describeIds(input, 6)].filter(Boolean).join("\n\n"),
+    words: card.body ? nameOnCard(card.body, input, false) : "",
     details: card.details ? nameOnCard(card.details, input, false) : "",
     why: d.why,
     redline: d.redline,
     canAlways: risk !== "safe" && risk !== "read" && !neverForGood(name) && !tool.asks,
-    // A group, or an event others are on, is never covered by a yes on the phone unless the sentence says so: it goes to the card.
-    spoken: shown?.spoken ?? (to.group || facts ? `${said.replace(SPOKEN_MORE, "").trim()} ${SPOKEN_MORE}` : said),
+    // A group that cannot be named, or an event others are on, is never covered by a yes on the phone unless the sentence says so: it goes to the card.
+    spoken: shown?.spoken ?? aloud ?? groupSaid ?? (to.group || facts ? `${said.replace(SPOKEN_MORE, "").trim()} ${SPOKEN_MORE}` : said),
   };
   // What an expired or declined card is called afterwards: its own first line.
   const named = ask.headline.replace(/\s+/g, " ").trim().slice(0, 300);
@@ -243,7 +262,7 @@ export async function runTool(tools: ToolDef[], name: string, input: unknown, ct
       group = { tool, title, why: d.why, canAlways: ask.canAlways, ctx, items: [], timer: undefined };
       groups.set(key, group);
     }
-    group.items.push({ input, headline: ask.headline, body: ask.body, details: ask.details, spoken: ask.spoken, settle, named });
+    group.items.push({ input, headline: ask.headline, body: ask.body, words: ask.words, details: ask.details, spoken: ask.spoken, settle, named });
     clearTimeout(group.timer);
     group.timer = setTimeout(() => void askForGroup(key), config.approvalGroupMs);
     return { content: WAITING };
@@ -321,7 +340,9 @@ function recipient(tool: ToolDef, input: unknown): { line: string; group: boolea
   } catch {
     who = undefined;
   }
-  if (group) return { line: `This goes to ${who ?? "a group chat"}: everyone in it sees it.`, group };
+  // A group's name is written by whoever is in it: one short plain line.
+  if (group && who) who = neutralize(who).replace(/\s+/g, " ").slice(0, 80);
+  if (group) return { line: `This goes to ${who ?? "a group chat"}: everyone in it sees it.`, group, ...(who ? { name: who, key } : {}) };
   return who ? { line: `To: ${neutralize(who)}`, group, name: neutralize(who), key } : { line: "", group };
 }
 
@@ -611,7 +632,7 @@ interface Group {
   why: string;
   canAlways: boolean;
   ctx: TurnContext;
-  items: Array<{ input: unknown; headline: string; body: string; details: string; spoken: string; settle?: () => void; named?: string }>;
+  items: Array<{ input: unknown; headline: string; body: string; words: string; details: string; spoken: string; settle?: () => void; named?: string }>;
   timer: NodeJS.Timeout | undefined;
 }
 const groups = new Map<string, Group>();
@@ -631,7 +652,7 @@ async function askForGroup(key: string) {
   const body = n === 1 ? one.body : `${opening ? `${opening}\n\n` : ""}${g.items.map((it, i) => `${i + 1}. ${it.headline}${it.body ? `\n${it.body}` : ""}`).join("\n\n")}`;
   const details = n === 1 ? one.details : g.items.map((it, i) => (it.details ? `${i + 1} of ${n}\n${it.details}` : "")).filter(Boolean).join("\n\n");
   const title = n === 1 ? g.title : `${g.title} (${n} actions)`;
-  const answer = await requestApproval({ title, headline: n === 1 ? one.headline : title, body, details, why: g.why, redline: false, canAlways: g.canAlways, spoken, replaces: n === 1 ? aimedAt(name, one.input) : undefined, ctx: { ...g.ctx, signal: undefined }, timeoutMs: DEFERRED_TIMEOUT_MS });
+  const answer = await requestApproval({ title, headline: n === 1 ? one.headline : title, body, words: n === 1 ? one.words : undefined, items: n === 1 ? undefined : g.items.map((it) => ({ head: it.headline, words: it.body })), details, why: g.why, redline: false, canAlways: g.canAlways, spoken, replaces: n === 1 ? aimedAt(name, one.input) : undefined, ctx: { ...g.ctx, signal: undefined }, timeoutMs: DEFERRED_TIMEOUT_MS });
   for (const it of g.items) it.settle?.();
   if (answer === "always" && g.canAlways) setAlwaysAllow(name, true);
   if (answer !== "approve" && answer !== "always") {

@@ -82,6 +82,17 @@ export interface ToolDef {
   deferred?: boolean;
   available?: (ctx: TurnContext) => boolean;
   /**
+   * Settle what the arguments point at, once, before anything is shown or asked: which group a
+   * name means, say. What it returns is what the card is written from and what runs, so nothing
+   * that changes while a card waits can move it. Throws a ToolError when it cannot be settled.
+   */
+  pin?: (input: any) => any;
+  /**
+   * The action as a sentence to say on a call, when it can be said in full: everyone it goes to
+   * and its words. Undefined when it cannot, and it is then answered on its card.
+   */
+  spoken?: (input: any) => string | undefined;
+  /**
    * What the approval card says, written from the real arguments: a first line that says what
    * will happen, then the exact words. Given as `{ text, details }`, the details (a long brief,
    * say) are folded away under the card for anyone who wants to read them.

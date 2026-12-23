@@ -244,6 +244,55 @@ let approver: ((req: ApprovalRequest) => Promise<void> | void) | undefined;
 /** The chat channel registers how to show an approval card to the owner. */
 export const setApprover = (fn: typeof approver) => void (approver = fn);
 
+/**
+ * An approval card taken apart, for a screen that can lay it out. It holds everything the
+ * printed card says and nothing it does not: what will happen, the facts about it that code
+ * wrote (who it goes to, what it replies to), the exact words, and what is folded away.
+ */
+export interface CardView {
+  head: string;
+  /** "To", "Subject", "When": a label and what it says. */
+  facts: Array<[string, string]>;
+  /** Lines of code's own with no label ("everyone in it sees it"). */
+  notes: string[];
+  /** The exact words that will go out. */
+  words: string;
+  /** Several actions on one card, each with its own first line and words. */
+  items: Array<{ head: string; words: string }>;
+  why: string;
+  more: string;
+}
+const views = new Map<string, CardView>();
+/** The parts of a card that has been raised. */
+export const cardView = (id: string): CardView | undefined => views.get(id);
+/** Lines like "To: Ada" at the top of a text are facts; what follows them is not. */
+const LABELLED = /^([A-Z][A-Za-z' ]{1,22}): (\S.*)$/;
+export function viewOf(o: { head: string; body: string; words?: string; items?: CardView["items"]; why: string; details?: string }): CardView {
+  const facts: CardView["facts"] = [];
+  const notes: string[] = [];
+  let words = o.words?.trim() ?? "";
+  // The words are known to code: what is left of the body is what it wrote about them.
+  let rest = o.items?.length ? "" : words && o.body.trim().endsWith(words) ? o.body.trim().slice(0, -words.length).trim() : words ? o.body.replace(words, "").trim() : o.body.trim();
+  const sort = (block: string) => {
+    for (const l of block.split("\n").map((x) => x.trim()).filter(Boolean)) {
+      const m = l.match(LABELLED);
+      if (m) facts.push([m[1], m[2]]);
+      else notes.push(l);
+    }
+  };
+  if (words) {
+    sort(rest);
+    // A mail written out whole: its To and Subject, a gap, and then what it says.
+    const [first, ...after] = words.split(/\n{2,}/);
+    if (after.length && first.split("\n").every((l) => LABELLED.test(l.trim()))) (sort(first), (words = after.join("\n\n")));
+  } else if (rest) {
+    const [first, ...after] = rest.split(/\n{2,}/);
+    if (first.split("\n").every((l) => LABELLED.test(l.trim()))) (sort(first), (rest = after.join("\n\n")));
+    words = rest;
+  }
+  return { head: o.head.trim().replace(/:$/, ""), facts, notes, words, items: o.items ?? [], why: o.why.trim(), more: o.details?.trim() ?? "" };
+}
+
 const pending = new Map<string, { done: (a: Outcome) => void; replaces?: string; turn: number; title: string; line: string; at: number; print: string }>();
 /** The cards still waiting for an answer: each one's first line, and when it was raised. */
 export const pendingCards = (): Array<{ id: string; line: string; at: number }> => [...pending].map(([id, p]) => ({ id, line: p.line, at: p.at }));
@@ -314,6 +363,9 @@ export async function requestApproval(opts: {
   body: string;
   /** Shown folded under the card. */
   details?: string;
+  /** The part of `body` that is the exact words to go out, and, for several actions on one card, each of them. Only how the card is laid out rests on these. */
+  words?: string;
+  items?: CardView["items"];
   /** Said on the card only when it is not obvious why this one asks. */
   why: string;
   redline: boolean;
@@ -336,6 +388,8 @@ export async function requestApproval(opts: {
   const from = opts.ctx.agent === "main" || opts.ctx.label === "main assistant" ? "" : `(${opts.ctx.label}) `;
   const text = [`${from}${(opts.headline ?? opts.title).trim()}`, opts.body.trim(), opts.why ? `Asking because: ${opts.why.replace(/^This /, "this ").replace(/^You /, "you ")}` : ""].filter(Boolean).join("\n\n");
   const timeoutMs = opts.timeoutMs ?? WORKER_TIMEOUT_MS;
+  views.set(id, viewOf({ head: `${from}${(opts.headline ?? opts.title).trim()}`, body: opts.body, words: opts.words, items: opts.items, why: opts.why, details: opts.details }));
+  if (views.size > 200) views.delete(views.keys().next().value!);
 
   return new Promise<Outcome>((resolve) => {
     const done = (a: Outcome) => {

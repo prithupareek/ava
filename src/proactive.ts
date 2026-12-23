@@ -1,3 +1,6 @@
+import { notify } from "./notify";
+import { modelWorkedSince } from "./health";
+import { plainWords } from "./tools/schedule";
 import { followedAccounts } from "./mac-mail";
 import { begun, ended } from "./inbox";
 import { dueWords, openList } from "./tools/open";
@@ -312,9 +315,17 @@ async function dayPlan(now: number) {
   const clock = hhmm(now);
   const morning = kv("plan_morning") ?? config.morningPlan;
   const evening = kv("plan_evening") ?? config.eveningWrap;
-  const due = (at: string | undefined, key: string) => Boolean(at && /^\d\d:\d\d$/.test(at) && clock >= at && kv(key) !== day && clock < "23:59");
+  const due = (at: string | undefined, key: string) => Boolean(at && /^\d\d:\d\d$/.test(at) && clock >= at && kv(key) !== day && clock < "23:59" && again(key));
+  // One that could not be written (the sign-in had run out, no internet) is not lost: it is tried
+  // again once the model answers again, or after a while, for as long as it is still of use.
+  const again = (key: string) => {
+    const failed = Number(kv(`${key}_failed`) || 0);
+    return !failed || modelWorkedSince(failed) || now - failed >= 45 * MIN;
+  };
+  const failed = (key: string) => () => (setKv(key, ""), setKv(`${key}_failed`, String(Date.now())));
   if (due(morning, "plan_morning_done")) {
     setKv("plan_morning_done", day);
+    setKv("plan_morning_done_failed", "");
     // Not hours late: a plan for the morning that turns up at 3 pm is noise.
     if (clock <= addMinutes(morning!, 180)) {
       const lists = await planLists(now);
@@ -322,17 +333,22 @@ async function dayPlan(now: number) {
         `It is the time they chose for their morning plan (${formatTime(now)}). Look at today's calendar (agenda), then write them one message for the start of the day: what is on today in a line, the two or three things that most deserve their attention, and who is waiting on them. Their list is below, built by code just now, in its parts (Today with what is late, who is waiting for a reply, This week, Soon, Low / FYI): use it as it is, and do not call open_items, needs_reply or catch_up again. Anything late or due today gets a line, by name; from This week the first one or two; Soon and Low / FYI are left out. Open a conversation only when you need to see whether it really needs an answer. Leave out what is listed as waiting on others, your own jobs or closed, and anyone they said not to nudge. A due date is a deadline; a reminder only the moment they are told, and it arrives by itself. A date marked as a guess is not theirs yet: do not press them on it. A card still waiting for their okay gets a line. Five short lines at the most, no headings. If there is truly nothing on and nothing waiting, say so in one line. ${URGENCY}${remindedToday(now)}\n\n${lists}`,
         "[You sent them their morning plan.]",
         true,
+        "text",
+        failed("plan_morning_done"),
       );
     }
   }
   if (due(evening, "plan_evening_done")) {
     setKv("plan_evening_done", day);
+    setKv("plan_evening_done_failed", "");
     if (clock <= addMinutes(evening!, 180)) {
       const lists = await planLists(now);
       await reportToMain(
         `It is the time they chose for their evening summary (${formatTime(now)}). Their list is below, built by code just now (what is theirs to do, with who is waiting for a reply): use it as it is, and do not call open_items, needs_reply or catch_up again. Look at tomorrow morning's calendar (agenda). Then write one short message, four lines at the most: what still needs them from today (a reply someone is waiting for, a card not yet answered, a thing they said they would do), and the first thing tomorrow. If you can see that something listed as open is plainly done, close it with settle_item, saying what you saw in "because", and leave it out; the system tells them. Leave out: what is listed as waiting on others, your own jobs or closed; anyone they said not to nudge; a to-do you have already mentioned today that they did not pick up; what is due later than tomorrow; anything you only suggested yourself. Something you were unsure of earlier stays unsure: say "may be", or check, never state it as fact. Then, if anything went out or was changed on their behalf today, one line saying what (from the record below, which is exact). If nothing needs them and nothing was done, reply with exactly NOTHING_TO_REPORT.\n\n${lists}\n\n<todays_record>\n${neutralize(activityDigest())}\n</todays_record>`,
         "[You sent them their evening wrap.]",
         true,
+        "text",
+        failed("plan_evening_done"),
       );
     }
   }
@@ -395,37 +411,58 @@ async function isMeeting(e: { title: string; place?: string; calendar: string })
   }
 }
 
+/** How long before an event a note pinned to it is brought up, when briefs before meetings are switched off. */
+const NOTE_LEAD = 30;
+const sameEvent = (note: Record<string, any>, e: { title: string; start: number }) => e.title.trim().toLowerCase() === String(note.title).trim().toLowerCase() && Math.abs(e.start - Number(note.start)) < 20 * 3600_000;
+/** What was promised for before an event, and has not been said yet. */
+const pinnedTo = (e: { title: string; start: number }) => all("SELECT * FROM event_notes WHERE said_at IS NULL ORDER BY id").filter((n) => sameEvent(n, e));
+const notesAsText = (notes: Array<Record<string, any>>) => notes.map((n) => `- ${neutralize(String(n.note))}${n.outside ? " (written down after reading something from outside)" : ""}`).join("\n");
+
 async function meetingPrep(now: number) {
-  if (!config.meetingPrepMinutes) return;
+  const lead = config.meetingPrepMinutes || NOTE_LEAD;
+  const waiting = all("SELECT * FROM event_notes WHERE said_at IS NULL AND start < ? ORDER BY start", now + (lead + 10) * MIN + AGENDA_EVERY);
+  if (!config.meetingPrepMinutes && !waiting.length) return;
   // This runs every minute, but the calendar does not change that fast: it is read once every
   // ten minutes, far enough ahead to cover the minutes until the next read.
-  if (!ahead || now - ahead.at >= AGENDA_EVERY || now < ahead.at) ahead = { at: now, items: (await readAgenda(now, now + (config.meetingPrepMinutes + 10) * MIN + AGENDA_EVERY)).items };
+  if (!ahead || now - ahead.at >= AGENDA_EVERY || now < ahead.at) ahead = { at: now, items: (await readAgenda(now, now + (lead + 10) * MIN + AGENDA_EVERY)).items };
   const { items } = ahead;
   for (const e of items) {
-    if (e.allDay || e.start < now + 5 * MIN || e.start > now + config.meetingPrepMinutes * MIN || ROUTINE.test(e.title)) continue;
+    if (e.allDay || e.start < now + 5 * MIN || e.start > now + lead * MIN) continue;
+    // Something was promised for before this one: it is said, whatever kind of entry it is and whoever is on it.
+    const notes = pinnedTo(e);
+    if (!notes.length && (!config.meetingPrepMinutes || ROUTINE.test(e.title))) continue;
     // An entry with nobody else on it, no place and no link is a note to self: there is nobody
     // to look up and nothing to prepare. Only when the calendar says so; when it does not say
     // who is on an event (the Mac's Calendar app does not here), the brief is tried as before.
-    if (e.people === 0 && e.link === false && !e.place) continue;
+    if (!notes.length && e.people === 0 && e.link === false && !e.place) continue;
     const key = `prep:${e.title}:${e.start}`;
-    if (get("SELECT 1 AS x FROM kv WHERE key = ?", key)) continue;
+    if (!notes.length && get("SELECT 1 AS x FROM kv WHERE key = ?", key)) continue;
     setKv(key, String(now));
     // Whether the calendar itself says other people are on it. The Mac's Calendar app does not say either way.
     const withPeople = typeof e.people === "number" && e.people > 0;
     // In their quiet hours nobody is briefed on a guess: only for an entry known to have other people on it.
-    if (quietNow(now) && !withPeople) {
+    if (!notes.length && quietNow(now) && !withPeople) {
       console.log("[prep] an entry in quiet hours with nobody known to be on it: no brief");
       continue;
     }
     // Otherwise a small model says first whether this is a meeting at all, so the assistant is not woken for a swim session or a note to self.
-    if (!withPeople && !(await isMeeting(e))) continue;
+    if (!notes.length && !withPeople && !(await isMeeting(e))) continue;
+    for (const n of notes) run("UPDATE event_notes SET said_at = ? WHERE id = ?", now, n.id);
     await reportToMain(
-      `<upcoming_event starts="${formatTime(e.start)}" calendar="${neutralize(e.calendar)}">\n${neutralize(e.title)}${e.place ? `\nWhere: ${neutralize(e.place)}` : ""}\n</upcoming_event>\nThis is on their calendar in about ${Math.round((e.start - now) / MIN)} minutes. If it is something to prepare for (a call or meeting with someone), look up who it is with and their last exchanges with that person (search_everything covers mail, texts and chats in one go; a look-up that would need their approval is not available in a brief, so do not try others in its place), and send a brief of at most four short lines: who, where things stood, what is unresolved, and anything they said they would do. If it needs no preparation, or you find nothing useful to add, reply with exactly NOTHING_TO_REPORT.`,
+      `<upcoming_event starts="${formatTime(e.start)}" calendar="${neutralize(e.calendar)}">\n${neutralize(e.title)}${e.place ? `\nWhere: ${neutralize(e.place)}` : ""}\n</upcoming_event>${notes.length ? `\n<you_promised_to_bring_up>\n${notesAsText(notes)}\n</you_promised_to_bring_up>\nThey were told this would come up before this event. Say it, in full, whatever else you find; a brief is owed here and may not be left out.` : ""}\nThis is on their calendar in about ${Math.round((e.start - now) / MIN)} minutes. If it is something to prepare for (a call or meeting with someone), look up who it is with and their last exchanges with that person (search_everything covers mail, texts and chats in one go; a look-up that would need their approval is not available in a brief, so do not try others in its place), and send a brief of at most four short lines: who, where things stood, what is unresolved, and anything they said they would do. If it needs no preparation, or you find nothing useful to add, reply with exactly NOTHING_TO_REPORT.`,
       "[You sent them a brief before a calendar event.]",
       true,
       "text",
+      // The brief could not be written: what was promised is said as it stands.
+      () => void (notes.length && notify(`Before "${e.title}" (${formatTime(e.start)}):\n${notes.map((n) => String(n.note)).join("\n")}`)),
     );
   }
+  // The event has been moved, renamed or taken off, and its time has come: the note is still said, as it stands.
+  for (const n of waiting.filter((n) => Number(n.start) <= now + lead * MIN && !items.some((e) => !e.allDay && sameEvent(n, e) && e.start >= now + 5 * MIN)))
+    if (get("SELECT 1 FROM event_notes WHERE id = ? AND said_at IS NULL", n.id)) {
+      run("UPDATE event_notes SET said_at = ? WHERE id = ?", now, n.id);
+      await notify(`You wanted this before "${n.title}" (${formatTime(Number(n.start))}), which I can't find on your calendar at that time any more:\n${n.note}`);
+    }
   // Old markers are no use to anyone.
   run("DELETE FROM kv WHERE key LIKE 'prep:%' AND CAST(value AS INTEGER) < ?", now - 3 * 24 * 3600_000);
 }
@@ -540,6 +577,36 @@ function alertRoom(): void {
 }
 
 export const proactiveTools: ToolDef[] = [
+  {
+    name: "event_note",
+    description:
+      "Pin something to an event on their calendar, to be brought up shortly before it starts: a detail they want to hand, a question to ask, what to bring. This is the only way to be sure something comes up before a meeting or an appointment, so never say it will be \"in your brief\" or that you will mention it beforehand without calling this. The event is named as the agenda shows it, with its start time; look at the agenda first. It needs no approval.",
+    risk: "safe",
+    describe: (i) => `Bring up before "${i.event}": ${i.note}`,
+    input_schema: {
+      type: "object",
+      properties: { event: { type: "string", description: "The event's title, as the agenda shows it." }, start: { type: "string", description: "When it starts, ISO 8601 with a UTC offset." }, note: { type: "string", description: "What to bring up, so that it stands on its own." } },
+      required: ["event", "start", "note"],
+    },
+    async run(input, ctx) {
+      const read = Boolean(ctx.tainted || ctx.afterOutside);
+      const note = read ? plainWords(String(input.note ?? ""), 600) : String(input.note ?? "").trim().slice(0, 600);
+      const start = Date.parse(String(input.start ?? ""));
+      if (!note) throw new ToolError('"note" is required.');
+      if (Number.isNaN(start)) throw new ToolError('"start" must be an ISO 8601 time.');
+      const { items } = await readAgenda(start - 12 * 3600_000, start + 12 * 3600_000);
+      const want = String(input.event ?? "").trim().toLowerCase();
+      const hits = items.filter((e) => e.title.trim().toLowerCase() === want);
+      const near = (hits.length ? hits : items.filter((e) => want && e.title.toLowerCase().includes(want))).sort((a, b) => Math.abs(a.start - start) - Math.abs(b.start - start));
+      const e = near[0];
+      if (!e) throw new ToolError(`There is no event called "${String(input.event ?? "").slice(0, 80)}" around then. Look at the agenda, and use its title and time as they stand there. Nothing was pinned, so do not say it will come up.`);
+      if (e.allDay) throw new ToolError("That is an all-day entry, which has no time to come before. Set a reminder (remind_me) for the time it is wanted instead. Nothing was pinned.");
+      if (e.start < Date.now() + 5 * MIN) throw new ToolError("That has started, or is about to: say it now instead. Nothing was pinned.");
+      run("INSERT INTO event_notes (title, start, note, outside, created_at) VALUES (?, ?, ?, ?, ?)", e.title, e.start, note, read ? 1 : 0, Date.now());
+      ahead = undefined;
+      return `Pinned to "${neutralize(e.title)}", ${formatTime(e.start)}. It will be brought up about ${config.meetingPrepMinutes || NOTE_LEAD} minutes before.`;
+    },
+  },
   {
     name: "alert_when",
     description:

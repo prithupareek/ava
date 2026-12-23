@@ -390,12 +390,16 @@ for (const sql of [
   "CREATE TABLE IF NOT EXISTS project_ideas (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, goal TEXT NOT NULL DEFAULT '', item_id INTEGER, at INTEGER NOT NULL, answered INTEGER NOT NULL DEFAULT 0)",
   // Whether a message seems to need an answer, as judged once for the newest message in a conversation. by_owner: they said so.
   "CREATE TABLE IF NOT EXISTS reply_judged (key TEXT PRIMARY KEY, at INTEGER NOT NULL, need INTEGER NOT NULL, by_owner INTEGER NOT NULL DEFAULT 0)",
+  // What was promised to be brought up before an event on the calendar.
+  "CREATE TABLE IF NOT EXISTS event_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, start INTEGER NOT NULL, note TEXT NOT NULL, outside INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, said_at INTEGER)",
   // In a sentence or two, what the newest message in a conversation says and wants. Made once for each new message, shown on the board.
   "CREATE TABLE IF NOT EXISTS reply_gist (key TEXT PRIMARY KEY, at INTEGER NOT NULL, text TEXT NOT NULL)",
   // The owner's devices that asked to be rung (see push.ts).
   "CREATE TABLE IF NOT EXISTS push_devices (endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, at INTEGER NOT NULL)",
   // The chat as it was shown, so it can be shown somewhere other than Telegram (see chat.ts). Nothing the assistant reads.
   "CREATE TABLE IF NOT EXISTS chat_log (id INTEGER PRIMARY KEY AUTOINCREMENT, tg INTEGER NOT NULL, mine INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', marks TEXT, buttons TEXT, file_id TEXT, file_name TEXT, file_mime TEXT, seconds INTEGER, reply_to INTEGER, silent INTEGER NOT NULL DEFAULT 0, reaction TEXT NOT NULL DEFAULT '', via TEXT NOT NULL DEFAULT 'telegram', at INTEGER NOT NULL, edited INTEGER NOT NULL DEFAULT 0, rev INTEGER NOT NULL)",
+  // An approval card's parts, so it can be laid out and not only printed (see chat.ts).
+  "ALTER TABLE chat_log ADD COLUMN card TEXT",
   "CREATE INDEX IF NOT EXISTS chat_log_tg ON chat_log (tg)",
   "CREATE INDEX IF NOT EXISTS chat_log_rev ON chat_log (rev)",
   // A reply being written on the board, one for each conversation, kept until it is sent or thrown away.

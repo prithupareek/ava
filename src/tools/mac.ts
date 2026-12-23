@@ -1,12 +1,14 @@
 import { isLeftOut, leftOut } from "../calendars";
 import { notify } from "../notify";
 import { execFile } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import os from "node:os";
 import path from "node:path";
 import { config, formatTime, today } from "../config";
-import { ToolDef, ToolError, ToolOutput, requireString } from "./types";
+import { READ_ALOUD, SPOKEN_PEOPLE } from "../text";
+import { ToolDef, ToolError, ToolOutput, neutralize, requireString } from "./types";
 
 /**
  * The owner's own Mac apps: Contacts, Messages (iMessage and SMS) and Calendar (every account
@@ -469,10 +471,12 @@ function chatClause(handles: string[]): { sql: string; params: string[] } {
 const unique = <T,>(list: T[]) => [...new Set(list)];
 /** The people in a group text, by the names in Contacts (a number where there is none), each once. */
 const memberNames = (handles: string[]) => unique(handles.map((h) => whois(h) ?? h));
+/** A group's own name as it is shown: anyone in the group can set it, so it is one short plain line. */
+const plainTitle = (t: string) => neutralize(t).replace(/["\u201c\u201d\s]+/g, " ").trim().slice(0, 60);
 const listed = (names: string[], most = 12) => (names.length > most ? [...names.slice(0, most), `${names.length - most} more`] : names).join(", ");
 /** What a group text is called: its own name, or who is in it. */
 function groupLabel(title: string, handles: string[]): string {
-  if (title.trim()) return title.trim();
+  if (plainTitle(title)) return plainTitle(title);
   const names = memberNames(handles);
   return names.length ? `group with ${listed(names, 6)}` : "group chat";
 }
@@ -486,12 +490,15 @@ export interface GroupText {
   members: string[];
   /** Every copy of the conversation in the database (one group can be kept once as iMessage and once as SMS). */
   ids: number[];
+  /** A fingerprint of who is in it. */
+  who: string;
 }
 
 /**
- * The one group text a name or a list of people means. A group's own name is tried first, then
- * the people: every one of them has to be in it, and a group of exactly those people wins over a
- * larger one. Two different groups that both fit are never guessed between.
+ * The one group text a name or a list of people means: the group called that, or the group of
+ * exactly those people and nobody else. Anyone in a group can rename it, so when the words are
+ * one group's name and also the people of another, neither is taken. A larger group that has
+ * those people in it is never taken for them; it is offered, to be asked about.
  */
 export function groupFor(spec: string): GroupText {
   const want = spec.trim().toLowerCase();
@@ -506,7 +513,7 @@ export function groupFor(spec: string): GroupText {
     stmt.setReadBigInts(true);
     all = (stmt.all() as any[])
       .filter((r) => r.last !== null && r.guid)
-      .map((r) => ({ id: Number(r.id), guid: String(r.guid), title: String(r.title ?? "").trim(), handles: String(r.handles ?? "").split("\n").filter(Boolean), last: fromAppleNs(r.last) }))
+      .map((r) => ({ id: Number(r.id), guid: String(r.guid), title: plainTitle(String(r.title ?? "")), handles: String(r.handles ?? "").split("\n").filter(Boolean), last: fromAppleNs(r.last) }))
       .sort((a, b) => b.last - a.last);
   } catch (e) {
     if (e instanceof ToolError) throw e;
@@ -514,11 +521,14 @@ export function groupFor(spec: string): GroupText {
   } finally {
     db.close();
   }
+  // One group kept twice (as iMessage and as SMS) is one group: the copy last written in is the one to use.
+  const same = (g: (typeof all)[number]) => `${g.title.toLowerCase()}|${unique(g.handles.map(handleKey)).sort().join(",")}`;
+  const each = (groups: typeof all) => unique(groups.map(same)).slice(0, 6).map((k) => groups.find((g) => same(g) === k)!).map((g) => `${g.title ? `"${g.title}" (${listed(memberNames(g.handles), 8)})` : listed(memberNames(g.handles), 8)}, last active ${formatTime(g.last)}`).join("\n- ");
   // The id Messages knows it by means that one and no other.
   let hits = all.filter((g) => g.guid.toLowerCase() === want);
-  if (!hits.length) hits = all.filter((g) => g.title.toLowerCase() === want);
-  if (!hits.length) hits = all.filter((g) => g.title && g.title.toLowerCase().includes(want));
   if (!hits.length) {
+    let named = all.filter((g) => g.title.toLowerCase() === want);
+    if (!named.length) named = all.filter((g) => g.title && g.title.toLowerCase().includes(want));
     const people = spec.split(/\s*(?:,|;|&|\band\b)\s*/i).map((n) => n.trim()).filter(Boolean).map((n) => {
       try {
         return handlesFor(n).handles.map(handleKey).filter(Boolean);
@@ -526,24 +536,26 @@ export function groupFor(spec: string): GroupText {
         return undefined;
       }
     });
-    if (people.length && people.every((k) => k?.length)) {
-      const keysOf = (g: (typeof all)[number]) => g.handles.map(handleKey);
-      const withAll = all.filter((g) => people.every((keys) => keysOf(g).some((k) => keys!.includes(k))));
-      // Nobody in it but the people named: every handle in the chat is one of theirs.
-      const only = withAll.filter((g) => keysOf(g).every((k) => people.some((keys) => keys!.includes(k))));
-      hits = only.length ? only : withAll;
-    }
+    const keysOf = (g: (typeof all)[number]) => g.handles.map(handleKey);
+    const withAll = people.length && people.every((k) => k?.length) ? all.filter((g) => people.every((keys) => keysOf(g).some((k) => keys!.includes(k)))) : [];
+    // Nobody in it but the people named: every handle in the chat is one of theirs.
+    const only = withAll.filter((g) => keysOf(g).every((k) => people.some((keys) => keys!.includes(k))));
+    const other = [...only, ...(only.length ? [] : withAll)].filter((g) => named.length && !named.some((n) => same(n) === same(g)));
+    if (named.length && other.length) throw new ToolError(`"${spec}" is the name of one group text and also the people of another:\n- ${each([...named, ...other])}\nA group's name can be changed by anyone in it, so neither was taken. Ask which one they mean, then name it by everyone in it.`);
+    hits = named.length ? named : only;
+    if (!hits.length && withAll.length) throw new ToolError(`${unique(withAll.map(same)).length > 1 ? `More than one group text matches "${spec}"` : `No group text has exactly "${spec}" in it, but one has them and others`}:\n- ${each(withAll)}\nAsk which one, then name it by everyone in it.`);
   }
   if (!hits.length) throw new ToolError(`No group text matches "${spec}". Give the group's name, or the names of everyone in it separated by commas. texts_recent with no "with" shows recent conversations, groups included, by what they are called.`);
-  // One group kept twice (as iMessage and as SMS) is one group: the copy last written in is the one to use.
-  const same = (g: (typeof all)[number]) => `${g.title.toLowerCase()}|${unique(g.handles.map(handleKey)).sort().join(",")}`;
-  const kinds = unique(hits.map(same));
-  if (kinds.length > 1) {
-    const each = kinds.slice(0, 6).map((k) => hits.find((g) => same(g) === k)!).map((g) => `${g.title ? `"${g.title}" (${listed(memberNames(g.handles), 8)})` : listed(memberNames(g.handles), 8)}, last active ${formatTime(g.last)}`);
-    throw new ToolError(`More than one group text matches "${spec}":\n- ${each.join("\n- ")}\nAsk which one, then name it by everyone in it.`);
-  }
+  if (unique(hits.map(same)).length > 1) throw new ToolError(`More than one group text matches "${spec}":\n- ${each(hits)}\nAsk which one, then name it by everyone in it.`);
   const top = hits[0];
-  return { guid: top.guid, title: top.title, label: groupLabel(top.title, top.handles), members: memberNames(top.handles), ids: hits.map((g) => g.id) };
+  return { guid: top.guid, title: top.title, label: groupLabel(top.title, top.handles), members: memberNames(top.handles), ids: hits.map((g) => g.id), who: crypto.createHash("sha256").update(unique(top.handles.map(handleKey)).sort().join(",")).digest("hex").slice(0, 16) };
+}
+/** The very group a send was asked about, if the same people are still in it. */
+function pinnedGroup(pin: string): GroupText {
+  const at = pin.lastIndexOf("#");
+  const g = groupFor(pin.slice(0, at));
+  if (g.who !== pin.slice(at + 1)) throw new ToolError("NOT SENT: who is in that group has changed since this was asked about, so the answer no longer covers it. Say who is in it now, and ask again.");
+  return g;
 }
 
 // ---- pictures sent in texts ------------------------------------------------------------
@@ -895,11 +907,29 @@ export const macTools: ToolDef[] = [
     // Only a plain `to` that is their own number, with no group beside it, is that note; anything else reaches other people and asks.
     risk: (i) => (typeof i?.to === "string" && (i.group === undefined || i.group === null || i.group === "") && isOwner(i.to) ? "safe" : "redline"),
     available: () => on("messages"),
+    // Which conversation a group means is settled before the card: a new name given to a group, or somebody added to it, while the card waits cannot move or widen the message.
+    pin: (i) => {
+      const { group_id: _, ...rest } = i ?? {};
+      if (typeof rest.group !== "string" || !rest.group.trim() || (typeof rest.to === "string" && rest.to.trim())) return rest;
+      const g = groupFor(rest.group);
+      return { ...rest, group_id: `${g.guid}#${g.who}` };
+    },
+    // On a call, a small group whose every member is said by name. Never one with a bare number in it: nobody can tell who that is by ear.
+    spoken: (i) => {
+      if (typeof i?.group_id !== "string") return undefined;
+      const g = pinnedGroup(i.group_id);
+      const text = String(i.text ?? "").replace(/\s+/g, " ").trim();
+      if (g.members.length > SPOKEN_PEOPLE || g.members.some((m) => !/\p{L}/u.test(m) || m.includes("@")) || text.length > READ_ALOUD) return undefined;
+      const names = g.members.length > 1 ? `${g.members.slice(0, -1).join(", ")} and ${g.members.at(-1)}` : g.members[0];
+      return `Send a text to the group ${g.title ? `called ${g.title}, which is ` : "with "}${names}. Everyone in it sees it. It says: ${text}`;
+    },
     describe: (i) => {
       if (typeof i.group === "string" && i.group.trim()) {
         // Who is in it is read from Messages and Contacts by code: the card never takes the group's make-up from the assistant.
-        const g = groupFor(i.group);
-        return `Text the group ${g.title ? `"${g.title}" (${listed(g.members)})` : `with ${listed(g.members)}`}: everyone in it sees it.\n\n${i.text}`;
+        const g = i.group_id ? pinnedGroup(i.group_id) : groupFor(i.group);
+        const text = `Text the group ${g.title ? `"${g.title}" (${listed(g.members)})` : `with ${listed(g.members)}`}: everyone in it sees it.\n\n${i.text}`;
+        // A long list is cut on the card, and whole underneath it.
+        return g.members.length > 12 ? { text, details: `Everyone in it (${g.members.length}): ${g.members.join(", ")}` } : text;
       }
       const person = handlesFor(String(i.to ?? ""));
       return `Text ${person.name}${person.handles[0] && person.handles[0] !== person.name ? ` at ${person.handles[0]}` : ""}:\n\n${i.text}`;
@@ -922,7 +952,7 @@ export const macTools: ToolDef[] = [
       if (toGroup && toOne) throw new ToolError("Give `to` for one person or `group` for a group text, not both: they are different conversations.");
       if (!toGroup && !toOne) throw new ToolError("Say who the text goes to: `to` for one person, or `group` for a group text.");
       if (toGroup) {
-        const g = groupFor(toGroup);
+        const g = typeof input.group_id === "string" ? pinnedGroup(input.group_id) : groupFor(toGroup);
         // The conversation is addressed by the id Messages keeps for it, handed over as an argument like the words.
         await sendScript(["-e", "on run argv", "-e", 'tell application "Messages"', "-e", "send (item 2 of argv) to chat id (item 1 of argv)", "-e", "end tell", "-e", "end run", "--", g.guid, text]);
         return `Sent to the group ${g.title ? `"${g.title}" ` : ""}(${listed(g.members)}).`;

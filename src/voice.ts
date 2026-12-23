@@ -219,8 +219,8 @@ export function spokenAnswer(text: string, strict = false): boolean | undefined 
   const n = t ? t.split(" ").length : 0;
   if (!n || n > 12) return undefined;
   // The plain forms: nothing but yes-words and an approval, or no-words and a refusal.
-  const plainYes = /^(?:(?:yes|yeah|yep|yup|ok|okay|sure|please|great|good)\s*)*(?:approve(?:d)?(?: it| that)?|go ahead|do it|send it|confirm(?:ed)?|yes|yeah|yep|yup|ok|okay|sure)(?: please| thanks| thank you)?$/.test(t);
-  const plainNo = /^(?:(?:no|nope|nah)\s*)*(?:decline(?:d)?(?: it| that)?|deny(?: it| that)?|cancel(?: it| that)?|don't(?: do it| send it)?|do not|no|nope|nah)(?: thanks| thank you)?$/.test(t);
+  const plainYes = /^(?:(?:yes|yeah|yep|yup|ok|okay|sure|please|great|good)\s*)*(?:approve(?:d)?(?: it| that)?|go ahead|(?:let's |just |go ahead and |please )?(?:do|send) (?:it|that|this)|confirm(?:ed)?|yes|yeah|yep|yup|ok|okay|sure)(?: please| thanks| thank you)?$/.test(t);
+  const plainNo = /^(?:(?:no|nope|nah)\s*)*(?:decline(?:d)?(?: it| that)?|deny(?: it| that)?|cancel(?: it| that)?|(?:don't|do not|let's not)(?: (?:do|send) (?:it|that|this))?|no|nope|nah)(?: thanks| thank you)?$/.test(t);
   if (plainYes !== plainNo) return plainYes;
   if (strict) return undefined;
   // A longer remark counts only when it carries an explicit approval or refusal, and nothing
@@ -228,7 +228,7 @@ export function spokenAnswer(text: string, strict = false): boolean | undefined 
   // else ("yeah, Thursday at six works") is not an answer.
   if (/\b(before|wait|hold on|hang on|first|but|what|which|why|who|where|when|how|read|can you|could you|would you|change|instead|actually|not yet|not sure|don't know|maybe|or|okay to|ok to|is it|are you|should i)\b/.test(t)) return undefined;
   if (/\b(don't|do not|never mind|nevermind|decline|declined|deny|denied|cancel it|cancel that)\b/.test(t)) return false;
-  return /\b(approve|approved|go ahead|send it|do it|confirm|confirmed|go for it|you're good|good to (?:go|send|delete)|that's fine|that is fine)\b/.test(t) ? true : undefined;
+  return /\b(approve|approved|go ahead|send it|send (?:that|this)(?! to\b)|do it|confirm|confirmed|go for it|you're good|good to (?:go|send|delete)|that's fine|that is fine)\b/.test(t) ? true : undefined;
 }
 
 /** "Hold on a second": nothing to answer, just wait. */
