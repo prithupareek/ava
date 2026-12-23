@@ -178,7 +178,11 @@ export function mailThread(text: string, own: string[] = config.ownerEmails, fet
     // The name is the sender's own claim, so the address is always beside it. An answer that goes somewhere other than the sender is only its address.
     to: addresses(from).includes(address) && !name.includes("@") ? `${name}, ${address}` : address,
     address, others, subject: String(last.subject ?? header(last, "subject")).trim(),
-    messages: sorted.slice(-12).map((m) => ({ who: nameIn(String(m.sender ?? m.from)), at: time(m), mine: mine(m), text: withoutQuoted(String(m.messageText ?? m.preview?.body ?? "")).slice(0, 6000), ...mailBody(m, pictures, fetchFile, heard) })),
+    messages: sorted.slice(-12).map((m) => {
+      const body = mailBody(m, pictures, fetchFile, heard);
+      // A mail can come only formatted, with no plain words of its own: then they are taken from what it shows.
+      return { who: nameIn(String(m.sender ?? m.from)), at: time(m), mine: mine(m), text: (withoutQuoted(String(m.messageText || m.preview?.body || "")).trim() || words(body.rich ?? []).trim()).slice(0, 6000), ...body };
+    }),
   };
 }
 

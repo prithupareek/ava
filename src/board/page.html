@@ -6,12 +6,12 @@
 <meta name="referrer" content="no-referrer">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Tasks">
+<meta name="apple-mobile-web-app-title" content="__NAME__">
 <meta name="theme-color" content="#eeeeeb">
-<link rel="apple-touch-icon" href="/icon.png">
-<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png?a">
+<link rel="icon" href="/icon-192.png">
 <link rel="manifest" href="/manifest.json">
-<title>Tasks</title>
+<title>__NAME__</title>
 <style>
 /* One dark readout, then plain lists. Everything sits on a 4px grid with one card padding (16) and one gap (12).
    One type family. Orange means now: today, what is late, a draft to read, where you are, and the one button
@@ -32,8 +32,15 @@ button{background:none;border:0;padding:0;cursor:pointer;text-align:left;touch-a
 h1,h2,p,ul{margin:0;padding:0;font-weight:inherit;font-size:inherit}ul{list-style:none}
 svg{width:1em;height:1em;display:block;flex:none}
 /* Nothing shows through behind the clock when the page is opened from the home screen. */
-body::before{content:"";position:fixed;z-index:4;top:0;left:0;right:0;height:var(--top);background:var(--bg)}
-.wrap{max-width:36rem;margin:0 auto;padding:calc(12px + var(--top)) var(--rt) calc(92px + var(--bot)) var(--l)}
+/* The app is a frame that is always exactly what can be seen: a header, a middle that scrolls, and the tabs. The page
+   itself never scrolls, so nothing is lost behind the clock, and a keyboard only makes the frame shorter (see lift). */
+html,body{height:100%;overflow:hidden;overscroll-behavior:none}
+#app{position:fixed;left:0;right:0;top:var(--y,0px);height:100vh;height:var(--h,100dvh);display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
+#view{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+#bar{display:flex;align-items:center;gap:16px;flex:none;padding:calc(6px + var(--top)) var(--rt) 6px var(--l);height:calc(52px + var(--top));border-bottom:1px solid transparent}
+#bar.on{border-color:#dcdcd7}#bar h1{flex:1;min-width:0;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.005em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#bar .btn.p{background:var(--lit);color:var(--ink);padding:8px 14px}#bar .bk{font-size:22px;padding:9px 10px 9px 0;margin:0 -14px 0 -5px}#bar .ib{font-size:21px;padding:9px;margin:-4px -9px -4px -6px}
+.wrap{max-width:36rem;margin:0 auto;padding:4px var(--rt) 24px var(--l)}.wrap>main>:first-child{margin-top:0}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .banner{background:var(--ink);color:#fff;border-radius:var(--r);padding:12px 16px;margin-bottom:12px;display:flex;justify-content:space-between;gap:16px}.banner button{font-weight:600;color:#ffb59c}
 /* the readout */
@@ -48,7 +55,7 @@ body::before{content:"";position:fixed;z-index:4;top:0;left:0;right:0;height:var
 .grid i{display:block;height:7px;border-radius:2px;background:#31312f}.grid .on{background:#f4f4f1}.grid .hot{background:var(--lit)}
 .grid span{margin-top:5px;font-variant-numeric:tabular-nums}.grid .t span{color:var(--lit);font-weight:600}.grid .t .on{background:var(--lit)}
 /* page titles without a readout */
-.title{padding:8px 0 4px}.title h1{font-size:28px;line-height:32px;font-weight:600;letter-spacing:-.01em;text-wrap:balance}.title p{color:var(--mid);margin-top:4px}
+.lead{color:var(--mid);padding:0 0 12px;text-wrap:pretty}
 .hrow{display:flex;justify-content:space-between;align-items:baseline;gap:16px}
 /* cards */
 .card{background:var(--card);border-radius:var(--r);margin-top:12px;overflow:hidden}
@@ -94,7 +101,6 @@ body::before{content:"";position:fixed;z-index:4;top:0;left:0;right:0;height:var
 .prow h2{font-size:20px;line-height:24px;font-weight:600}.prow .n{color:var(--mid);font-size:15px;line-height:24px}
 .prow p{grid-column:1/-1;font-weight:400;color:var(--mid);margin-top:2px;text-wrap:pretty}.prow .nx{grid-column:1/-1;display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--rule);margin-top:12px;padding-top:11px}.prow .nx span:last-child{font-size:15px;white-space:nowrap}.prow .nx span:first-child{text-wrap:balance}.g{color:#747570;font-weight:400}
 .idea{padding:14px 16px}.idea div{display:flex;gap:20px;margin-top:6px}.idea p{font-weight:400;color:var(--mid)}
-.back{color:var(--mid);display:block;padding:8px 0}
 .sub{display:grid;grid-template-columns:64px minmax(0,1fr);margin-top:8px}.sub span{color:var(--mid)}
 .pad{padding:0 16px 14px}
 .notes{width:100%;border:0;background:none;resize:none;display:block;padding:0;overflow:hidden;font-weight:400}.notes:focus{outline:0}
@@ -102,20 +108,17 @@ body::before{content:"";position:fixed;z-index:4;top:0;left:0;right:0;height:var
 .pl{padding:11px 16px;display:grid;gap:8px}.pl+.pl{border-top:1px solid var(--rule)}.pl small{display:block;color:var(--mid);font-size:14px;line-height:18px;font-weight:400}.pl .in{display:flex;gap:8px}
 .sp{display:flex;justify-content:space-between;gap:16px;align-items:baseline}.sp>div{min-width:0;overflow-wrap:anywhere}
 /* bar */
-.dock{position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--card);border-top:1px solid #dcdcd7;padding:8px var(--rt) calc(8px + var(--bot)) var(--l)}
-.dock div{max-width:34rem;margin:0 auto;display:flex;align-items:center;gap:8px}
-.tab{padding:9px 10px;color:var(--mid)}.tab:first-child{margin-left:-10px}.tab{position:relative}.tab[aria-current=page]{color:var(--ink);font-weight:600}.tab[aria-current=page]::after{content:"";position:absolute;left:10px;right:10px;bottom:3px;height:2px;border-radius:1px;background:var(--lit)}.tab u{text-decoration:none;color:var(--late);font-weight:600;margin-left:5px}
-.plus{margin-left:auto}
+.dock{flex:none;background:var(--card);border-top:1px solid #dcdcd7;padding:4px var(--rt) calc(4px + max(0px,var(--bot) - 10px)) var(--l)}.kb .dock{display:none}
+.dock div{max-width:34rem;margin:0 auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.tab{padding:11px 0;text-align:center;color:var(--mid)}.tab span{position:relative;padding:3px 0}.tab[aria-current=page]{color:var(--ink);font-weight:600}.tab[aria-current=page] span::after{content:"";position:absolute;left:0;right:0;bottom:-3px;height:2px;border-radius:1px;background:var(--lit)}.tab u{text-decoration:none;color:var(--late);font-weight:600;margin-left:5px}
 .btn{padding:9px 0;white-space:nowrap}
-.btn.p,.plus{background:var(--ink);color:#fff;font-weight:600;border-radius:8px;padding:9px 16px}.btn.p:hover{text-decoration:none}.btn:disabled{opacity:.4}
-.plus,.ft .btn.p,.hd .btn.p{background:var(--lit);color:var(--ink)}
+.btn.p{background:var(--ink);color:#fff;font-weight:600;border-radius:8px;padding:9px 16px}.btn.p:hover{text-decoration:none}.btn:disabled{opacity:.4}
+.ft .btn.p,.hd .btn.p{background:var(--lit);color:var(--ink)}
 .go{width:100%;text-align:center;padding:12px!important}
 /* the chat */
-.wrap.talk{padding-bottom:calc(var(--talk,56px) + 69px + var(--bot))}.kb .wrap.talk{padding-bottom:calc(var(--talk,56px) + var(--kb) + 12px)}
-/* In the chat the orange is for what is sent and what is asked: adding a task steps back. */
-.talking .plus{background:none;padding-inline:0}
-.chead{display:flex;align-items:center;gap:16px;padding:8px 0 4px}.chead h1{font-size:28px;line-height:32px;font-weight:600;letter-spacing:-.01em;flex:1}
-.feed{display:flex;flex-direction:column;gap:3px;min-height:40vh;justify-content:flex-end}
+.wrap.talk{min-height:100%;display:flex;flex-direction:column;justify-content:flex-end;padding-bottom:10px}
+.find{padding-bottom:12px}
+.feed{display:flex;flex-direction:column;gap:3px}
 .dayl{align-self:center;color:var(--mid);font-size:14px;line-height:18px;padding:18px 0 8px}
 .m{max-width:86%;align-self:flex-start;display:grid;justify-items:start;min-width:0}.m.me{align-self:flex-end;justify-items:end}.m.gap{margin-top:10px}
 .bub{background:var(--card);border-radius:14px;padding:9px 13px;min-width:0;max-width:100%;text-align:left}.me .bub{background:var(--ink);color:#fff}
@@ -128,19 +131,18 @@ body::before{content:"";position:fixed;z-index:4;top:0;left:0;right:0;height:var
 .play{display:flex;align-items:center;gap:10px;font-weight:500}.play svg{font-size:18px}
 .tools{display:flex;gap:18px;padding:6px 4px 4px;color:var(--mid)}.tools button{padding:4px 0}
 .dots{align-self:flex-start;background:var(--card);border-radius:14px;padding:13px 14px;display:flex;gap:5px;margin-top:10px}.dots i{width:7px;height:7px;border-radius:50%;background:var(--lit);animation:dot 1.1s infinite}.dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}@keyframes dot{0%,60%,100%{opacity:.25}30%{opacity:1}}
-.talkbox{position:fixed;left:0;right:0;bottom:calc(57px + var(--bot));z-index:5;background:var(--bg);padding:8px var(--rt) 8px var(--l)}.talkbox>div{max-width:34rem;margin:0 auto}.kb .talkbox{bottom:var(--kb)}.kb .dock{visibility:hidden}
+.talkbox{flex:none;background:var(--bg);padding:6px var(--rt) 8px var(--l)}.talkbox>div{max-width:34rem;margin:0 auto}
 .line{display:flex;align-items:flex-end;gap:8px}.line textarea{flex:1;min-width:0;border:1px solid #cfd0cb;border-radius:20px;background:#fff;padding:8px 14px;resize:none;max-height:132px;min-height:40px;font-weight:400;display:block;-webkit-appearance:none;appearance:none}.line textarea:focus{outline:0;border-color:var(--ink)}
 .rnd{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-size:20px;flex:none;background:var(--card)}.rnd.p{background:var(--lit);color:var(--ink)}
 .menu{background:var(--card);border-radius:var(--r);margin-bottom:8px;max-height:46vh;overflow:auto}.menu button{display:flex;gap:10px;width:100%;padding:11px 16px;align-items:baseline}.menu button+button{border-top:1px solid var(--rule)}.menu small{color:var(--mid);font-size:14px;font-weight:400}
 .att{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:var(--r);padding:8px 12px;margin-bottom:8px}.att img{width:44px;height:44px;object-fit:cover;border-radius:6px}.att span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rec{display:flex;align-items:center;gap:14px;min-height:40px}.rec b{font-variant-numeric:tabular-nums;font-weight:600}.rec i{width:10px;height:10px;border-radius:50%;background:var(--lit);animation:dot 1.1s infinite}.rec .gap{flex:1}
-@media (min-width:64rem){.talking .dock{position:sticky;top:0;background:var(--bg);z-index:5;padding-top:12px;margin-top:-12px}.wrap.talk{padding-bottom:calc(var(--talk,56px) + 12px)!important}.talkbox{bottom:0;padding-bottom:20px}.wrap.talk{padding-top:12px}}
 @media (prefers-reduced-motion:reduce){.dots i,.rec i{animation:none}}
 /* sheets */
-.shade{position:fixed;inset:0;background:rgba(23,23,22,.42);z-index:9}
-.sheet{position:fixed;z-index:10;left:0;right:0;bottom:0;max-height:calc(100vh - 56px - var(--top));max-height:calc(100dvh - 12px - max(44px,var(--top)));background:#fff;border-radius:16px 16px 0 0;display:flex;flex-direction:column;overflow:hidden}
+.shade{position:absolute;inset:0;background:rgba(23,23,22,.42);z-index:9}
+.sheet{position:absolute;z-index:10;left:0;right:0;bottom:0;max-height:calc(100% - 12px - max(20px,var(--top)));background:#fff;border-radius:16px 16px 0 0;display:flex;flex-direction:column;overflow:hidden}
 /* A sheet for typing fills the screen and keeps its buttons at the top, where the keyboard never covers them. */
-.sheet.tall{top:calc(12px + max(20px,var(--top)));max-height:none}
+.sheet.tall{top:calc(8px + max(12px,var(--top)));max-height:none}
 .sheet.in{animation:up .18s ease-out}@keyframes up{from{transform:translateY(20px)}}
 .sheet:focus{outline:0}
 .sc{overflow-y:auto;overscroll-behavior:contain;padding:20px var(--rt) 20px var(--l);display:grid;gap:20px;min-width:0;align-content:start}.sc>*{min-width:0}
@@ -179,29 +181,35 @@ textarea.f{min-height:72px;resize:none;display:block}::placeholder{color:#71726d
 .facts .v.w{overflow-wrap:anywhere}.copy span:first-child{min-width:0;overflow-wrap:anywhere;font-weight:400}.copy i{font-style:normal;font-weight:600;flex:none}
 .pr time.up{color:var(--late);font-weight:600}
 .row{display:flex;flex-wrap:wrap;gap:0 24px}
-.toast{position:fixed;z-index:12;left:50%;transform:translateX(-50%);bottom:calc(68px + var(--bot));background:var(--ink);color:#fff;border-radius:10px;padding:11px 16px;display:flex;gap:20px;width:max-content;max-width:calc(100% - 32px)}.toast button{font-weight:600;color:#ffb59c;flex:none}
+.toast{position:absolute;z-index:12;left:50%;transform:translateX(-50%);bottom:calc(64px + var(--bot));background:var(--ink);color:#fff;border-radius:10px;padding:11px 16px;display:flex;gap:20px;width:max-content;max-width:calc(100% - 32px)}.toast button{font-weight:600;color:#ffb59c;flex:none}
 /* Over an open sheet it sits at the top, clear of the sheet's own buttons. */
+.talking .toast{bottom:calc(68px + var(--bot) + var(--talk,56px))}.kb.talking .toast{bottom:calc(var(--talk,56px) + 8px)}
 .open .toast{top:calc(10px + var(--top));bottom:auto;background:#fff;color:var(--ink)}.open .toast button{color:var(--late)}
 @media (min-width:64rem){
-  .wrap{padding-bottom:48px}.wrap.wide{max-width:82rem;padding-inline:32px}
-  .dock{position:static;border:0;background:none;padding:0 0 16px}.dock div{max-width:none}
+  /* On a computer the tabs and the header are one line across the top. */
+  #app{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto}#view,.talkbox{grid-column:1/-1}#bar{grid-column:2;grid-row:1;height:auto;min-height:64px;padding:16px 32px 12px;justify-content:flex-end;border:0!important}#bar h1{display:none}#bar.sub h1{display:block;font-size:18px}
+  .wrap{padding-bottom:48px}.wrap.wide{max-width:82rem;padding-inline:32px}.talkbox{padding-bottom:20px}
+  .dock{grid-column:1;grid-row:1;border:0;background:none;padding:16px 0 12px 32px}.dock div{max-width:none;display:flex;gap:28px}.toast{bottom:24px}
   .wide .read{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:0 48px}.wide .read h1{grid-column:1/-1}.wide .grid{margin-top:8px;align-content:end}.wide .grid i{height:9px}
   .wide .nudges{display:flex;gap:12px}
   .wide .lanes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0 12px;align-items:start}
   .sheet,.sheet.tall{left:auto;top:0;width:26rem;max-height:none;border-radius:0}.sheet.in{animation:side .16s ease-out}@keyframes side{from{transform:translateX(18px)}}
-  .sc{flex:1;padding:24px}.ft,.hd{padding-inline:24px}.toast{bottom:24px}
+  .sc{flex:1;padding:24px}.ft,.hd{padding-inline:24px}
 }
 @media (prefers-reduced-motion:reduce){.sheet.in{animation:none}.item{transition:none}}
 </style>
 </head>
 <body>
-<div class="wrap" id="wrap">
-  <nav class="dock" id="dock" aria-label="Pages"></nav>
+<div id="app">
+<header id="bar"></header>
+<div id="view"><div class="wrap" id="wrap">
   <div class="banner" id="banner" hidden></div>
   <main id="root"></main>
-</div>
+</div></div>
 <div class="talkbox" id="talk" hidden></div>
+<nav class="dock" id="dock" aria-label="Pages"></nav>
 <div id="over"></div><div id="say" role="status" aria-live="polite"></div>
+</div>
 <script nonce="__NONCE__">
 // Everything shown comes from /state, which the assistant's Mac builds from its records. Whatever
 // is done here is sent to /do, applied there by code, and answered with how things then stand.
@@ -211,8 +219,9 @@ textarea.f{min-height:72px;resize:none;display:block}::placeholder{color:#71726d
 var DAY = 864e5, S = null, tab = "board", proj = null, filter = null, sheet = null, quiet = false, toastT, doing = 0, stale = false;
 var LANES = [["today", "Today"], ["week", "This week"], ["soon", "Soon"], ["low", "Low / FYI"]];
 var REM = [["0", "On the day"], ["1", "The day before"], ["3", "3 days before"], ["7", "A week before"], ["", "No reminder"]];
-var ICON = { check: "M5 12.5 10 17.5 19.5 7", x: "M6 6l12 12M18 6 6 18", plus: "M12 5v14M5 12h14", up: "M12 19V5M6 11l6-6 6 6", mic: "M12 15a3.5 3.5 0 0 0 3.5-3.5v-4a3.5 3.5 0 0 0-7 0v4A3.5 3.5 0 0 0 12 15zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3", find: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 20 20", play: "M8 5.5v13l10.5-6.5z", stop: "M7 7h10v10H7z" };
-var $ = function (i) { return document.getElementById(i); };
+var ICON = { check: "M5 12.5 10 17.5 19.5 7", x: "M6 6l12 12M18 6 6 18", plus: "M12 5v14M5 12h14", up: "M12 19V5M6 11l6-6 6 6", mic: "M12 15a3.5 3.5 0 0 0 3.5-3.5v-4a3.5 3.5 0 0 0-7 0v4A3.5 3.5 0 0 0 12 15zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3", find: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 20 20", play: "M8 5.5v13l10.5-6.5z", stop: "M7 7h10v10H7z", back: "M15 5l-7 7 7 7" };
+var $ = function (i) { return document.getElementById(i); }, V = $("view");
+function up(y) { V.scrollTop = y || 0; }
 function el(t, c, x) { var n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; }
 function add(p) { for (var i = 1; i < arguments.length; i++) if (arguments[i]) p.appendChild(arguments[i]); return p; }
 function icon(k) { var ns = "http://www.w3.org/2000/svg", s = document.createElementNS(ns, "svg"), p = document.createElementNS(ns, "path"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("aria-hidden", "true"); [["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "2.2"], ["stroke-linecap", "round"], ["stroke-linejoin", "round"], ["d", ICON[k]]].forEach(function (a) { p.setAttribute(a[0], a[1]); }); s.appendChild(p); return s; }
@@ -302,7 +311,7 @@ function lh(t, n) { return add(el("div", "lh"), el("h2", "", t), n != null ? el(
 
 // ---- the board
 function readout() {
-  var w = el("header", "read"), late = slipped().length, n = el("div", "nums"), go = function (id) { return function () { var e = $(id); if (e) window.scrollTo({ top: e.getBoundingClientRect().top + window.pageYOffset - 12, behavior: "smooth" }); }; };
+  var w = el("header", "read"), late = slipped().length, n = el("div", "nums"), go = function (id) { return function () { var e = $(id); if (e) V.scrollTo({ top: e.getBoundingClientRect().top - V.getBoundingClientRect().top + V.scrollTop - 4, behavior: "smooth" }); }; };
   var need = S.replies.filter(function (r) { return r.need; }).length, one = function (c, v, t, id) { n.appendChild(add(btn(c, "", go(id), "n" + t), el("b", "", v), el("small", "", t))); };
   w.appendChild(el("h1", "", fmt(S.day, { weekday: "long", month: "long", day: "numeric" })));
   if (late) one("hot", late, "late", "l-today"); else one(inLane("today", 1).length ? "hot" : "", inLane("today", 1).length, "today", "l-today");
@@ -347,8 +356,7 @@ function pull(x) { change("Pulled to today. Still " + (x.due ? "due " + say(x.du
 // ---- projects
 function projects(m) {
   if (proj !== null && P(proj)) return onePage(m, P(proj));
-  m.appendChild(add(el("header", "title"), add(el("div", "hrow"), el("h1", "", "Projects"), btn("link", "New project", function () { open({ s: "proj" }); }, "newp")), el("p", "", "What you are working towards over weeks.")));
-  S.projects.forEach(function (p) { var L = openIn(p.id), nx = L[0], b = add(btn("prow", "", function () { proj = p.id; draw(); window.scrollTo(0, 0); }, "p" + p.id), el("h2", "", p.name), el("span", "n", L.length + " open"), p.goal ? el("p", "", p.goal) : null); if (nx) b.appendChild(add(el("span", "nx"), el("span", "", nx.title), el("span", nx.why || !nx.due ? "g" : "", nx.due ? short(nx) : ""))); m.appendChild(b); });
+  S.projects.forEach(function (p) { var L = openIn(p.id), nx = L[0], b = add(btn("prow", "", function () { proj = p.id; draw(); up(); }, "p" + p.id), el("h2", "", p.name), el("span", "n", L.length + " open"), p.goal ? el("p", "", p.goal) : null); if (nx) b.appendChild(add(el("span", "nx"), el("span", "", nx.title), el("span", nx.why || !nx.due ? "g" : "", nx.due ? short(nx) : ""))); m.appendChild(b); });
   if (!S.projects.length) m.appendChild(add(el("div", "card"), el("div", "none", "None yet.")));
   S.ideas.forEach(function (i) { m.appendChild(add(el("div", "card idea"), el("p", "", S.name + " thinks “" + i.name + "” could be a project." + (i.goal ? " " + i.goal : "")), add(el("div"), btn("link", "Make it a project", function () { open({ s: "proj", idea: i.id, name: i.name, goal: i.goal, first: "" }); }), btn("link q", "Leave it", function () { change("Left as it is", null, { a: "idea_no", id: i.id }); })))); });
   var L = openIn(0); if (L.length) m.appendChild(add(el("section", "card"), lh("Not in a project", L.length), listOf(L, false)));
@@ -357,7 +365,7 @@ function grow(ta) { var fit = function () { ta.style.height = "auto"; ta.style.h
 function logList(L) { return L.reduce(function (u, q) { return add(u, add(el("li"), el("time", "", q.d), add(el("span", "", q.e), q.s ? el("small", "", q.s) : null))); }, el("ul", "log")); }
 function onePage(m, p) {
   var L = openIn(p.id), sub = el("div", "sub"), h = lh("Tasks", L.length), ta = el("textarea", "notes");
-  add(m, btn("back", "‹ Projects", function () { proj = null; draw(); }, "back"), add(el("header", "title"), add(el("div", "hrow"), el("h1", "", p.name), btn("link", "Edit", function () { open({ s: "proj", edit: p.id, name: p.name, goal: p.goal, target: p.target || "", people: p.people }); }, "edit")), p.goal ? el("p", "", p.goal) : null));
+  if (p.goal) m.appendChild(el("p", "lead", p.goal));
   if (p.people) add(sub, el("span", "", "With"), el("div", "", p.people)); if (p.target) add(sub, el("span", "", "Finish"), el("div", "", say(p.target))); if (sub.childNodes.length) m.appendChild(sub);
   h.appendChild(btn("link", "Add a task", function () { open({ s: "add", text: "", p: p.id }); }, "addp")); m.appendChild(add(el("section", "card"), h, L.length ? listOf(L, false) : el("div", "none", "No tasks yet.")));
   ta.value = p.notes; ta.rows = 1; ta.placeholder = "What matters about this project. " + S.name + " keeps it current, and you can write here too."; ta.setAttribute("aria-label", "Where it stands"); ta.onchange = function () { p.notes = ta.value; change("", null, { a: "project_notes", id: p.id, text: ta.value }); };
@@ -369,7 +377,6 @@ function onePage(m, p) {
 function lines(m, t, rows, none) { m.appendChild(add(el("section", "card"), lh(t, rows.length || null), rows.length ? rows.reduce(function (u, r) { return add(u, add(el("li", "pl"), r)); }, el("ul")) : el("div", "none", none))); }
 function two(a, b, c) { return add(el("div", "sp"), add(el("div", "", a), b ? el("small", "", b) : null), c); }
 function ava(m) {
-  add(m, btn("back", "\u2039 Chat", function () { setTab("ava"); }, "back"), add(el("header", "title"), el("h1", "", "Behind the chat"), el("p", "", "What needs you, what runs by itself, and what was closed.")));
   ring(m);
   var stop = function (r, words) { return btn("link q", "Stop", function () { change(words, null, { a: "stop", k: r.k, title: r.t }); }, "s" + r.k); };
   // What it can see is further down, unless something there has stopped: then it comes first.
@@ -410,8 +417,8 @@ function fresh2() {
   }).catch(function () {}).then(function () { asking = false; if (askAgain) { askAgain = false; fresh2(); } });
 }
 function mark() { if (tab === "ava" && !more && !document.hidden && C.rows.length) { C.seen = Math.max(C.seen, C.rows[C.rows.length - 1].id); try { localStorage.setItem("read", C.seen); } catch (e) {} } }
-function atEnd() { return tab === "ava" && !more && document.documentElement.scrollHeight - window.innerHeight - window.pageYOffset < 160; }
-function toEnd() { if (tab !== "ava" || more) return; window.scrollTo(0, document.documentElement.scrollHeight); setTimeout(function () { if (tab === "ava" && !more) window.scrollTo(0, document.documentElement.scrollHeight); }, 60); mark(); }
+function atEnd() { return tab === "ava" && !more && V.scrollHeight - V.clientHeight - V.scrollTop < 120; }
+function toEnd() { if (tab !== "ava" || more) return; C.pin = true; up(V.scrollHeight); setTimeout(function () { if (tab === "ava" && !more) up(V.scrollHeight); }, 60); mark(); }
 /** While the chat is in front of them the Mac is told so, and does not ring. */
 function look() { if (tab === "ava" && !more && !document.hidden) { mark(); fetch("/do", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{\"a\":\"chat_looking\"}" }).catch(function () {}); if (navigator.clearAppBadge) navigator.clearAppBadge().catch(function () {}); } }
 setInterval(look, 8000);
@@ -420,16 +427,15 @@ function dayName(d) { var n = away(d); return n === 0 ? "Today" : n === -1 ? "Ye
 function chatView() {
   if (!C.el) {
     C.el = el("div"); C.feed = el("div", "feed"); C.feed.setAttribute("role", "log"); C.dots = add(el("div", "dots"), el("i"), el("i"), el("i")); C.dots.hidden = true; C.dots.setAttribute("aria-label", "Writing"); C.top = el("div");
-    add(C.el, C.top, C.feed, C.dots); feed();
+    add(C.el, C.top, C.feed, C.dots); C.feed.addEventListener("load", function () { if (C.pin && !C.found) up(V.scrollHeight); }, true); feed();
   }
-  C.top.textContent = ""; var find = btn("rnd", "", function () { C.q = C.q === null ? "" : null; C.found = null; draw(); feed(); if (C.q === null) toEnd(); else { var i = C.top.querySelector("input"); if (i) i.focus(); } }, "find"); find.setAttribute("aria-label", C.q === null ? "Search the chat" : "Close the search"); find.appendChild(icon(C.q === null ? "find" : "x"));
-  add(C.top, add(el("header", "chead"), el("h1", "", S.name), btn("link q", "Behind the chat", function () { setTab("ava", true); }, "more"), find));
-  if (C.q !== null) { var i = el("input", "f"), t; i.type = "search"; i.placeholder = "Search the chat"; i.value = C.q; i.setAttribute("data-k", "search"); i.oninput = function () { C.q = i.value; clearTimeout(t); t = setTimeout(function () { if (!C.q.trim()) { C.found = null; return feed(); } getChat("?q=" + encodeURIComponent(C.q.trim())).then(function (a) { C.found = a.rows; feed(); window.scrollTo(0, 0); }).catch(function () {}); }, 250); }; C.top.appendChild(i); }
+  C.top.textContent = "";
+  if (C.q !== null) { var i = el("input", "f"), t; i.type = "search"; i.placeholder = "Search the chat"; i.value = C.q; i.setAttribute("data-k", "search"); i.oninput = function () { C.q = i.value; clearTimeout(t); t = setTimeout(function () { if (!C.q.trim()) { C.found = null; return feed(); } getChat("?q=" + encodeURIComponent(C.q.trim())).then(function (a) { C.found = a.rows; feed(); up(); }).catch(function () {}); }, 250); }; C.top.appendChild(add(el("div", "find"), i)); }
   return C.el;
 }
 function feed() {
   if (!C.feed || !S) return; var L = C.found || C.rows, f = C.feed, prev = null; f.textContent = "";
-  if (!C.found && !C.end && L.length) f.appendChild(btn("more", "Show earlier", function () { var h = document.documentElement.scrollHeight; getChat("?before=" + L[0].id).then(function (a) { C.end = a.rows.length < 60; takeRows(a.rows); feed(); window.scrollTo(0, window.pageYOffset + document.documentElement.scrollHeight - h); }); }));
+  if (!C.found && !C.end && L.length) f.appendChild(btn("more", "Show earlier", function () { var h = V.scrollHeight; getChat("?before=" + L[0].id).then(function (a) { C.end = a.rows.length < 60; takeRows(a.rows); feed(); up(V.scrollTop + V.scrollHeight - h); }); }));
   if (C.found && !L.length) f.appendChild(el("p", "cap", "Nothing with those words."));
   L.forEach(function (r, i) { if (!prev || prev.day !== r.day) f.appendChild(el("div", "dayl", dayName(r.day))); var n = L[i + 1]; f.appendChild(message(r, prev && prev.mine !== r.mine, !n || n.mine !== r.mine || n.day !== r.day || n.at !== r.at)); prev = r; });
   if (!C.found) C.pend.forEach(function (p) { var b = add(el("div", "m me gap"), add(el("div", "bub"), rich(el("div", "rich"), [["p", [p.text]]], ""))); b.appendChild(el("div", "under2", p.bad || (p.id ? "Sent" : "Sending"))); if (p.bad) b.appendChild(add(el("div", "tools"), btn("", "Try again", function () { C.pend.splice(C.pend.indexOf(p), 1); p.go(); }), btn("", "Drop it", function () { C.pend.splice(C.pend.indexOf(p), 1); feed(); }))); f.appendChild(b); });
@@ -443,7 +449,7 @@ var drawn = {};
 function drawMessage(r, gap, last) {
   var w = el("div", "m" + (r.mine ? " me" : "") + (gap ? " gap" : "")), asks = r.btns.length > 0, b = el("div", "bub" + (asks ? " ask" : "")), words = r.b.length ? rich(el("div", "rich"), r.b, "") : null, src = "/chat/file?id=" + r.id;
   if (r.re) { var to = C.rows.filter(function (x) { return x.tg === r.re; })[0]; if (to) w.appendChild(el("div", "re", plainOf(to.b).slice(0, 120))); }
-  if (r.file && r.kind === "photo") { b.className = "bub pic2"; var im = el("img"); im.alt = "Picture"; im.loading = "lazy"; im.src = src; im.onload = function () { if (last && atEnd()) toEnd(); }; add(b, add(btn("", "", function () { open({ s: "pic", src: src }); }), im), words); }
+  if (r.file && r.kind === "photo") { b.className = "bub pic2"; var im = el("img"); im.alt = "Picture"; im.loading = "lazy"; im.src = src; add(b, add(btn("", "", function () { open({ s: "pic", src: src }); }), im), words); }
   else if (r.file && r.kind === "voice") add(b, player(r, src), words);
   else if (r.file) { var a = el("a", "", r.file.name); a.href = src; a.setAttribute("download", r.file.name); add(b, add(el("div", "rich"), a), words); }
   else if (words) b.appendChild(words);
@@ -485,8 +491,21 @@ function box(focus) {
 }
 function gone(fn) { var x = btn("x", "", fn); x.style.margin = "-8px"; x.setAttribute("aria-label", "Remove"); x.appendChild(icon("x")); return x; }
 function size() { document.documentElement.style.setProperty("--talk", $("talk").offsetHeight + "px"); }
-/** The phone draws its keyboard over the page: what is written in is kept just above it. */
-if (window.visualViewport) { var vv = window.visualViewport, lift = function () { var k = Math.round(window.innerHeight - vv.height - vv.offsetTop), low = atEnd(); document.body.classList.toggle("kb", k > 80); document.documentElement.style.setProperty("--kb", Math.max(0, k) + "px"); if (k > 80 && low) toEnd(); }; vv.addEventListener("resize", lift); vv.addEventListener("scroll", lift); }
+V.addEventListener("scroll", function () { $("bar").classList.toggle("on", V.scrollTop > 4); if (tab === "ava" && !more) C.pin = atEnd(); }, { passive: true });
+/** While the newest is in view it stays in view, whatever grows above it: a picture that loads late, a message being written. */
+if (window.ResizeObserver) new ResizeObserver(function () { if (tab === "ava" && !more && C.pin && !C.found) up(V.scrollHeight); }).observe($("wrap"));
+/**
+ * The frame is kept to what can be seen. Phones differ in what a keyboard does to a page (some cover it, some shorten it,
+ * some push it up), so it is not guessed at: the part that is really visible is asked for, and the frame is made that size
+ * and put there. While a keyboard is up the tabs step aside.
+ */
+var vv = window.visualViewport, tallest = 0, root = document.documentElement;
+function lift() {
+  if (!vv || vv.scale > 1.02) return; var h = Math.round(vv.height), low = atEnd(), was = root.classList.contains("kb"); tallest = Math.max(tallest, h);
+  var kb = matchMedia("(pointer:coarse)").matches && tallest - h > 120; root.style.setProperty("--h", h + "px"); root.style.setProperty("--y", Math.max(0, Math.round(vv.offsetTop)) + "px"); root.classList.toggle("kb", kb); if (kb) root.style.setProperty("--bot", "0px"); else root.style.removeProperty("--bot");
+  if (window.pageYOffset) window.scroll(0, 0); size(); if (low || (kb && !was && atEnd())) toEnd();
+}
+if (vv) { vv.addEventListener("resize", lift); vv.addEventListener("scroll", lift); window.addEventListener("orientationchange", function () { tallest = 0; setTimeout(lift, 350); }); lift(); }
 function pending(text, go) { var p = { text: text, go: go }; C.pend.push(p); C.found = null; C.q = null; feed(); toEnd(); return p; }
 function settle(p, q) { return q.then(function (a) { if (a.error) p.bad = "Not sent. " + a.error; else p.id = a.id; feed(); fresh2(); if (a.error) toEnd(); }).catch(function () { p.bad = "Not sent: your Mac can't be reached."; feed(); toEnd(); }); }
 function say2(text, re) { var p = pending(text, function () { say2(text, re); }); settle(p, tell({ a: "chat_say", text: text, re: re })); }
@@ -670,7 +689,7 @@ function goSheet(c, ft) {
 }
 function projSheet(sh, c) {
   var s = sheet, ok = function () { return Boolean((s.name || "").trim()); }, H = bar(s.edit ? "Edit project" : "New project", s.edit ? "Save" : "Start", function () {
-    if (!ok()) return; var a = { a: s.edit ? "project_edit" : "project_new", id: s.edit, name: s.name.trim(), goal: s.goal || "", target: s.target || "", people: s.people || "", first: (s.first || "").split("\n").filter(function (l) { return l.trim(); }), idea: s.idea }; sheet = null; change(s.edit ? "Saved" : "Started " + a.name, null, a, function (r) { if (!s.edit && r.made) { tab = "projects"; proj = r.made; draw(); window.scrollTo(0, 0); } });
+    if (!ok()) return; var a = { a: s.edit ? "project_edit" : "project_new", id: s.edit, name: s.name.trim(), goal: s.goal || "", target: s.target || "", people: s.people || "", first: (s.first || "").split("\n").filter(function (l) { return l.trim(); }), idea: s.idea }; sheet = null; change(s.edit ? "Saved" : "Started " + a.name, null, a, function (r) { if (!s.edit && r.made) { tab = "projects"; proj = r.made; draw(); up(); } });
   }, ok()), put = function (label, n, k, ph) { n.className = "f"; n.value = s[k] || ""; n.placeholder = ph || ""; n.oninput = function () { s[k] = n.value; H[1].disabled = !ok(); }; return add(el("label"), el("span", "cap", label), n); }, nm = el("input"), pe = el("input");
   nm.type = pe.type = "text"; nm.setAttribute("data-first", ""); sh.appendChild(H[0]);
   add(c, put("Name", nm, "name", "A few words"), put("What does done look like?", el("textarea"), "goal", "One sentence"), put("Who is it with?", pe, "people", "Names, if it helps"), dayIn("Finish by, if there is a date", s.target, function (v) { s.target = v; }), s.edit ? null : put("First tasks, one per line", el("textarea"), "first", "You can also just tell " + S.name));
@@ -702,11 +721,21 @@ function addSheet(sh, c) {
   t.oninput = show; t.onkeydown = function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); save(); } }; add(c, t, out); show();
 }
 
+// ---- the header: where you are, the way back, and what this page is for. The same on every page.
+function topbar() {
+  var b = $("bar"), back = function (words, fn) { var x = btn("bk", "", fn, "back"); x.setAttribute("aria-label", words); x.appendChild(icon("back")); b.classList.add("sub"); b.appendChild(x); }, mk = function (words, fn, key) { return btn("btn p", words, fn, key); }, t; b.textContent = ""; b.className = V.scrollTop > 4 ? "on" : "";
+  if (tab === "projects" && proj !== null && P(proj)) { var p = P(proj); back("Back to all projects", function () { proj = null; draw(); up(); }); return add(b, el("h1", "", p.name), btn("link", "Edit", function () { open({ s: "proj", edit: p.id, name: p.name, goal: p.goal, target: p.target || "", people: p.people }); }, "edit")); }
+  if (tab === "projects") return add(b, el("h1", "", "Projects"), mk("New project", function () { open({ s: "proj" }); }, "newp"));
+  if (tab === "ava" && more) { back("Back to the chat", function () { setTab("ava"); }); return add(b, el("h1", "", "Behind the chat")); }
+  if (tab === "ava") { var f = btn("ib", "", function () { C.q = C.q === null ? "" : null; C.found = null; draw(); feed(); if (C.q === null) toEnd(); else { up(); var i = C.top.querySelector("input"); if (i) i.focus(); } }, "find"); f.setAttribute("aria-label", C.q === null ? "Search the chat" : "Close the search"); f.appendChild(icon(C.q === null ? "find" : "x")); return add(b, el("h1", "", S.name), btn("link q", "Behind the chat", function () { setTab("ava", true); }, "more"), f); }
+  add(b, el("h1", "", "Board"), mk("Add", function () { open({ s: "add", text: "", p: filter || 0 }); }, "plus"));
+}
+
 // ---- drawing
 function page() {
-  var m = $("root"), d = $("dock"), w = el("div"), n = S.asks.length + Math.max(S.cards.length, unread()), keepAt = tab === "ava" && !more && C.el && C.el.parentNode === m ? window.pageYOffset : null; m.textContent = ""; $("wrap").className = "wrap" + (tab === "board" ? " wide" : ""); if (tab === "ava" && !more) { m.appendChild(chatView()); $("wrap").className = "wrap talk"; } else { (tab === "projects" ? projects : tab === "ava" ? ava : board)(m); } box(); d.textContent = "";
-  [["board", "Board"], ["projects", "Projects"], ["ava", S.name]].forEach(function (q) { var b = btn("tab", q[1], function () { setTab(q[0]); }, "tab" + q[0]); if (tab === q[0]) b.setAttribute("aria-current", "page"); if (q[0] === "ava" && n) { var u = el("u", "", n); u.setAttribute("aria-label", n + " need you"); b.appendChild(u); } w.appendChild(b); });
-  w.appendChild(btn("plus", "Add", function () { open({ s: "add", text: "", p: (tab === "projects" && proj) || filter || 0 }); }, "plus")); d.appendChild(w); if (keepAt !== null) window.scrollTo(0, keepAt);
+  var m = $("root"), d = $("dock"), w = el("div"), n = S.asks.length + Math.max(S.cards.length, unread()), keepAt = tab === "ava" && !more && C.el && C.el.parentNode === m ? V.scrollTop : null; m.textContent = ""; $("wrap").className = "wrap" + (tab === "board" ? " wide" : ""); if (tab === "ava" && !more) { m.appendChild(chatView()); $("wrap").className = "wrap talk"; } else { (tab === "projects" ? projects : tab === "ava" ? ava : board)(m); } box(); topbar(); d.textContent = "";
+  [["board", "Board"], ["projects", "Projects"], ["ava", S.name]].forEach(function (q) { var b = add(btn("tab", "", function () { setTab(q[0]); }, "tab" + q[0]), el("span", "", q[1])); if (tab === q[0]) b.setAttribute("aria-current", "page"); if (q[0] === "ava" && n) { var u = el("u", "", n); u.setAttribute("aria-label", n + " need you"); b.appendChild(u); } w.appendChild(b); });
+  d.appendChild(w); if (keepAt !== null) up(keepAt);
 }
 // A press that ends a field's editing also lands on a button: the page holds still until that press is over, so the button is still there to take it.
 var held = 0;
@@ -718,16 +747,16 @@ function draw() {
   if (!S) return; if (held) { stale = true; return; } var a = document.activeElement, k = a && a.getAttribute && a.getAttribute("data-k"), o = $("over"), old = o.querySelector(".sc"), y = old ? old.scrollTop : 0; page(); o.textContent = "";
   if (sheet) {
     var x = /^(when|task)$/.test(sheet.s) ? find(sheet.k) : /^(reply|later)$/.test(sheet.s) ? R(sheet.k) : true; if (!x) { sheet = null; } else {
-      if (sheet.s === "pic") { var full = btn("", "", function () { sheet = null; draw(); }), big = el("img"); full.setAttribute("aria-label", "Close the picture"); full.style.cssText = "position:fixed;inset:0;z-index:20;background:#000;display:grid;place-items:center;width:100%"; big.src = sheet.src; big.alt = "Picture"; big.style.cssText = "max-width:100%;max-height:100%;object-fit:contain"; o.appendChild(add(full, big)); document.body.style.overflow = "hidden"; return; }
+      if (sheet.s === "pic") { var full = btn("", "", function () { sheet = null; draw(); }), big = el("img"); full.setAttribute("aria-label", "Close the picture"); full.style.cssText = "position:fixed;inset:0;z-index:20;background:#000;display:grid;place-items:center;width:100%"; big.src = sheet.src; big.alt = "Picture"; big.style.cssText = "max-width:100%;max-height:100%;object-fit:contain"; o.appendChild(add(full, big)); return; }
       var shade = btn("shade", "", function () { sheet = null; draw(); }), tall = sheet.s === "add" || sheet.s === "proj" || (sheet.s === "reply" && ready(x)), s = el("div", "sheet" + (tall ? " tall" : "") + (sheet.fresh ? " in" : "")), c = el("div", "sc"), f = el("div", "ft"); shade.setAttribute("aria-label", "Close"); shade.tabIndex = -1;
       s.setAttribute("role", "dialog"); s.setAttribute("aria-modal", "true"); s.setAttribute("aria-label", x.title || x.who || { add: "New task", proj: "Project", day: "Day", go: "Dates to go through" }[sheet.s]); s.tabIndex = -1;
       ({ when: whenSheet, task: function () { taskSheet(c, x, f); }, reply: function () { replySheet(s, c, x, f); }, later: laterSheet, day: function () { daySheet(c, f); }, go: function () { goSheet(c, f); }, add: function () { addSheet(s, c); }, proj: function () { projSheet(s, c); } })[sheet.s](c, x);
       s.appendChild(c); if (f.childNodes.length) s.appendChild(f); else if (!tall) c.style.paddingBottom = "calc(20px + var(--bot))"; add(o, shade, s); if (!sheet.fresh) c.scrollTop = y; sheet.fresh = false;
     }
   }
-  document.body.style.overflow = sheet ? "hidden" : ""; document.body.classList.toggle("open", Boolean(sheet)); if (k) focusOn(k);
+  document.body.classList.toggle("open", Boolean(sheet)); if (k) focusOn(k);
 }
-function setTab(t, m) { tab = t; more = Boolean(m); proj = null; filter = null; sheet = null; C.q = null; draw(); if (t === "ava" && !m) toEnd(); else window.scrollTo(0, 0); look(); }
+function setTab(t, m) { tab = t; more = Boolean(m); proj = null; filter = null; sheet = null; C.q = null; draw(); if (t === "ava" && !m) toEnd(); else up(); look(); }
 document.addEventListener("keydown", function (e) {
   var a = document.activeElement; if (e.key === "Escape" && sheet) shut();
   if (e.key === "n" && S && !sheet && !e.metaKey && !e.ctrlKey && !e.altKey && !/INPUT|TEXTAREA|SELECT/.test(a ? a.tagName : "")) { e.preventDefault(); open({ s: "add", text: "", p: (tab === "projects" && proj) || filter || 0 }); }

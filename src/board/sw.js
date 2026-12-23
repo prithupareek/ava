@@ -4,7 +4,7 @@ self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener("push", (e) => {
   let d = { t: "New message", b: "" };
   try { d = e.data.json(); } catch (_) {}
-  const jobs = [self.registration.showNotification(d.t, { body: d.b, tag: d.k || undefined, icon: "/icon.png" })];
+  const jobs = [self.registration.showNotification(d.t, { body: d.b, tag: d.k || undefined, icon: "/icon-192.png" })];
   if (d.n && self.navigator.setAppBadge) jobs.push(self.navigator.setAppBadge(d.n).catch(() => {}));
   e.waitUntil(Promise.all(jobs));
 });

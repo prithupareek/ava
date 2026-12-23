@@ -302,6 +302,8 @@ test("the board: only the owner's own account reaches it, another site cannot ac
     // It asks nothing of any other site.
     assert.doesNotMatch(page.text.replace(/http:\/\/www\.w3\.org\/2000\/svg/g, ""), /https?:\/\//);
     assert.equal((await ask("GET", "/fonts/barlow-500.woff2")).headers["content-type"], "font/woff2");
+    for (const u of ["/icon.png", "/icon-192.png", "/icon-512.png"]) assert.equal((await ask("GET", u)).headers["content-type"], "image/png", u);
+    assert.ok(!page.text.includes("__NAME__"));
     for (const u of ["/fonts/../page.html", "/fonts/OFL.txt", "/..%2f..%2f.env", "/x"]) assert.equal((await ask("GET", u)).status, 404, u);
 
     // What it shows. A reminder kept by itself has become a to-do with that reminder; a job of the assistant's own has not.
@@ -461,6 +463,8 @@ test("a mail thread: who an answer goes to is read from the newest message that 
   // Asked to be answered somewhere else: that address is what is shown, not the sender's name.
   assert.deepEqual([read(MAIL({}, { "Reply-To": "desk@example.net" })).to, read(MAIL({}, { "Reply-To": "desk@example.net" })).others], ["desk@example.net", ["ada@example.org"]]);
   assert.equal(withoutQuoted("Yes, Friday.\n\nOn Mon, Dec 14, 2026 at 9:00 AM Owner <o@example.com>\nwrote:\n> Are you free?"), "Yes, Friday.");
+  // Only formatted, with no plain version: its words are taken from what it shows.
+  assert.equal(read(MAIL({ messageText: "", payload: { mimeType: "text/html", headers: [], body: { data: Buffer.from("<p>See you <b>Friday</b></p>").toString("base64url") } } })).messages[0].text, "See you Friday");
   assert.throws(() => read(MAIL({ labelIds: ["SENT"] })), /nobody to answer/);
 });
 

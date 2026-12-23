@@ -14,6 +14,10 @@ still ahead.
 
 ### Changed
 
+- **One frame for every page of the board.** A compact header stays at the top with where you are
+  and what that page is for; the tabs are only tabs; and while a keyboard is up the page is the
+  size of what can be seen, whichever way the phone makes room for it. Before, on some phones,
+  the tabs floated in the middle and a new task's box was out of sight. A new icon.
 - **An answer owed is shown with who is waiting, not as a task.** A to-do such as "Reply to Ada" is
   tied to its conversation by code, even one that was filed or thrown away, and sits there with
   the message and its due date. When the owner writes back, from anywhere, a to-do that only asked
@@ -51,8 +55,8 @@ still ahead.
   one button a screen is for. Before, it showed only when something was late.
 
 Not tried for real: a call through the new list, an invitation's answer really going out from
-the board, a reply sent from it through the Mail app, and the chat on a real phone: its
-notifications, microphone, camera and place.
+the board, a reply sent from it through the Mail app, a voice note from a real phone, and the
+Shortcut for sharing.
 
 - **One list of what is yours to do.** Reminders, to-do lists and "who needs a reply" were
   kept and shown as separate things, each with its own rules, and the assistant chose which
@@ -112,6 +116,7 @@ group conversations by the ids used, and it does; no message was sent to a real 
 
 ### Fixed
 
+- A mail that comes only formatted, with no plain version, showed an empty first line on the board.
 - **Silence was taken for "no mail".** With the Mail app closed, accounts read through it stood
   still and nothing said so. And the inbox of a Google account in the Mail app was never found,
   because it is marked there by a label and not kept as a mailbox of its own.

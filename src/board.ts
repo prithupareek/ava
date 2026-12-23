@@ -622,7 +622,7 @@ export async function handleBoard(req: http.IncomingMessage, res: http.ServerRes
   if (url.pathname === "/") {
     const nonce = crypto.randomBytes(16).toString("base64");
     const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; media-src 'self' blob:; worker-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
-    return void res.writeHead(200, { ...COMMON, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": csp }).end(fs.readFileSync(path.join(here, "page.html"), "utf8").replace("__NONCE__", nonce));
+    return void res.writeHead(200, { ...COMMON, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": csp }).end(fs.readFileSync(path.join(here, "page.html"), "utf8").replace("__NONCE__", nonce).replaceAll("__NAME__", config.assistantName.replace(/[<>&"]/g, "")));
   }
   if (url.pathname === "/state") return json(await boardState());
   if (await chatGet(req, url, res, json)) return;
@@ -650,8 +650,8 @@ export async function handleBoard(req: http.IncomingMessage, res: http.ServerRes
     res.on("close", () => void (listeners.delete(res), clearInterval(beat)));
     return watchRecords();
   }
-  if (url.pathname === "/manifest.json") return json({ name: config.assistantName, short_name: config.assistantName, id: "/", start_url: "/", display: "standalone", background_color: "#eeeeeb", theme_color: "#eeeeeb", icons: [{ src: "/icon.png", sizes: "180x180", type: "image/png" }] });
-  const file = url.pathname.match(/^\/(icon\.png|fonts\/[a-z0-9-]+\.woff2)$/)?.[1];
+  if (url.pathname === "/manifest.json") return json({ name: config.assistantName, short_name: config.assistantName, id: "/", start_url: "/", display: "standalone", background_color: "#eeeeeb", theme_color: "#eeeeeb", icons: [{ src: "/icon-192.png", sizes: "192x192", type: "image/png" }, { src: "/icon-512.png", sizes: "512x512", type: "image/png" }, { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" }] });
+  const file = url.pathname.match(/^\/(icon(?:-192|-512)?\.png|fonts\/[a-z0-9-]+\.woff2)$/)?.[1];
   if (file && fs.existsSync(path.join(here, file))) return void res.writeHead(200, { ...COMMON, "Content-Type": TYPES[path.extname(file)], "Cache-Control": "private, max-age=604800" }).end(fs.readFileSync(path.join(here, file)));
   return deny(404, "Not found.");
 }

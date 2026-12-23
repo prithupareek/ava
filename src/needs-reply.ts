@@ -94,7 +94,7 @@ function mailsIn(json: unknown, out: Mail[] = [], depth = 0): Mail[] {
   if (typeof o.subject === "string" && (o.sender || o.from || o.to)) {
     const when = o.messageTimestamp || o.internalDate || o.date;
     const at = when ? (Number.isFinite(Number(when)) ? Number(when) : Date.parse(String(when))) : 0;
-    out.push({ thread: String(o.threadId ?? o.thread_id ?? o.messageId ?? o.id ?? ""), from: String(o.sender ?? o.from ?? ""), subject: o.subject, at: Number.isNaN(at) ? 0 : at, preview: String(o.preview?.body ?? o.snippet ?? o.messageText ?? "").replace(/\s+/g, " ").slice(0, 100), gist: String(o.messageText ?? o.preview?.body ?? o.snippet ?? "").replace(/\s+/g, " ").slice(0, 600), full: String(o.messageText ?? "").slice(0, 20_000) });
+    out.push({ thread: String(o.threadId ?? o.thread_id ?? o.messageId ?? o.id ?? ""), from: String(o.sender ?? o.from ?? ""), subject: o.subject, at: Number.isNaN(at) ? 0 : at, preview: String(o.preview?.body ?? o.snippet ?? o.messageText ?? "").replace(/\s+/g, " ").slice(0, 100), gist: String(o.messageText || o.preview?.body || o.snippet || "").replace(/\s+/g, " ").slice(0, 600), full: String(o.messageText ?? "").slice(0, 20_000) });
     return out;
   }
   for (const v of Object.values(o)) mailsIn(v, out, depth + 1);
