@@ -56,6 +56,13 @@ const REFUSALS = {
   unavailable: "This needs the user's approval, and no approval channel (Telegram) is set up. It was not done.",
 };
 
+/** The first argument of one of the assistant's own tools that is declared as text and was given as something else. */
+function notText(tool: ToolDef, input: unknown): string | undefined {
+  if (tool.deferred || !input || typeof input !== "object") return undefined;
+  const props = (tool.input_schema as any)?.properties ?? {};
+  return Object.entries(input as Record<string, unknown>).find(([k, v]) => props[k]?.type === "string" && v !== undefined && v !== null && typeof v !== "string")?.[0];
+}
+
 /**
  * The only path by which any agent runs any tool. The policy check and the approval
  * happen here, in code, before the tool's own code is reached.
@@ -82,6 +89,11 @@ export async function runTool(tools: ToolDef[], name: string, input: unknown, ct
   const tool = tools.find((t) => t.name === name);
   if (!tool) return { content: `Unknown or unavailable tool: ${name}`, is_error: true };
   input ??= {};
+  // An argument the tool declares as text has to be text. The rules below read arguments to decide
+  // whether to ask, and the tool reads them again to act: a list or a number where words belong
+  // could be read one way by the first and another way by the second. Refused before either looks.
+  const wrong = notText(tool, input);
+  if (wrong) return { content: `Invalid input: "${wrong}" must be text (a string). Nothing was done.`, is_error: true };
   const risk = riskOf(tool, input);
 
   // A run that was started only to look something up cannot do anything else, whatever it has

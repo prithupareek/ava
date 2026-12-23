@@ -56,6 +56,16 @@ person's records. Conversations were tested through a stand-in for WhatsApp only
 Not tried for real: the send itself. The Messages app on one Mac was asked whether it knows
 group conversations by the ids used, and it does; no message was sent to a real group.
 
+### Fixed
+
+- **A group text always asks.** The check that lets a text to your own number through as a
+  note to self looked at `to`, while the send looked at `group`. A recipient given as a list
+  or a number, beside a group, could have passed as that note and gone into the group with no
+  card. Now only a plain `to` that is your own number, with no group, is a note to self, and
+  an argument that should be words and is not is refused before any tool or rule reads it.
+  Found in the weekly review; it was not used.
+
+
 ## [2.1.2] - 2026-12-13
 
 The first public release. The history before it was not published.

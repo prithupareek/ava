@@ -4636,6 +4636,24 @@ test("texts: a message can go into a group text, found by its name or by who is 
     assert.equal(policy.decide(send, { group: "garden club", text: "hi" }, mkctx(), { alwaysAllow: ["texts_send"], alwaysAsk: [], deny: [] }).redline, true);
     assert.equal(parts("texts_send", { group: "garden club", text: "hi" }, "Texts send").complete, false);
 
+    // A recipient given as something other than words is never read as a note to self: with their own number in a list beside a group, it still asks, and nothing is sent.
+    const ownPhone = config.ownerPhone;
+    (config as any).ownerPhone = "+13035550999";
+    try {
+      const { riskOf } = await import("../src/tools/types");
+      assert.equal(riskOf(send, { to: "+1 303 555 0999", text: "note" }), "safe");
+      for (const bad of [{ to: ["+13035550999"], group: "garden club", text: "hi" }, { to: 13035550999, group: "garden club", text: "hi" }, { to: "+13035550999", group: "garden club", text: "hi" }, { to: ["+13035550999"], text: "hi" }])
+        assert.equal(riskOf(send, bad), "redline", JSON.stringify(bad));
+      const before = ran.length;
+      const refused = await runTool([send], "texts_send", { to: ["+13035550999"], group: "garden club", text: "hi" }, mkctx());
+      assert.match(String(refused.content), /"to" must be text/);
+      await assert.rejects(async () => send.run({ to: ["+13035550999"], group: "garden club", text: "hi" }, mkctx()), /`to` must be text\. Nothing was sent\./);
+      await assert.rejects(async () => send.run({ group: ["garden club"], to: "+13035550999", text: "hi" }, mkctx()), /`group` must be text/);
+      assert.equal(ran.length, before);
+    } finally {
+      (config as any).ownerPhone = ownPhone;
+    }
+
     // Sending: to the conversation's own id, handed over as an argument after the marker, like the words.
     assert.equal(await send.run({ group: "garden club", text: "I will bring them." }, mkctx()), 'Sent to the group "Garden club" (Arun Shah, Lena Park, Anya Desai).');
     assert.deepEqual(ran.at(-1)!.slice(-3), ["--", "iMessage;+;chat100", "I will bring them."]);

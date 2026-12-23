@@ -845,7 +845,8 @@ export const macTools: ToolDef[] = [
     description:
       "Send a text message (iMessage, or SMS through the user's iPhone) from the user's own number, to one person or into a group text. For one person, `to` is a contact's name or a phone number. For a group text that already exists, leave `to` out and give `group`: the group's name, or the names of everyone in it separated by commas; the message goes into that conversation and everyone in it sees it. Give one or the other, never both. The user is shown who it goes to and the exact words, and must approve every message.",
     // A text to the owner's own number is a note to self; it is delivered in the chat instead.
-    risk: (i) => (isOwner(String(i?.to ?? "")) ? "safe" : "redline"),
+    // Only a plain `to` that is their own number, with no group beside it, is that note; anything else reaches other people and asks.
+    risk: (i) => (typeof i?.to === "string" && (i.group === undefined || i.group === null || i.group === "") && isOwner(i.to) ? "safe" : "redline"),
     available: () => on("messages"),
     describe: (i) => {
       if (typeof i.group === "string" && i.group.trim()) {
@@ -867,6 +868,8 @@ export const macTools: ToolDef[] = [
     },
     async run(input) {
       const text = requireString(input, "text");
+      // Who it goes to is said in words, or not at all: a list or a number here is never read as "nobody".
+      for (const k of ["to", "group"]) if (input[k] !== undefined && input[k] !== null && typeof input[k] !== "string") throw new ToolError(`\`${k}\` must be text. Nothing was sent.`);
       const toGroup = typeof input.group === "string" && input.group.trim() ? input.group.trim() : "";
       const toOne = typeof input.to === "string" && input.to.trim() ? input.to.trim() : "";
       if (toGroup && toOne) throw new ToolError("Give `to` for one person or `group` for a group text, not both: they are different conversations.");
