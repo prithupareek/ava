@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, test } from "node:test";
@@ -209,4 +210,15 @@ test("a question's own words never count as the owner's: a name in it does not o
   scripts.check = [{ say: "SEND" }, { say: "Sure, I think" }];
   assert.equal(await jobs.briefProblem("Talks given by Morgan Ellery", "Find talks by Morgan Ellery"), undefined);
   assert.match((await jobs.briefProblem("Talks on soil", "Find talks"))!, /held it back/);
+});
+
+test("the program loads in the order it is started in, whichever part comes first", async () => {
+  // Read off the start itself, so an import added there is tried here too. The start is not run.
+  const src = path.join(import.meta.dirname, "../src");
+  const parts = [...fs.readFileSync(path.join(src, "index.ts"), "utf8").matchAll(/^import .* from "(\.\/[^"]+)";/gm)].map((m) => [`${m[1]}.ts`, `${m[1]}/index.ts`].map((f) => path.join(src, f)).find((f) => fs.existsSync(f))!);
+  assert.ok(parts.length > 20);
+  const file = path.join(dir, "load.mts");
+  fs.writeFileSync(file, `${parts.map((p) => `import ${JSON.stringify(p)};`).join("\n")}\nconsole.log("loaded");\nprocess.exit(0);\n`);
+  const out = await new Promise<string>((resolve) => execFile(process.execPath, ["--import", "tsx", file], { cwd: path.join(src, ".."), env: { ...process.env, DATA_DIR: tempDir("assistant-load-") }, timeout: 50_000 }, (_e, a, b) => resolve(`${a}${b}`)));
+  assert.match(out, /^loaded$/m, out.slice(0, 600));
 });
