@@ -94,9 +94,14 @@ assumes the model *can* be fooled and limits what a fooled model is able to do:
    reminder or close something that is plainly done, and you are told each time by the
    program itself; they cannot change what it remembers or will do without a card, and cannot
    send, book or delete at all without one.
-13. **The board is not a way in.** A tick or an edit on your board can only touch the
-   assistant's own records, by the row's key. Words you type there reach the model as text to
-   read, like any other, and are never an approval.
+13. **The board is yours alone, and not a way in.** It is served from a private socket on your
+   Mac, published only inside your private network (Tailscale), never through the public
+   door calls use, and it answers only requests that Tailscale says come from your own
+   account. A request to change something must also come from the board's own page, so another
+   site open in your browser cannot act through it. The page loads nothing from anywhere else.
+   What you do on it touches only the assistant's own records, by key; an answer you type is
+   handed over as words to read; "Draft reply" asks for a draft. Nothing on it is an approval:
+   whatever would reach another person still gets its card.
 
 Known limits, so you can decide what to connect:
 

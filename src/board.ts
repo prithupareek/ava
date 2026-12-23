@@ -1,334 +1,475 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
-import { config, formatTime } from "./config";
-import { all, get, kv, run, setKv } from "./db";
-import { StoreCall, pageStore, publishPage } from "./llm";
-import { needsReply } from "./needs-reply";
+import { fileURLToPath } from "node:url";
+import { config, today } from "./config";
+import { all, get, run } from "./db";
+import { Waiting, judgeReplies, needsReply, withNeed } from "./needs-reply";
 import { notify } from "./notify";
+import { phoneStatus, tailscale } from "./phone";
 import { audit } from "./policy";
 import { humanizeToolName, spokenAction } from "./text";
-import { OpenRow, OpenSection, openList, settle } from "./tools/open";
-import { nextCronRun, plainWords } from "./tools/schedule";
-import { ToolDef, ToolError, neutralize } from "./tools/types";
+import { TODO, activeProjects, addStep, adoptReminder, changeTodo, createProject, createTodo, finishProject, isDay, joinTodos, keep, logOf, momentOn, reopenTodo, restore, stepsOf } from "./todo";
+import { looseReminders, openList, settle, wordsOfReminder } from "./tools/open";
+import { plainWords } from "./tools/schedule";
+import { ToolDef, ToolError } from "./tools/types";
 
 /**
- * The board: one page, on the owner's own claude.ai account, that shows everything open and
- * lets them act on it. The page itself (src/board-page.html) is fixed and holds no data. What
- * it shows is one document in the page's own store, written here by code from the records;
- * what the owner does on it (a tick, an edit, an answer) is written by the page into an
- * "inbox" in the same store, and picked up here.
+ * The board: one page where the owner sees everything that is theirs to do and acts on it. It is
+ * served by this Mac, to the owner's own devices and nobody else, the way the sign-in page is
+ * (see phone.ts): it listens on a private socket in the data folder, Tailscale publishes that
+ * inside the owner's private network, and every request has to come from the owner's own
+ * Tailscale account. It is never put behind the public door that phone calls come in through.
  *
- * What comes back from the page is handled by code, by kind:
- *   - a tick, a removal, a snooze, an edit of a line, a new to-do: these touch only the
- *     assistant's own records, so code applies them directly, by the row's key, and nothing a
- *     page says can reach further than that;
- *   - a typed answer to a question: words for the assistant to read. They are handed to it as
- *     outside content, marked as typed on the board, so whatever they lead to goes through the
- *     same gate as anything else (a message to someone still gets its card).
- * Nothing on the board is ever an approval.
+ * What it shows is built from the records when it is asked for, so it is never out of date, and
+ * an open page is told the moment something changes. What the owner does on it is applied by
+ * code, by kind and by key, to the assistant's own records and nothing else. Two things are
+ * handed to the assistant: an answer typed to one of its questions, and "Draft reply", which
+ * asks for a draft. Nothing on the board is ever an approval: a message still gets its card.
  */
 
-import { fileURLToPath } from "node:url";
-const PAGE = path.join(path.dirname(fileURLToPath(import.meta.url)), "board-page.html");
-const dir = path.join(config.dataDir, "documents");
-
-interface Stored {
-  id: string;
-  data: Record<string, unknown>;
-  version: number;
-}
-/** The documents in what the store's tool answered: one JSON object per line, between its own markers. */
-export function storedDocs(answer: string): Stored[] {
-  const out: Stored[] = [];
-  for (const line of answer.split("\n")) {
-    if (!line.startsWith("{")) continue;
-    try {
-      const d = JSON.parse(line);
-      if (typeof d?.id === "string" && d.data && typeof d.data === "object" && Number.isInteger(d.version)) out.push({ id: d.id, data: d.data, version: d.version });
-    } catch {
-      // not a document line
-    }
-  }
-  return out;
-}
-
-/** The board's link: the one this assistant published, or one put in data/board.json when it was set up. */
-export function boardUrl(): string | undefined {
-  const saved = kv("board_url");
-  if (saved) return saved;
-  try {
-    const url = JSON.parse(fs.readFileSync(path.join(config.dataDir, "board.json"), "utf8"))?.url;
-    return typeof url === "string" && /^https:\/\/claude\.ai\/[\w/-]*artifact\/[\w-]+$/.test(url) ? url : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** Publish the page if there is none yet, or again when the page's own code has changed. Returns its link. */
-async function ensurePage(): Promise<string> {
-  const print = crypto.createHash("sha256").update(fs.readFileSync(PAGE)).digest("hex").slice(0, 16);
-  const url = boardUrl();
-  if (url && (kv("board_page") ?? print) === print) {
-    if (!kv("board_page")) setKv("board_page", print);
-    if (!kv("board_url")) setKv("board_url", url);
-    return url;
-  }
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, "board.html");
-  fs.copyFileSync(PAGE, file);
-  const published = await publishPage(file, url, { store: true });
-  setKv("board_url", published);
-  setKv("board_page", print);
-  return published;
-}
-
-// ---- what the board shows --------------------------------------------------------------------
-
+const here = path.join(path.dirname(fileURLToPath(import.meta.url)), "board");
+const socketPath = path.join(config.dataDir, "board.sock");
+/** Its own port inside Tailscale: 443 may be the public door for calls, and 8443 is the sign-in page. */
+export const BOARD_PORT = 8444;
 const DAY = 24 * 3600_000;
-const one = (s: unknown, n = 160) => neutralize(String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n));
 
-/** What the assistant did in the last day without asking: its own record-keeping and changes to the owner's own things, each in a sentence written from the record. */
-function doneUnasked(now: number): OpenRow[] {
-  const rows = all("SELECT id, at, tool, input FROM audit WHERE at > ? AND outcome IN ('safe: ran', 'ran, no card needed') AND tool NOT IN ('hang_up', 'call_me', 'note_progress', 'log_feedback', 'send_document', 'get_skill', 'write_draft') ORDER BY id DESC LIMIT 40", now - DAY);
-  return rows.map((r): OpenRow => {
+export async function boardUrl(): Promise<string | undefined> {
+  const s = await phoneStatus();
+  return "problem" in s ? undefined : s.base.replace(/:\d+$/, `:${BOARD_PORT}`);
+}
+
+// ---- what the board shows ------------------------------------------------------------------------
+
+const line = (s: unknown, n = 240) => {
+  const t = String(s ?? "").replace(/\s+/g, " ").trim();
+  return t.length > n ? `${t.slice(0, n - 1).trimEnd()}\u2026` : t;
+};
+/** Mail previews arrive with their marks spelled out ("I&#39;m"). They are shown as text, so turning them back is safe. */
+const plain = (s: string) => s.replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+const shortDay = (ms: number) => new Intl.DateTimeFormat("en-US", { timeZone: config.timezone, month: "short", day: "numeric" }).format(ms);
+const clock = (ms: number) => new Intl.DateTimeFormat("en-US", { timeZone: config.timezone, hour: "numeric", minute: "2-digit" }).format(ms).replace(":00", "");
+/** "7 AM" today, "tomorrow 7 AM", "Thu, Jan 7, 2 PM". */
+function moment(ms: number, now: number): string {
+  if (today(ms) === today(now)) return clock(ms);
+  if (today(ms) === today(now + DAY)) return `tomorrow ${clock(ms)}`;
+  return `${new Intl.DateTimeFormat("en-US", { timeZone: config.timezone, weekday: "short", month: "short", day: "numeric" }).format(ms)}, ${clock(ms)}`;
+}
+/** When somebody wrote: the time today, the weekday this week, else the date. */
+const wrote = (ms: number, now: number) => (today(ms) === today(now) ? clock(ms) : now - ms < 6 * DAY ? new Intl.DateTimeFormat("en-US", { timeZone: config.timezone, weekday: "short", day: "numeric" }).format(ms).replace(/^(\d+) (\w+)$/, "$2 $1") : shortDay(ms));
+
+let read: { at: number; rows: Waiting[]; missed: string[] } | undefined;
+let reading: Promise<unknown> | undefined;
+/** Who is waiting, as last read. Reading again takes a moment (mail is asked for), so the page is given what is known and told when there is more. */
+function replies(now: number, fresh = 60_000) {
+  if (!read || now - read.at > fresh) void refreshReplies(now);
+  return read ? { rows: withNeed(read.rows.filter((w) => !dismissedSince(w))), missed: read.missed } : { rows: [], missed: [] };
+}
+const dismissedSince = (w: Waiting) => Boolean(get("SELECT 1 AS x FROM settled WHERE key = ? COLLATE NOCASE AND at >= ?", `reply:${w.key.slice(0, 220)}`, w.at));
+/** Read the conversations again, and judge the ones not judged yet. */
+export function refreshReplies(now = Date.now()): Promise<unknown> {
+  reading ??= needsReply(14, now)
+    .then(async (r) => {
+      read = { at: Date.now(), ...r };
+      changed();
+      if (await judgeReplies(r.rows, now).catch((e) => void console.error("[board] could not judge the replies:", (e as Error).message))) changed();
+    })
+    .catch((e) => console.error("[board] could not read the conversations:", (e as Error).message))
+    .finally(() => void (reading = undefined));
+  return reading;
+}
+
+/** What the assistant did in the last day without asking, each in a sentence written from the record. Its keeping of this very list is left out: that shows on the board itself. */
+function doneUnasked(now: number): Array<{ t: string; s: string }> {
+  return all("SELECT at, tool, input FROM audit WHERE at > ? AND outcome IN ('safe: ran', 'ran, no card needed') AND tool NOT IN ('hang_up', 'call_me', 'note_progress', 'log_feedback', 'send_document', 'get_skill', 'write_draft', 'board', 'ask_later', 'todo_save', 'todo_view', 'list_add', 'list_update', 'settle_item', 'update_task', 'remind_me') ORDER BY id DESC LIMIT 25", now - DAY).map((r) => {
     let input: unknown = {};
     try {
       input = JSON.parse(String(r.input));
     } catch {
       // cut short when it was written down
     }
-    return { key: `did:${r.id}`, title: one(spokenAction(String(r.tool), input, humanizeToolName(String(r.tool))).replace(" Not all of it is said here.", ""), 200), when: formatTime(Number(r.at)), can: [] };
+    return { t: line(spokenAction(String(r.tool), input, humanizeToolName(String(r.tool))).replace(" Not all of it is said here.", ""), 200), s: moment(Number(r.at), now) };
   });
 }
 
-/** Everything the board shows, as the one document the page reads: the list first, exactly as the assistant is given it. */
-export async function boardState(now = Date.now()): Promise<{ updated: string; updatedText: string; sections: OpenSection[] }> {
-  const { sections } = await openList(now);
-  const questions: OpenSection = {
-    id: "questions",
-    title: "Questions from your assistant",
-    empty: "No questions waiting.",
-    rows: all("SELECT id, text, asked_at, outside FROM questions WHERE answered_at IS NULL ORDER BY id LIMIT 30").map((q): OpenRow => ({ key: `question:${q.id}`, title: one(q.text, 300), when: `asked ${formatTime(Number(q.asked_at))}`, can: ["answer", "remove"], outside: Boolean(q.outside) })),
+/** Everything the page needs, from the records as they stand. */
+export async function boardState(now = Date.now(), who = replies(now)) {
+  // Whatever is only a reminder becomes a to-do with that reminder, so that everything on the board can be handled the same way.
+  for (const t of looseReminders(now)) adoptReminder(t, wordsOfReminder(t), now);
+  const list = await openList(now, { replies: who });
+  const { pendingCards } = await import("./policy");
+  const said = (w: Waiting, need: boolean) => ({ k: w.key, who: line(w.who, 80), where: w.where, said: line(plain(w.preview), 300), at: wrote(w.at, now), n: w.count, need });
+  const rows = new Map(all("SELECT * FROM list_items WHERE done = 0").map((i) => [`item:${i.id}`, i]));
+  const tasks = list.mine.filter((t) => t.lane).map((t) => {
+    if (t.key.startsWith("list:")) {
+      const name = t.key.slice(5);
+      return { k: t.key, list: true, title: `${name[0].toUpperCase()}${name.slice(1)} list`, due: t.due ?? null, why: "", p: 0, pin: false, fyi: false, notes: "", log: [], news: 0, rem: null, remDay: "", remTime: "", rt: "", steps: all("SELECT id, text, done FROM list_items WHERE list = ? AND done < 2 ORDER BY done, id LIMIT 200", name).map((i) => ({ i: Number(i.id), t: String(i.text), d: Boolean(i.done) })) };
+    }
+    const i = rows.get(t.key)!;
+    const id = Number(i.id);
+    const log = logOf(id);
+    const told = log.find((l) => l.source && l.entry !== "Added");
+    const r = t.comes ?? undefined;
+    return {
+      k: t.key, title: t.text, due: t.due ?? null, why: t.why ?? "", p: Number(t.project?.id ?? 0), pin: Boolean(i.pulled) && t.lane === "today", fyi: Boolean(i.fyi), notes: String(i.notes ?? ""),
+      steps: stepsOf(id).map((s) => ({ i: s.id, t: s.text, d: s.done })),
+      log: [...(t.reply ? [{ d: shortDay(t.reply.at), e: `${line(t.reply.who, 60)} wrote: ${line(plain(t.reply.preview), 200)}`, s: `by ${t.reply.where}, waiting for your reply` }] : []), ...log.map((l) => ({ d: shortDay(Number(l.at)), e: line(l.entry, 300), s: line(l.source, 80) }))],
+      news: Math.max(told ? Number(told.at) : 0, t.reply ? t.reply.at : 0),
+      rem: i.remind_days == null ? null : Number(i.remind_days), remDay: r ? today(r) : "", remTime: r ? clock(r) : "", rt: r ? moment(r, now) : t.reminded ? `reminded ${moment(t.reminded, now)}` : "",
+    };
+  });
+  const waits = all("SELECT id, who, where_ AS place, about, no_nudge, created_at FROM watches WHERE enabled = 1 ORDER BY id LIMIT 30").map((w) => ({ k: `wait:${w.id}`, t: `${line(w.who, 60)}, by ${w.place === "texts" ? "text" : line(w.place, 20)}`, s: [line(w.about, 140), `since ${shortDay(Number(w.created_at))}`, w.no_nudge ? "you said not to nudge" : ""].filter(Boolean).join(", ") }));
+  const doing = [
+    ...all("SELECT id, title, created_at FROM workers WHERE status = 'running' ORDER BY id").map((w) => ({ k: "", t: line(w.title, 100), s: `working on it now, since ${clock(Number(w.created_at))}` })),
+    ...list.jobs.map((t) => ({ k: `reminder:${t.id}`, t: line(t.name, 120), s: `once, ${moment(Number(t.next_run), now)}${t.paused ? " (paused)" : ""}` })),
+    ...all("SELECT id, name, next_run, paused FROM tasks WHERE enabled = 1 AND cron IS NOT NULL ORDER BY id LIMIT 40").map((t) => ({ k: `routine:${t.id}`, t: line(t.name, 120), s: t.paused ? "paused" : `repeats, next ${moment(Number(t.next_run), now)}` })),
+    ...all("SELECT id, kind, what, every_minutes, until FROM alerts WHERE enabled = 1 ORDER BY id LIMIT 40").map((a) => ({ k: `alert:${a.id}`, t: line(a.what, 160), s: a.kind === "digest" ? `a round-up every ${a.every_minutes >= 7 * 1440 ? "week" : "day"}` : `checked every ${a.every_minutes % 1440 === 0 ? (a.every_minutes === 1440 ? "day" : `${a.every_minutes / 1440} days`) : a.every_minutes % 60 === 0 ? `${a.every_minutes / 60} h` : `${a.every_minutes} min`} until ${shortDay(Number(a.until))}` })),
+  ];
+  // One line for each thing closed, the newest word on it. A to-do can be put back.
+  const seen = new Set<string>();
+  const closed = all("SELECT key, note, status, at FROM settled WHERE at > ? AND (key IS NULL OR key NOT LIKE 'reply:%') ORDER BY id DESC LIMIT 80", now - 7 * DAY).flatMap((c) => {
+    const item = String(c.key ?? "").startsWith("item:") ? Number(String(c.key).slice(5)) : String(c.key ?? "").startsWith("reminder:") ? Number(get("SELECT item_id FROM tasks WHERE id = ?", Number(String(c.key).slice(9)))?.item_id ?? 0) : 0;
+    const row = item ? get("SELECT text, done FROM list_items WHERE id = ?", item) : undefined;
+    const id = item ? `item:${item}` : String(c.key ?? c.note);
+    if (seen.has(id) || (row && !row.done)) return [];
+    seen.add(id);
+    return [{ k: row?.done ? `item:${item}` : "", t: line(row?.text ?? c.note, 200), s: `${c.status === "cancelled" ? "dismissed" : String(c.status).replace("_", " ")} ${shortDay(Number(c.at))}${row && String(c.note).includes(": ") && !/on the board$/.test(String(c.note)) ? `, ${line(String(c.note).slice(String(c.note).lastIndexOf(": ") + 2), 100)}` : ""}` }];
+  });
+  const day = today(now);
+  return {
+    name: config.assistantName, day, tasks,
+    replies: [...list.mine.filter((t) => !t.lane && t.reply).map((t) => said(t.reply!, true)), ...list.quiet.map((w) => said(w, false))],
+    cards: pendingCards().map((c) => ({ t: line(c.line, 200), at: moment(c.at, now) })),
+    asks: all("SELECT id, text FROM questions WHERE answered_at IS NULL ORDER BY id LIMIT 30").map((q) => ({ id: Number(q.id), t: line(q.text, 400) })),
+    waits, doing, closed: closed.slice(0, 40), did: doneUnasked(now),
+    doneToday: Number(get("SELECT COUNT(*) AS n FROM list_items WHERE done = 1 AND touched_at >= ? AND (list = ? OR project_id IS NOT NULL)", momentOn(day, "00:00"), TODO)?.n ?? 0),
+    projects: activeProjects().map((p) => ({ id: p.id, name: p.name, goal: p.goal, notes: p.notes, target: p.target ?? "", people: p.people.join(", "), aliases: p.aliases, log: all("SELECT at, entry FROM project_log WHERE project_id = ? ORDER BY at DESC, id DESC LIMIT 20", p.id).map((l) => ({ d: shortDay(Number(l.at)), e: line(l.entry, 400), s: "" })) })),
+    ideas: all("SELECT id, name, goal FROM project_ideas WHERE answered = 0 ORDER BY id LIMIT 5").map((i) => ({ id: Number(i.id), name: line(i.name, 80), goal: line(i.goal, 300) })),
   };
-  const did: OpenSection = { id: "did", title: "Done without asking, last 24 hours", hint: "Tell your assistant to undo any of these.", empty: "Nothing.", rows: doneUnasked(now) };
-  const [mine, ...rest] = sections;
-  return { updated: new Date(now).toISOString(), updatedText: formatTime(now), sections: [mine, questions, ...rest, did] };
 }
 
-/**
- * A mark of how the records stand, without reading anything outside this program: when it
- * changes, the board is out of date. Ages and other words that change by themselves are left out.
- */
-async function recordsMark(now: number): Promise<string> {
-  const { sections } = await openList(now, { replies: false });
-  const lines = sections.flatMap((s) => s.rows.map((r) => `${r.key}|${r.title}|${/\d:\d\d/.test(r.when ?? "") ? r.when : ""}`));
-  const asked = all("SELECT id FROM questions WHERE answered_at IS NULL").map((q) => q.id);
-  return crypto.createHash("sha1").update(JSON.stringify([lines, asked])).digest("hex");
+// ---- what the owner did on it ----------------------------------------------------------------------
+
+export interface BoardAnswer {
+  question: string;
+  words: string;
 }
+let answers: ((a: BoardAnswer[]) => Promise<unknown>) | undefined;
+let drafts: ((w: Waiting) => Promise<unknown>) | undefined;
+/** The main assistant registers how a typed answer, and a wish for a draft, reach it. */
+export const setBoardAnswers = (fn: typeof answers) => void (answers = fn);
+export const setBoardDrafts = (fn: typeof drafts) => void (drafts = fn);
 
-// ---- what the owner did on it ----------------------------------------------------------------
-
-const ACTIONS = new Set(["done", "remove", "snooze", "edit", "answer", "add"]);
-/** Nine tomorrow morning, or nine on the same weekday next week, on the owner's clock. */
-const later = (when: string, now: number) => nextCronRun(when === "next week" ? `0 9 * * ${new Date(now + 7 * DAY).getDay()}` : "0 9 * * *", new Date(when === "next week" ? now + 6 * DAY : now)) ?? now + DAY;
+const undos = new Map<string, () => void>();
+class Refused extends Error {}
+const no = (why: string): never => {
+  throw new Refused(why);
+};
 
 /**
- * Apply one thing the owner did on the board. Only the assistant's own records can be touched
- * from here, and only by a key of a kind the action is for. Returns what was done, in a few
- * words; or, for a typed answer, the question and the answer for the assistant to read.
+ * Apply one thing the owner did. Only the assistant's own records can be touched from here, and
+ * only by a key of a kind the action is for. Returns a token that undoes it.
  */
-export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): { done?: string; answer?: { question: string; words: string }; refused?: string } {
-  const raw = String(a.key ?? "").trim().slice(0, 220);
-  const key = raw.toLowerCase();
-  const action = String(a.action ?? "");
-  const value = plainWords(String(a.value ?? ""), 1000);
-  if (!ACTIONS.has(action)) return { refused: `an action the board does not have (${one(action, 30)})` };
-  const m = key.match(/^(reminder|routine|item|wait|alert|question|new|reply|texts|whatsapp|email):(.+)$/);
-  if (!m) return { refused: `a line the board does not have (${one(key, 60)})` };
-  const [, kind, rest] = m;
-  const id = Number(rest);
-  try {
-    if (action === "add") {
-      if (kind !== "new" || rest !== "todos" || !value) return { refused: "an addition that is not a to-do" };
-      run("INSERT INTO list_items (list, text, created_at, outside, added_by, touched_at) VALUES ('to-do', ?, ?, 0, 'owner', ?)", value.slice(0, 240), now, now);
-      return { done: `added "${one(value, 80)}" to your to-do list` };
-    }
-    if (kind === "question") {
-      const q = get("SELECT text FROM questions WHERE id = ? AND answered_at IS NULL", id);
-      if (!q) return { refused: "a question that is no longer open" };
-      if (action === "remove") {
-        run("UPDATE questions SET answered_at = ?, answer = '(dismissed on the board)' WHERE id = ?", now, id);
-        return { done: `dropped the question "${one(q.text, 80)}"` };
-      }
-      if (action !== "answer" || !value) return { refused: "a question can only be answered or dropped" };
-      run("UPDATE questions SET answered_at = ?, answer = ? WHERE id = ?", now, value, id);
-      return { answer: { question: String(q.text), words: value } };
-    }
-    if (kind === "reply" || kind === "texts" || kind === "whatsapp" || kind === "email") {
-      if (action !== "done") return { refused: "a conversation can only be ticked as needing no answer" };
-      // Kept under the conversation's own key, as it was shown: it stays off the list until something newer arrives there.
-      settle(kind === "reply" ? key : `reply:${key}`, "ignore", one(a.title, 120) || "a conversation", { now });
-      return { done: `noted that ${one(a.title, 80)} needs no reply` };
-    }
-    if (action === "done" || action === "remove") {
-      if (!["reminder", "routine", "item", "wait", "alert"].includes(kind) || !Number.isInteger(id)) return { refused: "a line that cannot be closed from the board" };
-      const closed = settle(`${kind}:${id}`, action === "done" && kind !== "routine" && kind !== "alert" ? "done" : "cancelled", one(a.title, 200) || `${kind} ${id}`, { because: action === "done" ? "ticked on the board" : "removed on the board", now });
-      return { done: closed.trim().replace(/\.$/, "") || `closed ${kind} ${id}` };
-    }
-    if (action === "snooze") {
-      if ((kind !== "reminder" && kind !== "item") || !Number.isInteger(id) || !/^(tomorrow|next week)$/.test(value)) return { refused: "only a to-do can be put off, to tomorrow or next week" };
-      if (kind === "item") {
-        // A to-do is put off by giving it a time: the one it has is moved, or it gets its first.
-        const item = get("SELECT text FROM list_items WHERE id = ? AND done = 0", id);
-        if (!item) return { refused: "a to-do that is no longer open" };
-        const at = later(value, now);
-        const has = get("SELECT id FROM tasks WHERE item_id = ? AND cron IS NULL ORDER BY enabled DESC, id DESC LIMIT 1", id);
-        const words = plainWords(String(item.text), 240);
-        if (has) run("UPDATE tasks SET enabled = 1, attempts = 0, paused = 0, next_run = ? WHERE id = ?", at, has.id);
-        else run("INSERT INTO tasks (name, prompt, cron, next_run, deliver, created_at, outside, plain, source, item_id) VALUES (?, ?, NULL, ?, 'telegram', ?, 0, 1, 'your board', ?)", words.slice(0, 80), words, at, now, id);
-        return { done: `set "${one(item.text, 80)}" to come up ${formatTime(at)}` };
-      }
-      const row = get("SELECT name, cron FROM tasks WHERE id = ?", id);
-      if (!row || row.cron) return { refused: "a reminder that is no longer there" };
-      const at = later(value, now);
-      run("UPDATE tasks SET enabled = 1, attempts = 0, paused = 0, next_run = ? WHERE id = ?", at, id);
-      return { done: `moved "${one(row.name, 80)}" to ${formatTime(at)}` };
-    }
-    if (action === "edit") {
-      if (!value) return { refused: "an edit with no words" };
-      if (kind === "item" && Number.isInteger(id)) {
-        if (!run("UPDATE list_items SET text = ?, touched_at = ? WHERE id = ? AND done = 0", value.slice(0, 240), now, id).changes) return { refused: "a to-do that is no longer open" };
-        // Its time, when it has one, says the new words.
-        run("UPDATE tasks SET prompt = ?, name = ? WHERE item_id = ? AND plain = 1 AND cron IS NULL", value.slice(0, 240), value.slice(0, 80), id);
-        return { done: `changed a to-do to "${one(value, 80)}"` };
-      }
-      if (kind === "reminder" && Number.isInteger(id)) {
-        // Only a plain reminder is a line of words; one that is carried out has instructions, which are not edited from a page.
-        if (!run("UPDATE tasks SET prompt = ?, name = ? WHERE id = ? AND plain = 1 AND cron IS NULL", value.slice(0, 240), value.slice(0, 80), id).changes) return { refused: "a reminder whose words cannot be changed from the board" };
-        return { done: `changed a reminder to "${one(value, 80)}"` };
-      }
-      return { refused: "a line whose words cannot be changed from the board" };
-    }
-  } catch (e) {
-    return { refused: (e as Error).message.slice(0, 160) };
+export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): { undo?: string; made?: number } {
+  const text = (v: unknown, n: number) => String(v ?? "").replace(/[\u0000-\u0008\u000b-\u001f]/g, " ").trim().slice(0, n);
+  const act = String(a.a ?? "");
+  const k = String(a.k ?? "").slice(0, 230);
+  const item = /^item:\d+$/.test(k) ? Number(k.slice(5)) : 0;
+  const open = (id: number) => (id && get("SELECT * FROM list_items WHERE id = ? AND done = 0", id)) || no("That task is no longer open.");
+  const project = (v: unknown) => (Number(v) ? (activeProjects().find((p) => p.id === Number(v)) ?? no("That project is no longer there.")) : undefined);
+  const day = (v: unknown) => (isDay(v) ? v : no("That is not a day."));
+  const waiting = () => read?.rows.find((w) => w.key === k) ?? no("That conversation is no longer waiting.");
+  const made = { items: [] as number[], projects: [] as number[], settled: [] as number[] };
+
+  if (act === "undo") {
+    const u = undos.get(String(a.token)) ?? no("That can no longer be undone.");
+    undos.delete(String(a.token));
+    u();
+    return {};
   }
-  return { refused: "something the board cannot do" };
-}
+  const list = /^list:.{1,60}$/.test(k) ? k.slice(5) : "";
+  const listIds = list ? all("SELECT id FROM list_items WHERE list = ?", list).map((r) => Number(r.id)) : [];
+  const touches = act === "join" ? [item, Number(String(a.into ?? "").match(/^item:(\d+)$/)?.[1] ?? 0)] : act === "project_finish" ? all("SELECT id FROM list_items WHERE project_id = ? AND done = 0", Number(a.id)).map((r) => Number(r.id)) : act === "project_new" ? all("SELECT item_id FROM project_ideas WHERE id = ? AND item_id IS NOT NULL", Number(a.idea) || 0).map((r) => Number(r.item_id)) : list ? listIds : [item];
+  const before = keep(touches.filter(Boolean), /^project_/.test(act) && Number(a.id) ? [Number(a.id)] : []);
 
-let syncing: Promise<BoardSync> | undefined;
-export interface BoardSync {
-  url: string;
-  done: string[];
-  refused: string[];
-  answers: Array<{ question: string; words: string }>;
-}
-
-/**
- * Bring the board and the records level: pick up what the owner did on the page, apply it, then
- * write the board afresh from the records. One at a time. `handAnswers` is how typed answers
- * reach the assistant (as outside content); without it they are only returned.
- */
-export function syncBoard(handAnswers?: (answers: BoardSync["answers"]) => Promise<unknown>): Promise<BoardSync> {
-  if (syncing) return syncing;
-  syncing = (async (): Promise<BoardSync> => {
-    const url = await ensurePage();
-    const call = (c: Omit<StoreCall, "url">) => pageStore({ ...c, url } as StoreCall);
-    const inbox = storedDocs(await call({ action: "list", collection: "inbox", query: { limit: 100 } })).filter((d) => /^[A-Za-z0-9_-]{1,64}$/.test(d.id));
-    const now = Date.now();
-    const out: BoardSync = { url, done: [], refused: [], answers: [] };
-    // Oldest first, as they were done.
-    inbox.sort((x, y) => String(x.data.at ?? "").localeCompare(String(y.data.at ?? "")));
-    for (const d of inbox) {
-      const r = applyBoardAction(d.data, now);
-      if (r.done) out.done.push(r.done);
-      if (r.refused) out.refused.push(r.refused);
-      if (r.answer) out.answers.push(r.answer);
-      audit({ label: "board" }, "board_action", { action: String(d.data.action ?? "").slice(0, 20), key: String(d.data.key ?? "").slice(0, 80) }, r.refused ? `refused: ${r.refused}`.slice(0, 200) : "applied, from the owner's board");
+  switch (act) {
+    case "done":
+    case "dismiss":
+      if (list) {
+        if (!listIds.length) no("There is no such list.");
+        settle(k, act === "done" ? "done" : "cancelled", `The ${list} list`, { now });
+      } else settle(`item:${open(item).id}`, act === "done" ? "done" : "cancelled", String(open(item).text), { because: act === "done" ? "ticked on the board" : "dismissed on the board", now });
+      break;
+    case "back":
+      if (!item || !reopenTodo(item, now)) no("That can't be put back.");
+      break;
+    case "due":
+      open(item);
+      if (a.day === null) changeTodo(item, { due: null, fyi: true }, now);
+      else changeTodo(item, { due: day(a.day), why: "" }, now);
+      break;
+    case "rem":
+      open(item);
+      changeTodo(item, { remindDays: a.days === null ? null : Number.isInteger(a.days) && Number(a.days) >= 0 && Number(a.days) <= 60 ? Number(a.days) : no("That is not a reminder.") }, now);
+      break;
+    case "project":
+      open(item);
+      changeTodo(item, { project: project(a.p)?.id ?? null }, now);
+      break;
+    case "today":
+      open(item);
+      changeTodo(item, { pulled: a.on ? today(now) : null }, now);
+      break;
+    case "title":
+      open(item);
+      changeTodo(item, { text: text(a.text, 240) || no("A task needs some words.") }, now);
+      break;
+    case "notes":
+      open(item);
+      changeTodo(item, { notes: text(a.text, 4000) }, now);
+      break;
+    case "step": {
+      const id = Number(a.id);
+      const done = a.done ? 1 : 0;
+      if (list ? !listIds.includes(id) || !run("UPDATE list_items SET done = ?, touched_at = ? WHERE id = ?", done, now, id).changes : !run("UPDATE item_steps SET done = ? WHERE id = ? AND item_id = ?", done, id, Number(open(item).id)).changes) no("That step is no longer there.");
+      break;
     }
-    const state = await boardState(now);
-    const known = Number(kv("board_state_version") ?? 0) || storedDocs(await call({ action: "get", collection: "board", doc_id: "state" }))[0]?.version;
-    const write = (version?: number) =>
-      call({ action: "batch", writes: [{ op: "set", collection: "board", doc_id: "state", data: state as unknown as Record<string, unknown>, ...(version ? { if_version: version } : {}) }, ...inbox.slice(0, 45).map((d) => ({ op: "delete" as const, collection: "inbox", doc_id: d.id, if_version: d.version }))] });
-    let answer: string;
-    try {
-      answer = await write(known);
-    } catch {
-      // The board's document moved on without this program knowing (it was restarted, say): read where it stands and write once more.
-      answer = await write(storedDocs(await call({ action: "get", collection: "board", doc_id: "state" }))[0]?.version);
+    case "addstep": {
+      const words = text(a.text, 200) || no("A step needs some words.");
+      if (list) made.items.push(Number(run("INSERT INTO list_items (list, text, created_at, touched_at, outside, added_by) VALUES (?, ?, ?, ?, 0, 'owner')", listIds.length ? list : no("There is no such list."), words, now, now).lastInsertRowid));
+      else if (!addStep(Number(open(item).id), words)) no("That task has all the steps it can hold.");
+      break;
     }
-    const version = Number(answer.match(/set "board"\/"state" \(version (\d+)\)/)?.[1] ?? 0);
-    if (version) setKv("board_state_version", String(version));
-    else run("DELETE FROM kv WHERE key = 'board_state_version'");
-    setKv("board_synced", String(now));
-    console.log(`[board] synced: ${inbox.length} thing(s) picked up, ${out.refused.length} refused, ${out.answers.length} answer(s)`);
-    if (out.answers.length && handAnswers) await handAnswers(out.answers).catch((e) => console.error("[board] could not hand over the answers:", (e as Error).message));
-    return out;
-  })().finally(() => void (syncing = undefined));
-  return syncing;
+    case "join":
+      if (!joinTodos(item, touches[1], now)) no("Those two can't be joined.");
+      break;
+    case "add":
+      made.items.push(createTodo(text(a.title, 240) || no("A task needs some words."), { due: a.due == null ? undefined : day(a.due), project: project(a.p)?.id, steps: Array.isArray(a.steps) ? a.steps.map((s) => text(s, 200)).filter(Boolean) : [], by: "owner", now }));
+      break;
+    case "reply_none":
+      settle(`reply:${waiting().key}`, "ignore", line(waiting().who, 120), { now });
+      break;
+    case "reply_need":
+      run("INSERT INTO reply_judged (key, at, need, by_owner) VALUES (?, ?, 1, 1) ON CONFLICT(key) DO UPDATE SET at = excluded.at, need = 1, by_owner = 1", waiting().key.toLowerCase(), waiting().at);
+      break;
+    case "reply_later": {
+      const w = waiting();
+      made.items.push(createTodo(`Reply to ${line(w.who, 80)}`, { due: day(a.day), remindDays: 0, notes: `They wrote: ${line(plain(w.preview), 300)}`, about: w.key, outside: true, by: "owner", now }));
+      break;
+    }
+    case "reply_draft": {
+      const w = waiting();
+      void drafts?.(w).catch((e) => console.error("[board] could not ask for a draft:", (e as Error).message));
+      return {};
+    }
+    case "project_new": {
+      const name = text(a.name, 80) || no("A project needs a name.");
+      const id = createProject({ name, goal: text(a.goal, 400), target: isDay(a.target) ? a.target : undefined, now });
+      made.projects.push(id);
+      run("UPDATE projects SET people = ? WHERE id = ?", text(a.people, 200), id);
+      const idea = get("SELECT id, item_id FROM project_ideas WHERE id = ?", Number(a.idea) || 0);
+      if (idea) run("UPDATE project_ideas SET answered = 1 WHERE id = ?", idea.id);
+      // The to-do that was really this project becomes part of it.
+      if (idea?.item_id) changeTodo(Number(idea.item_id), { project: id }, now);
+      for (const t of Array.isArray(a.first) ? a.first.slice(0, 20) : []) if (text(t, 240)) made.items.push(createTodo(text(t, 240), { project: id, by: "owner", now }));
+      break;
+    }
+    case "project_edit": {
+      const p = project(a.id) ?? no("That project is no longer there.");
+      run("UPDATE projects SET name = ?, goal = ?, people = ?, target = ?, updated_at = ? WHERE id = ?", text(a.name, 80) || p.name, text(a.goal, 400), text(a.people, 200), isDay(a.target) ? a.target : null, now, p.id);
+      break;
+    }
+    case "project_notes":
+      run("UPDATE projects SET notes = ?, updated_at = ? WHERE id = ?", text(a.text, 20_000), now, (project(a.id) ?? no("That project is no longer there.")).id);
+      break;
+    case "project_finish":
+      finishProject((project(a.id) ?? no("That project is no longer there.")).id, now);
+      break;
+    case "idea_no":
+      if (!run("UPDATE project_ideas SET answered = 1 WHERE id = ?", Number(a.id) || 0).changes) no("That is no longer there.");
+      break;
+    case "answer": {
+      const q = get("SELECT id, text FROM questions WHERE id = ? AND answered_at IS NULL", Number(a.id) || 0) ?? no("That question is no longer open.");
+      // Words for the assistant to read: they go through the same gate as anything else.
+      const words = plainWords(text(a.text, 1000), 1000) || no("An answer needs some words.");
+      run("UPDATE questions SET answered_at = ?, answer = ? WHERE id = ?", now, words, q.id);
+      void answers?.([{ question: String(q.text), words }]).catch((e) => console.error("[board] could not hand over an answer:", (e as Error).message));
+      return {};
+    }
+    case "drop_question":
+      if (!run("UPDATE questions SET answered_at = ?, answer = '(dismissed on the board)' WHERE id = ? AND answered_at IS NULL", now, Number(a.id) || 0).changes) no("That question is no longer open.");
+      return {};
+    case "stop":
+      if (!/^(wait|routine|alert|reminder):\d+$/.test(k)) no("That can't be stopped here.");
+      settle(k, k.startsWith("wait:") ? "done" : "cancelled", text(a.title, 200) || k, { because: "stopped on the board", now });
+      return {};
+    default:
+      no("The board can't do that.");
+  }
+  for (const s of all("SELECT id FROM settled WHERE id > ?", before.settled)) made.settled.push(Number(s.id));
+  const token = crypto.randomBytes(9).toString("base64url");
+  undos.set(token, () => restore(before, made));
+  if (undos.size > 30) undos.delete(undos.keys().next().value!);
+  return { undo: token, made: made.projects[0] };
 }
 
-let handOver: Parameters<typeof syncBoard>[0];
-/** The main assistant registers how typed answers from the board reach it. */
-export const setBoardAnswers = (fn: typeof handOver) => void (handOver = fn);
+// ---- an open page is told when something changes ----------------------------------------------------
 
-let marked: { records?: string; replies?: string; repliesAt: number } = { repliesAt: 0 };
-const REPLIES_EVERY = 10 * 60_000;
+const listeners = new Set<http.ServerResponse>();
+const changed = () => {
+  for (const l of listeners) l.write("data: changed\n\n");
+};
+let mark = "";
+let watching: NodeJS.Timeout | undefined;
+/** While a page is open, the records are looked at every two seconds, and the conversations every minute. */
+function watchRecords() {
+  if (watching) return;
+  watching = setInterval(() => {
+    if (!listeners.size) return void (clearInterval(watching), (watching = undefined));
+    void boardState()
+      .then((s) => {
+        const now = crypto.createHash("sha1").update(JSON.stringify(s)).digest("hex");
+        if (mark && now !== mark) changed();
+        mark = now;
+      })
+      .catch(() => {});
+  }, 2000);
+  watching.unref?.();
+}
 
-/**
- * Called every minute. Once the board exists it is brought level in the daytime whenever the
- * records behind it have changed (so within about a minute of anything being added, moved or
- * closed), whenever who is waiting on them has changed (looked at every ten minutes), and
- * otherwise every so often, to pick up what was ticked on the page.
- */
+/** Every so often in the daytime, whether or not a page is open: who is waiting, and whether each needs an answer, so the board, a call and the morning plan all have it ready. */
 export async function boardTick(now = Date.now()): Promise<void> {
-  if (!config.boardSyncMinutes || !boardUrl()) return;
   const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: config.timezone, hour: "2-digit", hour12: false }).format(now));
-  if (hour < 7 || hour >= 23) return;
-  const records = await recordsMark(now).catch(() => marked.records);
-  let replies = marked.replies;
-  if (now - marked.repliesAt >= REPLIES_EVERY) {
-    replies = await needsReply(14, now).then((r) => r.rows.map((w) => `${w.key}|${w.at}`).join("\n")).catch(() => marked.replies);
-    marked.repliesAt = now;
-  }
-  // The first look after a start only takes the mark: the timer decides whether the board is due.
-  const changed = (marked.records !== undefined && records !== marked.records) || (marked.replies !== undefined && replies !== marked.replies);
-  marked = { ...marked, records, replies };
-  if (!changed && now - Number(kv("board_synced") ?? 0) < config.boardSyncMinutes * 60_000) return;
-  setKv("board_synced", String(now));
-  await syncBoard(handOver).catch((e) => console.error("[board] could not sync:", (e as Error).message));
-  // What the sync itself applied from the page is not a change to sync again for.
-  marked.records = await recordsMark(Date.now()).catch(() => marked.records);
+  if (hour < 6 || hour >= 23 || (read && now - read.at < 10 * 60_000)) return;
+  await refreshReplies(now);
 }
-/** Tests start each case with nothing remembered. */
-export const forgetBoardMarks = () => void (marked = { repliesAt: 0 });
+
+// ---- serving it --------------------------------------------------------------------------------------
+
+const TYPES: Record<string, string> = { ".woff2": "font/woff2", ".png": "image/png" };
+const COMMON = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin", "X-Frame-Options": "DENY" };
+
+function body(req: http.IncomingMessage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let got = "";
+    req.on("data", (c) => {
+      got += c;
+      if (got.length > 60_000) req.destroy();
+    });
+    req.on("end", () => resolve(got));
+    req.on("error", reject);
+    req.on("close", () => reject(new Error("closed")));
+  });
+}
+
+export async function handleBoard(req: http.IncomingMessage, res: http.ServerResponse) {
+  const deny = (code: number, why: string) => void res.writeHead(code, { ...COMMON, "Content-Type": "text/plain" }).end(why);
+  // Tailscale writes the account a request came from into this header and strips any copy the sender wrote. No header: not the owner's network.
+  const status = await phoneStatus();
+  const from = String(req.headers["tailscale-user-login"] ?? "").toLowerCase();
+  if ("problem" in status || !from || from !== status.login) return deny(403, "Not allowed.");
+  const base = (await boardUrl())!;
+  const url = new URL(req.url ?? "/", base);
+  const json = (v: unknown) => void res.writeHead(200, { ...COMMON, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }).end(JSON.stringify(v));
+
+  if (req.method === "POST") {
+    if (url.pathname !== "/do") return deny(404, "Not found.");
+    // Another site open on the same phone can make a browser send a request here, but not with this origin and this type.
+    if (req.headers.origin !== base || !/^application\/json\b/.test(String(req.headers["content-type"])) || (req.headers["sec-fetch-site"] && req.headers["sec-fetch-site"] !== "same-origin")) return deny(403, "Not allowed.");
+    let a: Record<string, unknown>;
+    try {
+      a = JSON.parse(await body(req));
+      if (!a || typeof a !== "object" || Array.isArray(a)) throw new Error("not an object");
+    } catch {
+      return deny(400, "Not understood.");
+    }
+    try {
+      const done = applyBoardAction(a);
+      audit({ label: "board" }, "board_action", { action: String(a.a ?? "").slice(0, 20), key: String(a.k ?? a.id ?? "").slice(0, 80) }, "applied, from the owner's board");
+      changed();
+      return json({ ...done, state: await boardState() });
+    } catch (e) {
+      const why = e instanceof Refused || e instanceof ToolError ? e.message : "That did not work, so nothing was changed.";
+      if (!(e instanceof Refused || e instanceof ToolError)) console.error("[board] an action failed:", (e as Error).message);
+      audit({ label: "board" }, "board_action", { action: String(a.a ?? "").slice(0, 20), key: String(a.k ?? a.id ?? "").slice(0, 80) }, `refused: ${why}`.slice(0, 200));
+      return json({ error: why });
+    }
+  }
+  if (req.method !== "GET") return deny(405, "Not allowed.");
+  if (url.pathname === "/") {
+    const nonce = crypto.randomBytes(16).toString("base64");
+    const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+    return void res.writeHead(200, { ...COMMON, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": csp }).end(fs.readFileSync(path.join(here, "page.html"), "utf8").replace("__NONCE__", nonce));
+  }
+  if (url.pathname === "/state") return json(await boardState());
+  if (url.pathname === "/events") {
+    res.writeHead(200, { ...COMMON, "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
+    res.write(": open\n\n");
+    listeners.add(res);
+    const beat = setInterval(() => res.write(": still here\n\n"), 25_000);
+    beat.unref?.();
+    res.on("close", () => void (listeners.delete(res), clearInterval(beat)));
+    return watchRecords();
+  }
+  if (url.pathname === "/manifest.json") return json({ name: "Tasks", short_name: "Tasks", start_url: "/", display: "standalone", background_color: "#eeeeeb", theme_color: "#eeeeeb", icons: [{ src: "/icon.png", sizes: "180x180", type: "image/png" }] });
+  const file = url.pathname.match(/^\/(icon\.png|fonts\/[a-z0-9-]+\.woff2)$/)?.[1];
+  if (file && fs.existsSync(path.join(here, file))) return void res.writeHead(200, { ...COMMON, "Content-Type": TYPES[path.extname(file)], "Cache-Control": "private, max-age=604800" }).end(fs.readFileSync(path.join(here, file)));
+  return deny(404, "Not found.");
+}
+
+let server: http.Server | undefined;
+/** Publish the board inside the owner's private network. Said again now and then, so a cleared Tailscale setting mends itself. */
+async function publish(socket: string, quiet = false): Promise<void> {
+  if (socket !== socketPath || !fs.existsSync(config.tailscaleSocket)) return;
+  const url = await boardUrl();
+  if (!url) return void (quiet || console.log("[board] off until this Mac is on the owner's private network: run `npm run phone-setup`"));
+  await tailscale(["serve", "--bg", `--https=${BOARD_PORT}`, `unix:${socket}`], 20_000)
+    .then(() => quiet || console.log(`[board] at ${url}, reachable only from the owner's own devices`))
+    .catch((e) => console.error(`[board] could not be published inside Tailscale: ${(e as Error).message}`));
+}
+
+export function startBoard(socket = socketPath): http.Server {
+  if (server) return server;
+  fs.rmSync(socket, { force: true });
+  server = http.createServer((req, res) => {
+    handleBoard(req, res).catch((e) => {
+      console.error("[board] a request failed:", (e as Error).message);
+      if (!res.headersSent) res.writeHead(500);
+      res.end();
+    });
+  });
+  // Created closed to everyone but the owner from its first moment.
+  const umask = process.umask(0o077);
+  server.on("error", (e) => (process.umask(umask), console.error("[board] could not start:", e.message)));
+  server.listen(socket, () => {
+    process.umask(umask);
+    fs.chmodSync(socket, 0o600);
+    void publish(socket);
+  });
+  setInterval(() => void publish(socket, true), 3600_000).unref();
+  return server;
+}
+export function stopBoard() {
+  for (const l of listeners) l.end();
+  server?.close();
+  server = undefined;
+}
+/** Tests stand in for the conversations. */
+export const setBoardReplies = (rows: Waiting[]) => void (read = { at: Date.now(), rows, missed: [] });
 
 export const boardTools: ToolDef[] = [
   {
     name: "board",
     description:
-      'Their board: one page showing everything open (who is waiting on them, reminders, to-dos, who they are waiting on, your questions for them, cards not yet answered, what you did without asking), where they can tick things off, put them off, edit them, add a to-do and type answers to your questions. action "send": bring it up to date and text them its link; use it when they ask to see what is open, for "the board", or for a summary of everything. action "read": pick up what they have done on it right now and apply it; use it when they say they have updated, ticked or answered things on the board. Ticks and edits are applied by the system; typed answers come back to you to read.',
+      "Text them the link to their board: a page on their own devices with everything that is theirs to do (tasks by due date, projects, who is waiting on them, your questions for them, what was closed), where they can add, tick, move and edit. It is always up to date, and what they do on it is applied at once, so never offer to update or read it. Use it when they ask for the board or to see everything.",
     risk: "safe",
-    input_schema: { type: "object", properties: { action: { type: "string", enum: ["send", "read"] } }, required: ["action"] },
-    async run(input, ctx) {
-      if (input.action !== "send" && input.action !== "read") throw new ToolError('"action" must be "send" or "read".');
-      let r: BoardSync;
-      try {
-        r = await syncBoard();
-      } catch (e) {
-        throw new ToolError(`The board could not be reached: ${(e as Error).message}. Tell them, and answer from open_items in a few lines instead.`);
-      }
-      if (input.action === "send") await notify(`Your board\n${r.url}`);
-      // What they typed on a page is words to read, like any other outside text.
-      if (r.answers.length) ctx.outputIsOutside = true;
-      return [
-        input.action === "send" ? "The board is up to date and its link was texted to them. Do not repeat the link; reply with one short line." : "The board has been read and brought up to date.",
-        r.done.length ? `Applied from the board: ${r.done.join("; ")}.` : input.action === "read" ? "Nothing new had been ticked or changed on it." : "",
-        r.refused.length ? `Not applied: ${r.refused.join("; ")}.` : "",
-        ...r.answers.map((a) => `They answered a question of yours on the board.\nYour question: ${neutralize(a.question)}\nTheir answer, typed on the board: ${neutralize(a.words)}`),
-      ]
-        .filter(Boolean)
-        .join("\n");
+    input_schema: { type: "object", properties: {} },
+    async run() {
+      const url = await boardUrl();
+      if (!url) throw new ToolError("The board needs this Mac to be on their private network (Tailscale), and it is not: `npm run phone-setup` on the Mac sets it up. Tell them, and answer from open_items in a few lines instead.");
+      await notify(`Your board (Tailscale has to be on)\n${url}`);
+      return "Its link was texted to them. Do not repeat the link; reply with one short line.";
     },
   },
   {

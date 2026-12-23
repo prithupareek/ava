@@ -46,7 +46,7 @@ const waiting = new Map<string, Waiting>();
 
 // ---- Tailscale -------------------------------------------------------------------------------
 
-const tailscale = (args: string[], ms = 10_000) =>
+export const tailscale = (args: string[], ms = 10_000) =>
   new Promise<string>((resolve, reject) => execFile(config.tailscaleBin, ["--socket", config.tailscaleSocket, ...args], { timeout: ms, maxBuffer: 4 << 20 }, (e, out, err) => (e ? reject(new Error(String(err || e.message).trim().split("\n")[0])) : resolve(String(out)))));
 
 type PhoneStatus = { base: string; login: string } | { problem: string };

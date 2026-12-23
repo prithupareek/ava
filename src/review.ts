@@ -1,3 +1,4 @@
+import { nextInProject } from "./todo";
 import { formatTime, today } from "./config";
 import { all } from "./db";
 import { neutralize } from "./tools/types";
@@ -68,8 +69,8 @@ export function weekInReview(now = Date.now()): string {
   if (people.length) out.push(`People added or updated: ${people.map((p) => `${p.name}${p.relation ? ` (${p.relation})` : ""}`).join(", ")}`);
   const skills = all("SELECT name FROM skills WHERE updated_at >= ?", since);
   if (skills.length) out.push(`Procedures saved or changed: ${skills.map((s) => s.name).join(", ")}`);
-  const projects = all("SELECT name, status, next_step FROM projects WHERE updated_at >= ?", since);
-  if (projects.length) out.push(`Projects that moved: ${projects.map((p) => `${p.name} (${p.status}${p.next_step ? `; next: ${p.next_step}` : ""})`).join("; ")}`);
+  const projects = all("SELECT id, name, status FROM projects WHERE updated_at >= ?", since);
+  if (projects.length) out.push(`Projects that moved: ${projects.map((p) => `${p.name} (${p.status}${p.status === "active" && nextInProject(Number(p.id)) ? `; next: ${nextInProject(Number(p.id))}` : ""})`).join("; ")}`);
   const feedback = all("SELECT kind, text, outside, status, resolution FROM feedback WHERE created_at >= ?", since);
   // Each says where it stands: fixed, and how; or logged and not fixed yet. A promise to do better is only true of the first kind.
   const stands = (f: Record<string, any>) => (f.status === "done" ? (f.resolution ? `FIXED. What changed: ${String(f.resolution).slice(0, 300)}` : "closed without a change") : "LOGGED, NOT FIXED YET: nothing about how you work has changed for this");

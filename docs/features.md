@@ -6,34 +6,34 @@ Everything here works by text in Telegram and, unless it says otherwise, on a ph
 
 ### Everyday things
 
-- **One list of what is yours to do.** There is one kind of thing, a to-do: a line of words.
-  It can have a time it is brought up at (then it is also a reminder), a list it belongs to,
-  and a conversation it is about. A conversation where someone you know is waiting for your
-  reply (texts, WhatsApp, email, the last word not yours) is on the same list, worked out from
-  the messages each time. "What's open?", "who's waiting on me?" and "what am I forgetting?"
-  are all answered from that one list, in one order: what was brought up and not done, who is
-  waiting, what comes up today, then the rest.
-- **Nothing leaves the list by itself.** A reminder that goes off stays on the list, marked
-  "reminded, not done", until you say it is done or dropped. Telling it something is done,
-  paid or no longer wanted closes it for good.
-- **One thing is there once.** Asking for a reminder about something already on a list gives
-  that to-do a time, not a second entry. Words already on the list are not added again. A
-  to-do set about a conversation is one line with that conversation, and closes when your
-  reply goes out through the assistant.
-- Beside the list, and not yours to do: who you are **waiting on**, and what the assistant
-  does **by itself** (routines, checks).
-- **On a call** the list is said a few at a time, with how many are left; "anything else?"
-  goes on from there until the list ends.
-- **The board.** "Send me the board" texts you a link to one page showing the same list, then
-  questions the assistant has for you, cards you have not answered, who you are waiting on,
-  what it does by itself, what was closed in the last week (by you or by it, with the
-  reason), and what it did without asking in the last day. Tick something off, put a to-do
-  off to tomorrow or next week, edit a line, add a to-do, tick a conversation as needing no
-  answer, or type an answer to a question. The page is brought up to date within about a
-  minute of anything changing, and what you do there is picked up within half an hour, or at
-  once when you say "read the board". A tick is never an approval: anything that would send,
-  book or delete still comes to you on a card. The page lives on your own claude.ai account
-  (the list is stored there), so your other Claude chats can read it too.
+- **One list of what is yours to do.** Everything is a to-do: a line of words with the day it
+  is due and, when it helps, a project, steps, notes and a reminder. Say it in one breath
+  ("for the garden: order the bricks, measure the wall, ring the yard, by the 10th") and it is
+  written down with all of that. If you give no date it picks one, says so, and marks it as a
+  guess until you agree. The list is in four parts by due date: **Today** (with anything late),
+  **This week**, **Soon** (the next 30 days) and **Low / FYI**. Ask what is open and it says
+  Today, who is waiting on you, and This week, then how many are in the rest.
+- **Due dates and reminders are two things.** The due date is when it has to be done. The
+  reminder comes the day before at 9:00 unless you say otherwise, and moves when the due date
+  moves. Putting off a reminder never moves the due date. "Remind me at six to..." sets one for
+  that time.
+- **Nothing leaves the list by itself.** Not when a date passes, not when a reminder goes off,
+  not when the last step is ticked: it asks. One thing is on the list once, and what happens on
+  it (someone wrote back, a date was agreed) is added to it with where that was seen.
+- **Who is waiting on you.** People you know who seem to need an answer are on the list, from
+  texts, WhatsApp and email. A thank-you or a bare link is counted, not listed. A to-do about a
+  conversation is one line with it, and closes when your reply goes out through the assistant.
+- **Projects** are what you are working towards over weeks: a goal, the people, the to-dos, where
+  it stands, and a dated record of what happened. You start one by asking or on the board; the
+  assistant may suggest one, and never starts one unasked. A packing or shopping list is a
+  checklist, and shows as one line.
+- **The board** is a page on your own phone and computers with all of this: tick, swipe, move,
+  edit, add in one line, join two that are the same, answer its questions, see what it did
+  without asking, put back what was closed, and undo. "Send me the board" texts its link. It is served by your Mac over Tailscale
+  (`npm run phone-setup`, the same step as signing in from your phone), so it is up to date the
+  moment anything changes and only your devices can open it. On an iPhone, Share, then "Add to
+  Home Screen", makes it an app. A tick is never an approval: anything that would send, spend or
+  share still gets its card.
 - On WhatsApp it reads whole conversations by the person's name, finds messages by who wrote
   them, and names people only from your contacts: a number nobody has a name for is called an
   unknown number, never guessed at.

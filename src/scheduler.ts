@@ -1,10 +1,11 @@
 import { incident } from "./feedback";
 import { noteToHistory, runTurn } from "./agent";
-import { formatTime, NAGS_PER_DAY, NAG_DAYS, quietEnds } from "./config";
+import { formatTime, NAGS_PER_DAY, NAG_DAYS, quietEnds, today } from "./config";
+import { DUE_SOURCE, daysTo } from "./todo";
 import { limitedUntilNow } from "./llm";
 import { neutralize } from "./tools/types";
 import { all, run } from "./db";
-import { nextCronRun, plainWords, settledAsDone, sourceLine } from "./tools/schedule";
+import { madeBy, nextCronRun, plainWords, settledAsDone, sourceLine } from "./tools/schedule";
 
 export interface Delivery {
   text: (message: string, o?: { silent?: boolean }) => Promise<void>;
@@ -50,7 +51,7 @@ export async function tick(deliver: Delivery, now = Date.now()): Promise<void> {
       // thing, whether this is plainly done already, in a run that counts as having read outside
       // content (look-ups only). If that look fails for any reason, the reminder still goes out.
       if (task.plain) {
-        const words = `Reminder: ${String(task.prompt)}${sourceLine(task.source, task.outside, task.prompt)}`;
+        const words = `Reminder: ${String(task.prompt)}${dueLine(task, now)}${sourceLine(task.source === DUE_SOURCE ? "" : task.source, task.outside, task.prompt)}`;
         console.log(`[scheduler] plain reminder ${task.id} is due`);
         let done: string | undefined;
         // A second try at delivering does not ask again: the answer was "send it".
@@ -228,6 +229,14 @@ export function startScheduler(deliver: Delivery) {
   return setInterval(() => void tick(deliver), TICK_MS);
 }
 
+/** When what a reminder is about has to be done, said after its words. A day that is only a guess is not said as if it were theirs. */
+function dueLine(task: Record<string, any>, now: number): string {
+  const t = task.item_id ? all("SELECT due, due_why FROM list_items WHERE id = ?", task.item_id)[0] : undefined;
+  if (!t?.due || t.due_why) return "";
+  const n = daysTo(String(t.due), today(now));
+  return `\n${n < 0 ? `It was due ${-n} day${n === -1 ? "" : "s"} ago.` : n === 0 ? "Due today." : n === 1 ? "Due tomorrow." : `Due in ${n} days.`}`;
+}
+
 // A button press changes a reminder without a word passing through the conversation, so the
 // assistant is told in a line of its own.
 const nameOf = (task: { name?: unknown }) => String(task.name ?? "").replace(/\s+/g, " ").slice(0, 120);
@@ -240,6 +249,9 @@ export function answerReminder(id: number, what: "done" | "hour" | "tomorrow" | 
   if (what === "drop") {
     run("UPDATE tasks SET enabled = 0, next_run = NULL, nags_left = 0 WHERE id = ?", id);
     run("INSERT INTO task_runs (task_id, at, result) VALUES (?, ?, ?)", id, Date.now(), "[removed by them]");
+    // The to-do it was written down with goes too, unless it was there before or has been changed since.
+    const made = madeBy(id);
+    if (made) run("UPDATE list_items SET done = 2 WHERE id = ?", made);
     noteToHistory(`They removed the reminder you set, "${nameOf(task)}" [${id}]. They do not want it: do not set it again.`, Boolean(task.outside));
     return "Removed.";
   }

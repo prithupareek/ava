@@ -19,6 +19,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { config, formatTime } from "./config";
 import { all, get, run } from "./db";
 import { logFeedback } from "./feedback";
+import { TODO_LISTS, createTodo, nextInProject } from "./todo";
 
 console.log = (...a: unknown[]) => console.error(...a);
 
@@ -28,7 +29,7 @@ const text = (v: unknown) => String(v ?? "").trim();
 const projectBody = (id: number) => {
   const p = get("SELECT * FROM projects WHERE id = ?", id)!;
   const log = all("SELECT at, entry FROM project_log WHERE project_id = ? ORDER BY id DESC LIMIT 40", id);
-  return [`Goal: ${p.goal}`, `Status: ${p.status}${p.next_step ? `\nNext: ${p.next_step}` : ""}`, p.notes ? `Where it stands:\n${p.notes}` : "", log.length ? `Log:\n${log.map((l) => `- ${formatTime(l.at)}: ${l.entry}`).join("\n")}` : ""].filter(Boolean).join("\n\n");
+  return [`Goal: ${p.goal}`, `Status: ${p.status}${nextInProject(id) ? `\nNext: ${nextInProject(id)}` : ""}`, p.notes ? `Where it stands:\n${p.notes}` : "", log.length ? `Log:\n${log.map((l) => `- ${formatTime(l.at)}: ${l.entry}`).join("\n")}` : ""].filter(Boolean).join("\n\n");
 };
 const like = (query: string) => {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -64,7 +65,7 @@ const tools: Tool[] = [
         const p = get("SELECT name FROM projects WHERE id = ?", Number(a.id));
         return p ? `# ${p.name}\n\n${projectBody(Number(a.id))}` : `There is no project ${a.id}.`;
       }
-      return all("SELECT id, name, goal, status, next_step, updated_at FROM projects ORDER BY status = 'active' DESC, updated_at DESC").map((p) => `[${p.id}] ${p.name} (${p.status}, updated ${formatTime(p.updated_at)}): ${p.goal}${p.next_step ? ` Next: ${p.next_step}` : ""}`).join("\n") || "No projects yet.";
+      return all("SELECT id, name, goal, status, updated_at FROM projects ORDER BY status = 'active' DESC, updated_at DESC").map((p) => `[${p.id}] ${p.name} (${p.status}, updated ${formatTime(p.updated_at)}): ${p.goal}${nextInProject(Number(p.id)) ? ` Next: ${nextInProject(Number(p.id))}` : ""}`).join("\n") || "No projects yet.";
     },
   },
   {
@@ -119,7 +120,9 @@ const tools: Tool[] = [
       if (text(a?.list)) {
         const list = text(a.list).toLowerCase().replace(/[^a-z0-9 -]+/g, "").trim().slice(0, 40);
         if (!list) return "The list name must be a few plain words.";
-        run("INSERT INTO list_items (list, text, created_at, outside) VALUES (?, ?, ?, 1)", list, title, now);
+        // On a to-do list it is a to-do, with a day to check; on any other, a line of a checklist.
+        if (TODO_LISTS.test(list)) createTodo(title, { outside: true, from: `from ${from(a)}`, now });
+        else run("INSERT INTO list_items (list, text, created_at, outside) VALUES (?, ?, ?, 1)", list, title, now);
         return `Added to the "${list}" list.`;
       }
       const r = run("INSERT INTO notes (title, body, created_at, updated_at, outside) VALUES (?, ?, ?, ?, 1)", `${title} (from ${from(a)})`, text(a?.body).slice(0, 60_000), now, now);

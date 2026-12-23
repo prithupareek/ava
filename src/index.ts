@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
 import { calendarHelperBuilt } from "./tools/apple-calendar";
-import { boardTick } from "./board";
+import { boardTick, startBoard, stopBoard } from "./board";
+import { moveToTodosOnce } from "./todo";
 import { joinDuplicatesOnce } from "./tools/open";
 import fs from "node:fs";
 import path from "node:path";
@@ -77,6 +78,8 @@ void connectorReport().then((r) => console.log(r.split("\n").map((l) => `[connec
 startExtensionBridge();
 // The page the owner types a password or a code into, reachable only from their own phone.
 startPhone();
+// Their board, on their own devices only.
+startBoard();
 console.log(`[browser] waiting for the Chrome extension to connect. If it never does, open the Chrome profile it is installed in, or load the "extension" folder at chrome://extensions.`);
 
 const deliver: Delivery = {
@@ -90,6 +93,9 @@ recoverLostRuns();
 try {
   const joined = joinDuplicatesOnce();
   if (joined.length) console.log(`[list] joined what was kept twice: ${joined.join("; ")}`);
+  // Once: to-dos became full records, with a due day, a project and steps.
+  const moved = moveToTodosOnce();
+  if (moved) console.log(`[list] ${moved}`);
 } catch (e) {
   console.error("[list] could not join duplicates:", (e as Error).message);
 }
@@ -110,8 +116,8 @@ startBusyFile();
 if (process.platform === "darwin" && config.macApps.includes("calendar") && !calendarHelperBuilt()) {
   execFile("bin/calendar-helper", [], { timeout: 300_000 }, (err, out) => console.log(`[calendar] ${err ? `the calendar helper was not built: ${String(out || err.message).trim().split("\n").at(-1)}` : "built the calendar helper"}`));
 }
-// The owner's board is brought level with the records every so often in the daytime (see board.ts).
-if (config.boardSyncMinutes) setInterval(() => void boardTick().catch(() => {}), 60_000).unref();
+// Who is waiting on the owner is read every so often in the daytime, so the board has it ready (see board.ts).
+setInterval(() => void boardTick().catch(() => {}), 60_000).unref();
 // See keepPromptWarm: one tiny request when nearly an hour has passed in the daytime with nothing asked.
 if (config.keepWarmMinutes) setInterval(() => void keepPromptWarm().catch(() => {}), 60_000).unref();
 
@@ -121,6 +127,7 @@ const shutdown = async () => {
   voice?.server.close();
   stopExtensionBridge();
   stopPhone();
+  stopBoard();
   closeWarm();
   await closeMcp();
   process.exit(0);

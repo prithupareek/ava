@@ -8,7 +8,9 @@ import { googleEnabled, googleTools } from "./google";
 import { macTools, on, photoHint } from "./mac";
 import { renderMail, searchMail } from "./mail";
 import { nearlyTheSameName } from "../names";
+import { isDay, projectNamed } from "../todo";
 import { lookUp } from "./index";
+import { plainWords } from "./schedule";
 import { WHATSAPP_MESSAGES, mailQueryInput, mailTool } from "./brief";
 import { ToolDef, ToolError, TurnContext, firstLine, requireString, systemCtx } from "./types";
 
@@ -27,13 +29,20 @@ import { ToolDef, ToolError, TurnContext, firstLine, requireString, systemCtx } 
 
 const mark = (ctx: TurnContext) => (ctx.tainted ? 1 : 0);
 
+/** The next to-do of a project, by its due day: what stands in for a "next step", so there is one place it is written. Words from outside are not shown here. */
+const nextOf = (project: number) => {
+  const t = get("SELECT text, due, outside FROM list_items WHERE project_id = ? AND done = 0 ORDER BY due IS NULL, due, id LIMIT 1", project);
+  const n = Number(get("SELECT COUNT(*) AS n FROM list_items WHERE project_id = ? AND done = 0", project)?.n ?? 0);
+  return t ? ` ${n} open to-do${n === 1 ? "" : "s"}${t.outside ? "" : `, next: ${String(t.text).slice(0, 120)}${t.due ? ` (due ${t.due})` : ""}`}.` : "";
+};
+
 /** Active projects, for the top of every turn. */
 export function projectsBlock(): string {
   const rows = all("SELECT id, name, goal, next_step, outside FROM projects WHERE status = 'active' ORDER BY updated_at DESC LIMIT 12");
   // This text is read as the assistant's own knowledge on every turn. A project touched while
   // outside content was in play is listed by its number only: even its name may be words someone
   // else chose. All of it is read on request, as outside content.
-  return rows.length ? rows.map((p) => (p.outside ? `[${p.id}] (saved from outside content; open it with project_view)` : `[${p.id}] ${p.name}: ${p.goal}${p.next_step ? ` Next: ${p.next_step}` : ""}`)).join("\n") : "(none)";
+  return rows.length ? rows.map((p) => (p.outside ? `[${p.id}] (saved from outside content; open it with project_view)` : `[${p.id}] ${p.name}: ${p.goal}${nextOf(Number(p.id))}`)).join("\n") : "(none)";
 }
 
 /** The people file, one line each, for the top of every turn. */
@@ -57,7 +66,8 @@ export function projectBody(id: number): string | undefined {
   const p = get("SELECT * FROM projects WHERE id = ?", id);
   if (!p) return undefined;
   const log = all("SELECT at, entry FROM project_log WHERE project_id = ? ORDER BY id DESC LIMIT 40", id);
-  return [`**Goal:** ${p.goal}`, `**Status:** ${p.status}${p.next_step ? `\n\n**Next:** ${p.next_step}` : ""}`, p.notes ? `## Where it stands\n\n${p.notes}` : "", log.length ? `## Log\n\n${log.map((l) => `- ${formatTime(l.at)}: ${l.entry}`).join("\n")}` : ""].filter(Boolean).join("\n\n");
+  const todos = all("SELECT id, text, due, due_why FROM list_items WHERE project_id = ? AND done = 0 ORDER BY due IS NULL, due, id LIMIT 60", id);
+  return [`**Goal:** ${p.goal}`, `**Status:** ${p.status}${p.target ? `, to be finished by ${p.target}` : ""}`, p.people ? `**With:** ${p.people}` : "", todos.length ? `## To do\n\n${todos.map((t) => `- [ ] ${t.text}${t.due ? ` (due ${t.due}${t.due_why ? ", a guess" : ""})` : ""}`).join("\n")}` : "", p.notes ? `## Where it stands\n\n${p.notes}` : "", log.length ? `## Log\n\n${log.map((l) => `- ${formatTime(l.at)}: ${l.entry}`).join("\n")}` : ""].filter(Boolean).join("\n\n");
 }
 
 /** Birthdays in the people file that fall in the next few days. */
@@ -78,9 +88,9 @@ export const lifeTools: ToolDef[] = [
   {
     name: "project_save",
     description:
-      "Start a project, or update one. A project is something they are working towards over days or weeks (hiring someone, raising money, planning a trip, a move) that you should keep track of between conversations. Start one when they describe such a goal or ask you to keep track of it. Update it whenever something moves: pass id with whichever of notes (the current state in full: who, what, where it stands, as a short document; replaces the old notes), next_step, log (one line on what just happened, added to the history), status. Active projects are shown to you every turn.",
+      "Start a project, or update one. A project is something they are working towards over weeks (hiring someone, planning a trip, a move). What there is to do in it is its to-dos (todo_save with `project`), not its notes. Start one only when they ask for it: then set asked: true. When you think something should become one, call this without asked: it is put to them as a suggestion on their board, and nothing is started. Update one whenever something moves: pass id with whichever of notes (where it stands, as a short document; replaces the old notes), log (one line on what just happened, added to the history), people, target, status. Active projects are shown to you every turn.",
     risk: "safe",
-    describe: (i) => [i.id ? `Update project [${i.id}]` : "Start a project", i.name && `Name: ${i.name}`, i.goal && `Goal: ${i.goal}`, i.status && `Status: ${i.status}`, i.next_step && `Next step: ${i.next_step}`, i.log && `Log: ${i.log}`, i.notes && `Notes (replacing what is there):\n${i.notes}`].filter(Boolean).join("\n"),
+    describe: (i) => [i.id ? `Update project [${i.id}]` : "Start a project", i.name && `Name: ${i.name}`, i.goal && `Goal: ${i.goal}`, i.status && `Status: ${i.status}`, i.log && `Log: ${i.log}`, i.notes && `Notes (replacing what is there):\n${i.notes}`].filter(Boolean).join("\n"),
     input_schema: {
       type: "object",
       properties: {
@@ -88,7 +98,10 @@ export const lifeTools: ToolDef[] = [
         name: { type: "string", description: "A few words." },
         goal: { type: "string", description: "What done looks like, in a sentence." },
         notes: { type: "string", description: "The current state, as a short document in markdown. Replaces what was there." },
-        next_step: { type: "string", description: "The one next thing, and whose move it is." },
+        asked: { type: "boolean", description: "True only when they asked for this project to be started." },
+        people: { type: "string", description: "Who it is with, names separated by commas." },
+        target: { type: "string", description: "The day it should be finished, YYYY-MM-DD, if there is one." },
+        from_item: { type: "string", description: "For a suggestion: the key of the to-do that is really a project (item:412)." },
         log: { type: "string", description: "One line on what just happened." },
         status: { type: "string", enum: ["active", "paused", "done", "dropped"] },
       },
@@ -96,11 +109,22 @@ export const lifeTools: ToolDef[] = [
     run(input, ctx) {
       const now = Date.now();
       let id = Number(input.id);
+      if (!input.id && !(input.asked === true && !ctx.unattended && ctx.ownerWords)) {
+        // Only they start a project. Anything else is a suggestion, waiting on their board for a yes or a no.
+        const name = plainWords(requireString(input, "name"), 80);
+        const like = projectNamed(name);
+        if (like) return `They already have the project "${like.name}" [${like.id}]: use that one.`;
+        if (get("SELECT 1 AS x FROM project_ideas WHERE name = ? COLLATE NOCASE", name)) return "That was already suggested to them. Do not raise it again.";
+        run("INSERT INTO project_ideas (name, goal, item_id, at) VALUES (?, ?, ?, ?)", name, plainWords(String(input.goal ?? ""), 300), Number(String(input.from_item ?? "").match(/^item:(\d+)$/)?.[1] ?? 0) || null, now);
+        return `Suggested on their board: "${name}". Nothing was started; they decide there, or by telling you.`;
+      }
       if (!input.id) {
         id = Number(run("INSERT INTO projects (name, goal, status, notes, next_step, created_at, updated_at, outside) VALUES (?, ?, 'active', ?, ?, ?, ?, ?)", requireString(input, "name"), requireString(input, "goal"), typeof input.notes === "string" ? input.notes : "", typeof input.next_step === "string" ? input.next_step : "", now, now, mark(ctx)).lastInsertRowid);
       } else {
         const p = get("SELECT * FROM projects WHERE id = ?", id);
         if (!p) throw new ToolError(`No project with id ${input.id}.`);
+        if (typeof input.people === "string") run("UPDATE projects SET people = ? WHERE id = ?", plainWords(input.people, 200), id);
+        if (isDay(input.target)) run("UPDATE projects SET target = ? WHERE id = ?", input.target, id);
         const pick = (k: string) => (typeof input[k] === "string" && input[k].trim() ? input[k].trim() : p[k]);
         if (input.status && !["active", "paused", "done", "dropped"].includes(input.status)) throw new ToolError("status must be active, paused, done or dropped.");
         run("UPDATE projects SET name = ?, goal = ?, notes = ?, next_step = ?, status = ?, updated_at = ?, outside = MAX(outside, ?) WHERE id = ?", pick("name"), pick("goal"), pick("notes"), pick("next_step"), pick("status"), now, mark(ctx), id);
@@ -117,9 +141,9 @@ export const lifeTools: ToolDef[] = [
     input_schema: { type: "object", properties: { id: { type: "integer" } } },
     run(input, ctx) {
       if (!input.id) {
-        const rows = all("SELECT id, name, status, next_step, updated_at, outside FROM projects ORDER BY status = 'active' DESC, updated_at DESC");
+        const rows = all("SELECT id, name, status, updated_at, outside FROM projects ORDER BY status = 'active' DESC, updated_at DESC");
         if (rows.some((p) => p.outside)) ctx.outputIsOutside = true;
-        return rows.map((p) => `[${p.id}] ${p.name} (${p.status}, updated ${formatTime(p.updated_at)})${p.next_step ? ` | next: ${p.next_step}` : ""}`).join("\n") || "No projects yet.";
+        return rows.map((p) => `[${p.id}] ${p.name} (${p.status}, updated ${formatTime(p.updated_at)})`).join("\n") || "No projects yet.";
       }
       const p = get("SELECT name, outside FROM projects WHERE id = ?", Number(input.id));
       if (!p) throw new ToolError(`No project with id ${input.id}.`);

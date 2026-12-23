@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Tasks">
+<meta name="theme-color" content="#eeeeeb">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="icon" href="/icon.png">
+<link rel="manifest" href="/manifest.json">
+<title>Tasks</title>
+<style>
+/* One dark readout, then plain lists. Everything sits on a 4px grid with one card padding (16) and one gap (12).
+   One type family. Black is a reading, orange is late, grey is a date that is only a guess. */
+@font-face{font-family:Barlow;font-weight:400;font-display:swap;src:url(/fonts/barlow-400.woff2) format("woff2")}
+@font-face{font-family:Barlow;font-weight:500;font-display:swap;src:url(/fonts/barlow-500.woff2) format("woff2")}
+@font-face{font-family:Barlow;font-weight:600;font-display:swap;src:url(/fonts/barlow-600.woff2) format("woff2")}
+@font-face{font-family:"Barlow Condensed";font-weight:600;font-display:swap;src:url(/fonts/barlow-condensed-600.woff2) format("woff2")}
+:root{--bg:#eeeeeb;--card:#fff;--ink:#171716;--mid:#646561;--rule:#e8e8e4;--line:#b4b5b0;--late:#c4380a;--lit:#ff6b3d;--r:12px;
+  --top:env(safe-area-inset-top,0px);--bot:env(safe-area-inset-bottom,0px);--l:max(16px,env(safe-area-inset-left,0px));--rt:max(16px,env(safe-area-inset-right,0px));color-scheme:light}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 16px/22px Barlow,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
+[hidden]{display:none!important}
+button,input,select,textarea{font:inherit;color:inherit;margin:0;border-radius:0}
+button{background:none;border:0;padding:0;cursor:pointer;text-align:left;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+:focus-visible{outline:2px solid #2a6be0;outline-offset:2px;border-radius:4px}
+h1,h2,p,ul{margin:0;padding:0;font-weight:inherit;font-size:inherit}ul{list-style:none}
+svg{width:1em;height:1em;display:block;flex:none}
+/* Nothing shows through behind the clock when the page is opened from the home screen. */
+body::before{content:"";position:fixed;z-index:4;top:0;left:0;right:0;height:var(--top);background:var(--bg)}
+.wrap{max-width:36rem;margin:0 auto;padding:calc(12px + var(--top)) var(--rt) calc(92px + var(--bot)) var(--l)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.banner{background:var(--ink);color:#fff;border-radius:var(--r);padding:12px 16px;margin-bottom:12px;display:flex;justify-content:space-between;gap:16px}.banner button{font-weight:600;color:#ffb59c}
+/* the readout */
+.read{background:var(--ink);color:#f4f4f1;border-radius:var(--r);padding:16px}
+.read h1{font-size:18px;line-height:24px;font-weight:600}
+.nums{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-top:16px}
+.nums b{display:block;font:600 60px/48px "Barlow Condensed",Barlow,sans-serif;letter-spacing:-.01em;margin-left:-1px}
+.nums small{display:block;font-size:14px;line-height:20px;color:#b4b5b0;margin-top:8px}
+.nums .hot b{color:var(--lit)}
+.grid{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));margin:12px -2px -8px}
+.grid button{display:grid;gap:3px;text-align:center;font-size:12px;line-height:16px;color:#92938e;padding:8px 2px}
+.grid i{display:block;height:7px;border-radius:2px;background:#31312f}.grid .on{background:#f4f4f1}.grid .hot{background:var(--lit)}
+.grid span{margin-top:5px;font-variant-numeric:tabular-nums}.grid .t span{color:#fff;font-weight:600}
+/* page titles without a readout */
+.title{padding:8px 0 4px}.title h1{font-size:28px;line-height:32px;font-weight:600;letter-spacing:-.01em;text-wrap:balance}.title p{color:var(--mid);margin-top:4px}
+.hrow{display:flex;justify-content:space-between;align-items:baseline;gap:16px}
+/* cards */
+.card{background:var(--card);border-radius:var(--r);margin-top:12px;overflow:hidden}
+.lh{display:flex;align-items:baseline;gap:8px;padding:14px 16px 6px}
+.lh h2{font-size:20px;line-height:24px;font-weight:600}.lh i{font-style:normal;font-size:20px;line-height:24px;color:#8b8c87}
+.lh .link{margin-left:auto}
+.link{font-weight:600;white-space:nowrap}.link.q{color:var(--mid);font-weight:500}
+.nudge{display:flex;width:100%;gap:12px;align-items:center;justify-content:space-between;background:var(--card);border-radius:var(--r);margin-top:12px;padding:13px 16px}
+.nudge b{display:block;font-weight:600}.nudge small{display:block;font-size:14px;line-height:18px;color:var(--mid)}.nudge em{font-style:normal;font-weight:600}
+.nudge.late b{color:var(--late)}
+.filter{display:flex;gap:20px;padding:20px 16px 0;overflow-x:auto;scrollbar-width:none}.filter::-webkit-scrollbar{display:none}
+.filter button{white-space:nowrap;color:var(--mid);padding-bottom:4px;border-bottom:2px solid transparent}.filter [aria-pressed=true]{color:var(--ink);font-weight:600;border-color:var(--ink)}
+/* rows */
+.item{position:relative;overflow:hidden;transition:opacity .2s}.item.going{opacity:.35}
+.item+.item::before,.pr+.pr::before{content:"";position:absolute;z-index:1;top:0;right:16px;left:50px;height:1px;background:var(--rule)}
+.pr+.pr::before{left:16px}
+.under{position:absolute;inset:0;display:flex;justify-content:space-between;align-items:center;padding:0 16px;font-weight:600;color:#fff;background:var(--ink);visibility:hidden}
+.item.r .under,.item.l .under{visibility:visible}.item.r .under span:last-child,.item.l .under span:first-child{visibility:hidden}
+.fr{position:relative;background:var(--card);display:grid;grid-template-columns:50px minmax(0,1fr) auto;touch-action:pan-y}
+.tick{padding:11px 0 11px 16px;display:flex;align-items:flex-start}
+.tick>span,.st button>span:first-child{width:22px;height:22px;border:1.5px solid var(--line);border-radius:6px;display:grid;place-items:center;color:transparent;font-size:15px;flex:none}
+@media (hover:hover){.tick:hover>span{border-color:var(--ink)}.date:hover,.btn:hover{text-decoration:underline;text-underline-offset:3px}}
+.going .tick>span,.st [aria-checked=true]>span:first-child{background:var(--ink);border-color:var(--ink);color:#fff}
+.main{padding:11px 0;min-width:0;display:flex;flex-direction:column;justify-content:flex-start}
+.tt{overflow-wrap:anywhere;text-wrap:balance}
+.meta{font-size:14px;line-height:18px;color:var(--mid);font-weight:400;margin-top:2px}
+.meta span:not(:last-child)::after{content:", ";color:var(--mid)}.meta .bad{color:var(--late)}.meta .new{color:var(--ink);font-weight:600}
+.date{padding:11px 16px 11px 12px;align-self:stretch;display:flex;align-items:flex-start;white-space:nowrap;font-size:15px}
+.date.g{color:#747570;font-weight:400}.date.l{color:var(--late)}
+.today .tt{font-weight:600;font-size:18px}
+.low .tt,.low .date{font-weight:400}
+.over{box-shadow:0 0 0 2px var(--ink)}
+.none{padding:4px 16px 16px;color:var(--mid)}
+.list{padding-bottom:4px}
+.donebar{padding:4px 16px 14px;color:var(--mid);display:flex;gap:12px}
+/* people */
+.pr{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 12px;width:100%;padding:11px 16px}
+.pr b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pr time{font-size:15px;color:var(--mid);font-weight:400}
+.pr p{grid-column:1/-1;font-weight:400;color:#40413e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.more{padding:9px 16px 14px;color:var(--mid);display:block;width:100%}
+/* projects */
+.prow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 12px;width:100%;background:var(--card);border-radius:var(--r);margin-top:12px;padding:14px 16px}
+.prow h2{font-size:20px;line-height:24px;font-weight:600}.prow .n{color:var(--mid);font-size:15px;line-height:24px}
+.prow p{grid-column:1/-1;font-weight:400;color:var(--mid);margin-top:2px;text-wrap:pretty}.prow .nx{grid-column:1/-1;display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--rule);margin-top:12px;padding-top:11px}.prow .nx span:last-child{font-size:15px;white-space:nowrap}.prow .nx span:first-child{text-wrap:balance}.g{color:#747570;font-weight:400}
+.idea{padding:14px 16px}.idea div{display:flex;gap:20px;margin-top:6px}.idea p{font-weight:400;color:var(--mid)}
+.back{color:var(--mid);display:block;padding:8px 0}
+.sub{display:grid;grid-template-columns:64px minmax(0,1fr);margin-top:8px}.sub span{color:var(--mid)}
+.pad{padding:0 16px 14px}
+.notes{width:100%;border:0;background:none;resize:none;display:block;padding:0;overflow:hidden;font-weight:400}.notes:focus{outline:0}
+.log li{display:grid;grid-template-columns:60px minmax(0,1fr);padding:6px 0;font-weight:400;overflow-wrap:anywhere}.log time{color:var(--mid);font-size:15px}.log small{color:var(--mid);font-size:14px;line-height:18px;display:block}
+.pl{padding:11px 16px;display:grid;gap:8px}.pl+.pl{border-top:1px solid var(--rule)}.pl small{display:block;color:var(--mid);font-size:14px;line-height:18px;font-weight:400}.pl .in{display:flex;gap:8px}
+.sp{display:flex;justify-content:space-between;gap:16px;align-items:baseline}.sp>div{min-width:0;overflow-wrap:anywhere}
+/* bar */
+.dock{position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--card);border-top:1px solid #dcdcd7;padding:8px var(--rt) calc(8px + var(--bot)) var(--l)}
+.dock div{max-width:34rem;margin:0 auto;display:flex;align-items:center;gap:8px}
+.tab{padding:9px 10px;color:var(--mid)}.tab:first-child{margin-left:-10px}.tab[aria-current=page]{color:var(--ink);font-weight:600}.tab u{text-decoration:none;color:var(--late);font-weight:600;margin-left:5px}
+.plus{margin-left:auto}
+.btn{padding:9px 0;white-space:nowrap}
+.btn.p,.plus{background:var(--ink);color:#fff;font-weight:600;border-radius:8px;padding:9px 16px}.btn.p:hover{text-decoration:none}.btn:disabled{opacity:.4}
+.go{width:100%;text-align:center;padding:12px!important}
+/* sheets */
+.shade{position:fixed;inset:0;background:rgba(23,23,22,.42);z-index:9}
+.sheet{position:fixed;z-index:10;left:0;right:0;bottom:0;max-height:calc(100vh - 56px - var(--top));max-height:calc(100dvh - 12px - max(44px,var(--top)));background:#fff;border-radius:16px 16px 0 0;display:flex;flex-direction:column;overflow:hidden}
+/* A sheet for typing fills the screen and keeps its buttons at the top, where the keyboard never covers them. */
+.sheet.tall{top:calc(12px + max(20px,var(--top)));max-height:none}
+.sheet.in{animation:up .18s ease-out}@keyframes up{from{transform:translateY(20px)}}
+.sheet:focus{outline:0}
+.sc{overflow-y:auto;overscroll-behavior:contain;padding:20px var(--rt) 20px var(--l);display:grid;gap:20px;min-width:0;align-content:start}.sc>*{min-width:0}
+.sheet .item::before{left:34px!important;right:0!important}.sheet .tick{padding-left:0}.sheet .fr{grid-template-columns:34px minmax(0,1fr) auto;background:#fff}.sheet .date{padding-right:0}
+.ft{border-top:1px solid var(--rule);padding:10px var(--rt) calc(10px + var(--bot)) var(--l);display:flex;gap:20px;align-items:center}.ft .gap{flex:1}
+.hd{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:10px var(--rt) 10px var(--l);border-bottom:1px solid var(--rule)}.hd b{font-weight:600}.hd .btn:last-child{justify-self:end}
+.top{display:flex;gap:16px;justify-content:space-between;align-items:flex-start}
+.x{color:var(--mid);font-size:22px;padding:11px;margin:-8px -11px -11px 0}
+.big{font-size:22px;line-height:28px;font-weight:600;width:100%;border:0;background:none;resize:none;padding:0;overflow:hidden;display:block;overflow-wrap:anywhere}.big:focus{outline:0}
+.cap{font-size:14px;line-height:18px;color:var(--mid);display:block;margin-bottom:6px;font-weight:400}.top .cap{margin:2px 0 0}
+.facts{border:1px solid var(--rule);border-radius:10px}
+.facts>*{display:flex;gap:16px;justify-content:space-between;align-items:baseline;padding:10px 12px;width:100%;min-width:0}.facts>*+*{border-top:1px solid var(--rule)}
+.facts .k{color:var(--mid);flex:none}.facts small{display:block;font-size:14px;line-height:18px;color:var(--mid);font-weight:400}.facts .v{text-align:right;min-width:0}
+.facts select{border:0;appearance:none;-webkit-appearance:none;background:none;text-align:right;text-align-last:right;max-width:66%;min-width:0;padding:0;text-overflow:ellipsis}
+.f{width:100%;min-width:0;border:1px solid #cfd0cb;border-radius:8px;background:#fff;padding:9px 12px;font-weight:400;-webkit-appearance:none;appearance:none}
+textarea.f{min-height:72px;resize:none;display:block}::placeholder{color:#71726d;opacity:1}
+/* The phone draws an empty date field as nothing at all, so its words are ours and the field lies over them. */
+.dayin{position:relative;display:block}.dayin input{position:absolute;inset:0;width:100%;height:100%;opacity:0;border:0;padding:0;cursor:pointer}.dayin:focus-within .f{border-color:#2a6be0}
+.picks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.picks .btn{background:#f3f3f0;border-radius:8px;padding:9px 12px;white-space:normal;text-decoration:none}.picks small{display:block;font-size:14px;line-height:18px;color:var(--mid);font-weight:400}.picks .sel{box-shadow:inset 0 0 0 1.5px var(--ink)}
+.st{display:grid;margin-bottom:8px}.st button{display:grid;grid-template-columns:22px minmax(0,1fr);gap:12px;padding:7px 0;width:100%}.st [aria-checked=true]>span:last-child{color:var(--mid);text-decoration:line-through}
+.note{background:#f3f3f0;border-radius:10px;padding:10px 12px;display:flex;gap:16px;align-items:center;justify-content:space-between}
+.bar{height:4px;border-radius:2px;background:var(--rule);overflow:hidden}.bar i{display:block;height:100%;background:var(--ink)}
+.quote{font-size:18px;line-height:26px;font-weight:400;overflow-wrap:anywhere}
+.row{display:flex;flex-wrap:wrap;gap:0 24px}
+.toast{position:fixed;z-index:12;left:50%;transform:translateX(-50%);bottom:calc(68px + var(--bot));background:var(--ink);color:#fff;border-radius:10px;padding:11px 16px;display:flex;gap:20px;width:max-content;max-width:calc(100% - 32px)}.toast button{font-weight:600;color:#ffb59c;flex:none}
+@media (min-width:64rem){
+  .wrap{padding-bottom:48px}.wrap.wide{max-width:82rem;padding-inline:32px}
+  .dock{position:static;border:0;background:none;padding:0 0 16px}.dock div{max-width:none}
+  .wide .read{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:0 48px}.wide .read h1{grid-column:1/-1}.wide .grid{margin-top:8px;align-content:end}.wide .grid i{height:9px}
+  .wide .nudges{display:flex;gap:12px}
+  .wide .lanes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0 12px;align-items:start}
+  .sheet,.sheet.tall{left:auto;top:0;width:26rem;max-height:none;border-radius:0}.sheet.in{animation:side .16s ease-out}@keyframes side{from{transform:translateX(18px)}}
+  .sc{flex:1;padding:24px}.ft,.hd{padding-inline:24px}.toast{bottom:24px}
+}
+@media (prefers-reduced-motion:reduce){.sheet.in{animation:none}.item{transition:none}}
+</style>
+</head>
+<body>
+<div class="wrap" id="wrap">
+  <nav class="dock" id="dock" aria-label="Pages"></nav>
+  <div class="banner" id="banner" hidden></div>
+  <main id="root"></main>
+</div>
+<div id="over"></div><div id="say" role="status" aria-live="polite"></div>
+<script nonce="__NONCE__">
+// Everything shown comes from /state, which the assistant's Mac builds from its records. Whatever
+// is done here is sent to /do, applied there by code, and answered with how things then stand.
+// Every value is put on the page as text, never as markup.
+(function () {
+"use strict";
+var DAY = 864e5, S = null, tab = "board", proj = null, filter = null, sheet = null, quiet = false, toastT, doing = 0, stale = false;
+var LANES = [["today", "Today"], ["week", "This week"], ["soon", "Soon"], ["low", "Low / FYI"]];
+var REM = [["0", "On the day"], ["1", "The day before"], ["3", "3 days before"], ["7", "A week before"], ["", "No reminder"]];
+var ICON = { check: "M5 12.5 10 17.5 19.5 7", x: "M6 6l12 12M18 6 6 18" };
+var $ = function (i) { return document.getElementById(i); };
+function el(t, c, x) { var n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; }
+function add(p) { for (var i = 1; i < arguments.length; i++) if (arguments[i]) p.appendChild(arguments[i]); return p; }
+function icon(k) { var ns = "http://www.w3.org/2000/svg", s = document.createElementNS(ns, "svg"), p = document.createElementNS(ns, "path"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("aria-hidden", "true"); [["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "2.2"], ["stroke-linecap", "round"], ["stroke-linejoin", "round"], ["d", ICON[k]]].forEach(function (a) { p.setAttribute(a[0], a[1]); }); s.appendChild(p); return s; }
+function btn(c, x, fn, key) { var b = el("button", c, x); b.type = "button"; b.onclick = fn; if (key) b.setAttribute("data-k", key); return b; }
+
+// ---- days
+function D(x) { var p = x.split("-"); return new Date(+p[0], p[1] - 1, +p[2], 12); }
+function iso(d) { return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2); }
+function plus(x, n) { var d = D(x); d.setDate(d.getDate() + n); return iso(d); }
+function away(x) { return Math.round((D(x) - D(S.day)) / DAY); }
+function fmt(x, o) { return D(x).toLocaleDateString("en-US", o); }
+function md(x) { return fmt(x, D(x).getFullYear() !== D(S.day).getFullYear() && away(x) > 300 ? { month: "short", day: "numeric", year: "numeric" } : { month: "short", day: "numeric" }); }
+function wd(x) { return fmt(x, { weekday: "short" }); }
+function say(x) { var n = away(x); return n === 0 ? "today" : n === 1 ? "tomorrow" : n === -1 ? "yesterday" : n > 1 && n < 7 ? fmt(x, { weekday: "long" }) : wd(x) + ", " + md(x); }
+function some(n, a, b) { return n + " " + (n === 1 ? a : b || a + "s"); }
+function short(x) { return !x.due ? "Set date" : away(x.due) === 0 ? "Today" : away(x.due) >= -6 && away(x.due) <= 7 ? wd(x.due) + " " + D(x.due).getDate() : md(x.due); }
+
+// ---- what is on the board
+function lane(x) { if (x.pin) return "today"; if (!x.due) return "low"; var n = away(x.due); return n <= 0 ? "today" : n <= 7 ? "week" : n <= 30 ? "soon" : "low"; }
+function byDue(a, b) { return (a.due || "9999").localeCompare(b.due || "9999") || (a.fyi ? 1 : 0) - (b.fyi ? 1 : 0) || S.tasks.indexOf(a) - S.tasks.indexOf(b); }
+function inLane(k, all) { return S.tasks.filter(function (x) { return lane(x) === k && (all || filter == null || x.p === filter); }).sort(byDue); }
+function openIn(p) { return S.tasks.filter(function (x) { return x.p === p; }).sort(byDue); }
+function slipped() { return S.tasks.filter(function (x) { return x.due && away(x.due) < 0; }).sort(byDue); }
+function unsure() { return S.tasks.filter(function (x) { return x.why && !x.list && away(x.due) >= 0; }).sort(byDue).concat(S.tasks.filter(function (x) { return !x.due && !x.fyi && !x.list; })); }
+function find(k) { return S.tasks.filter(function (x) { return x.k === k; })[0]; }
+function P(id) { return S.projects.filter(function (p) { return p.id === id; })[0]; }
+function pname(id) { var p = P(id); return p ? p.name : "No project"; }
+// Whether something was learnt on a task since it was last opened here. Only this device remembers that.
+var seen = {}; try { seen = JSON.parse(localStorage.getItem("seen") || "{}"); } catch (e) {}
+function fresh(x) { return x.news && x.news > (seen[x.k] || 0); }
+function sawIt(x) { if (x.news) { seen[x.k] = x.news; try { localStorage.setItem("seen", JSON.stringify(seen)); } catch (e) {} } }
+
+// ---- talking to the Mac
+function banner(words) { var b = $("banner"); b.textContent = ""; b.hidden = !words; if (words) add(b, el("span", "", words), btn("", "Try again", load)); }
+var OFF = "Your Mac can't be reached. Check that Tailscale is on, and that the Mac is awake.";
+function take(state) { S = state; banner(""); if (!typing()) draw(); else stale = true; }
+function load() { return fetch("/state", { cache: "no-store" }).then(function (r) { if (!r.ok) throw r; return r.json(); }).then(function (s) { if (!doing) take(s); }).catch(function () { banner(OFF); if (!S) $("root").textContent = ""; }); }
+// A change shows at once, and is then put right by what the Mac answers.
+function change(words, fn, act, after) {
+  if (fn) fn(); draw(); doing++;
+  return fetch("/do", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(act) }).then(function (r) { return r.json(); }).then(function (a) {
+    doing--; if (a.error) { toast(a.error); return load(); }
+    if (a.state && !doing) take(a.state);
+    if (words) toast(words, a.undo ? function () { change("Undone", null, { a: "undo", token: a.undo }); } : null);
+    if (after) after(a);
+  }).catch(function () { doing--; banner(OFF); toast("That did not reach your Mac, so it was not saved."); });
+}
+function live() { if (!window.EventSource) return; var es = new EventSource("/events"); es.onmessage = function () { if (!doing) load(); }; es.onopen = function () { if (S) load(); }; }
+document.addEventListener("visibilitychange", function () { if (!document.hidden) load(); });
+window.addEventListener("pageshow", function (e) { if (e.persisted) load(); });
+/** A field being typed in is never rebuilt under the person typing. */
+function typing() { var a = document.activeElement; return a && /^(TEXTAREA|INPUT)$/.test(a.tagName) && a.type !== "date"; }
+document.addEventListener("focusout", function () { setTimeout(function () { if (stale && !typing()) { stale = false; draw(); } }, 250); });
+
+function toast(words, undo) { clearTimeout(toastT); var h = $("say"); h.textContent = ""; var t = add(el("div", "toast"), el("span", "", words)); if (undo) t.appendChild(btn("", "Undo", function () { h.textContent = ""; undo(); })); h.appendChild(t); toastT = setTimeout(function () { h.textContent = ""; }, 6000); }
+function setDue(x, d) { change(d ? "Due " + say(d) : "No date", function () { x.due = d; x.why = ""; x.pin = false; x.fyi = !d; x.rt = ""; }, { a: "due", k: x.k, day: d }); }
+function finish(x, how) { if (sheet && sheet.k === x.k) sheet = null; var left = x.steps.filter(function (q) { return !q.d; }).length; change((how === "dismiss" ? "Dismissed" : "Done") + (how !== "dismiss" && left ? ", with " + some(left, "step") + " not ticked" : ""), function () { S.tasks = S.tasks.filter(function (y) { return y !== x; }); if (how !== "dismiss") S.doneToday++; }, { a: how || "done", k: x.k }); }
+
+// ---- rows
+function dateCell(x) { var d = btn("date" + (x.due && away(x.due) < 0 ? " l" : x.why || !x.due ? " g" : ""), x.due || !(x.fyi || x.list) ? short(x) : "", function () { if (x.list) open({ s: "task", k: x.k }); else open({ s: "when", k: x.k }); }, "d" + x.k); d.setAttribute("aria-label", (x.due ? "Due " + say(x.due) + (x.why ? ", a guess" : "") : "No date") + ". Change it"); return d; }
+function row(x, showP) {
+  var li = el("li", "item"), f = el("div", "fr"), k = btn("tick", "", function () { li.classList.add("going"); setTimeout(function () { finish(x); }, 240); }, "t" + x.k), m = btn("main", "", function () { sawIt(x); open({ s: "task", k: x.k }); }, "m" + x.k), me = [];
+  k.setAttribute("role", "checkbox"); k.setAttribute("aria-checked", "false"); k.setAttribute("aria-label", "Done: " + x.title); add(k, add(el("span"), icon("check")));
+  if (x.due && away(x.due) < 0) me.push(["bad", some(-away(x.due), "day") + " late"]);
+  if (showP && x.p) me.push(["", pname(x.p)]);
+  if (x.pin && x.due && away(x.due) > 0) me.push(["", "pulled up"]);
+  if (x.remDay && x.rt && away(x.remDay) >= 0 && away(x.remDay) <= 2) me.push(["", "reminder " + x.rt]);
+  if (x.steps.length && !x.list) me.push(["", x.steps.filter(function (q) { return q.d; }).length + " of " + x.steps.length + " steps"]);
+  if (fresh(x)) me.push(["new", "new update"]);
+  m.appendChild(el("span", "tt", x.title));
+  if (me.length) m.appendChild(me.reduce(function (s, q) { return add(s, el("span", q[0], q[1])); }, el("span", "meta")));
+  add(li, add(el("div", "under"), el("span", "", "Done"), el("span", "", "Move")), add(f, k, m, dateCell(x)));
+  li.draggable = !matchMedia("(pointer:coarse)").matches; li.ondragstart = function (e) { e.dataTransfer.setData("text/plain", x.k); }; swipe(li, f, x); return li;
+}
+function swipe(li, f, x) {
+  var sx, sy, dx = 0, on = false, clear = function () { f.style.transform = ""; li.classList.remove("r", "l"); };
+  f.addEventListener("touchstart", function (e) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; dx = 0; on = false; }, { passive: true });
+  f.addEventListener("touchmove", function (e) { var a = e.touches[0].clientX - sx, b = e.touches[0].clientY - sy; if (!on && Math.abs(a) > 12 && Math.abs(a) > 1.5 * Math.abs(b)) on = true; if (on) { dx = Math.max(-130, Math.min(130, a)); f.style.transform = "translateX(" + dx + "px)"; li.classList.toggle("r", dx > 0); li.classList.toggle("l", dx < 0); } }, { passive: true });
+  f.addEventListener("touchend", function (e) { if (!on) return; if (e.cancelable) e.preventDefault(); on = false; clear(); if (dx > 80) finish(x); else if (dx < -80) open(x.list ? { s: "task", k: x.k } : { s: "when", k: x.k }); });
+  f.addEventListener("touchcancel", function () { on = false; clear(); });
+}
+function listOf(L, showP) { return L.reduce(function (u, x) { return add(u, row(x, showP)); }, el("ul", "list")); }
+function lh(t, n) { return add(el("div", "lh"), el("h2", "", t), n != null ? el("i", "", n) : null); }
+
+// ---- the board
+function readout() {
+  var w = el("header", "read"), late = slipped().length, n = el("div", "nums"), go = function (id) { return function () { var e = $(id); if (e) window.scrollTo({ top: e.getBoundingClientRect().top + window.pageYOffset - 12, behavior: "smooth" }); }; };
+  var need = S.replies.filter(function (r) { return r.need; }).length, one = function (c, v, t, id) { n.appendChild(add(btn(c, "", go(id), "n" + t), el("b", "", v), el("small", "", t))); };
+  w.appendChild(el("h1", "", fmt(S.day, { weekday: "long", month: "long", day: "numeric" })));
+  if (late) one("hot", late, "late", "l-today"); else one("", inLane("today", 1).length, "today", "l-today");
+  one("", need, "waiting", "l-people"); one("", inLane("week", 1).length, "this week", "l-week"); one("", inLane("soon", 1).length + inLane("low", 1).length, "later", "l-soon"); w.appendChild(n);
+  // One cell is one task: what each of the next 14 days carries, with anything late on today.
+  var g = el("div", "grid"), N = [], H = 4;
+  for (var i = 0; i < 14; i++) { var d = plus(S.day, i), k = S.tasks.filter(function (x) { return x.due === d; }).length; N.push([d, k, i ? 0 : late]); H = Math.max(H, Math.min(6, k + (i ? 0 : late))); }
+  N.forEach(function (q, i) { var b = btn(i ? "" : "t", "", function () { open({ s: "day", d: q[0] }); }, "w" + i); for (var c = H; c > 0; c--) b.appendChild(el("i", c <= q[2] ? "hot" : c <= q[1] + q[2] ? "on" : "")); b.appendChild(el("span", "", D(q[0]).getDate())); b.setAttribute("aria-label", fmt(q[0], { weekday: "long", month: "long", day: "numeric" }) + ", " + some(q[1] + q[2], "task")); g.appendChild(b); });
+  return add(w, g);
+}
+function nudge(c, b, small, go, f) { return add(btn("nudge" + c, "", f, "g" + b.replace(/\d/g, "")), add(el("span"), el("b", "", b), el("small", "", small)), el("em", "", go)); }
+function people() {
+  if (!S.replies.length) return null;
+  var need = S.replies.filter(function (r) { return r.need; }), q = S.replies.filter(function (r) { return !r.need; }), c = el("section", "card people"), one = function (r) { return add(btn("pr", "", function () { open({ s: "reply", k: r.k }); }, "r" + r.k), el("b", "", r.who), el("time", "", r.at), el("p", "", r.said)); };
+  c.id = "l-people"; c.appendChild(lh("Waiting on you", need.length)); if (!need.length) c.appendChild(el("div", "none", "Nobody needs an answer."));
+  need.concat(quiet ? q : []).forEach(function (r) { c.appendChild(one(r)); });
+  if (q.length) c.appendChild(btn("more", quiet ? "Show fewer" : "Show " + q.length + " more that can probably wait", function () { quiet = !quiet; draw(); }, "quiet"));
+  return c;
+}
+function board(m) {
+  var sl = slipped(), un = unsure(), ng = el("div", "nudges"), through = function (L) { return function () { open({ s: "go", ks: L.map(function (x) { return x.k; }), at: 0 }); }; };
+  m.appendChild(readout());
+  if (sl.length > 1) ng.appendChild(nudge(" late", some(sl.length, "task") + " slipped", "Give each a new date, or close it", "Sort", through(sl)));
+  if (un.length) ng.appendChild(nudge("", some(un.length, "date") + " to check", "Dates in grey are " + S.name + "’s guesses", "Check", through(un)));
+  if (S.cards.length) ng.appendChild(nudge("", some(S.cards.length, "thing") + " waiting for your okay", "Answer on the card in the chat", "See", function () { setTab("ava"); }));
+  if (ng.childNodes.length) m.appendChild(ng);
+  if (S.projects.length) m.appendChild([null].concat(S.projects.map(function (p) { return p.id; }), [0]).reduce(function (f, q) { var b = btn("", q === null ? "All" : pname(q), function () { filter = q; draw(); }, "f" + q); b.setAttribute("aria-pressed", filter === q); return add(f, b); }, el("div", "filter")));
+  var G = el("div", "lanes");
+  LANES.forEach(function (q) {
+    var L = inLane(q[0]), c = el("section", "card " + q[0]), col = el("div"); c.id = "l-" + q[0]; c.appendChild(lh(q[1], L.length));
+    c.appendChild(L.length ? listOf(L, filter == null) : el("div", "none", q[0] === "today" ? (S.doneToday ? "All done." : "Nothing due.") : "Nothing here."));
+    if (q[0] === "today" && S.doneToday) c.appendChild(add(el("div", "donebar"), el("span", "", S.doneToday + " done today"), btn("link", "See them", function () { setTab("ava"); })));
+    c.ondragover = function (e) { e.preventDefault(); c.classList.add("over"); }; c.ondragleave = function () { c.classList.remove("over"); };
+    c.ondrop = function (e) { e.preventDefault(); c.classList.remove("over"); var x = find(e.dataTransfer.getData("text/plain")); if (!x || x.list || lane(x) === q[0]) return; if (q[0] === "today") pull(x); else open({ s: "when", k: x.k }); };
+    col.appendChild(c); if (q[0] === "today" && filter == null) add(col, people()); G.appendChild(col);
+  });
+  m.appendChild(G);
+}
+function pull(x) { change("Pulled to today. Still " + (x.due ? "due " + say(x.due) : "no due date"), function () { x.pin = true; }, { a: "today", k: x.k, on: true }); }
+
+// ---- projects
+function projects(m) {
+  if (proj !== null && P(proj)) return onePage(m, P(proj));
+  m.appendChild(add(el("header", "title"), add(el("div", "hrow"), el("h1", "", "Projects"), btn("link", "New project", function () { open({ s: "proj" }); }, "newp")), el("p", "", "What you are working towards over weeks.")));
+  S.projects.forEach(function (p) { var L = openIn(p.id), nx = L[0], b = add(btn("prow", "", function () { proj = p.id; draw(); window.scrollTo(0, 0); }, "p" + p.id), el("h2", "", p.name), el("span", "n", L.length + " open"), p.goal ? el("p", "", p.goal) : null); if (nx) b.appendChild(add(el("span", "nx"), el("span", "", nx.title), el("span", nx.why || !nx.due ? "g" : "", nx.due ? short(nx) : ""))); m.appendChild(b); });
+  if (!S.projects.length) m.appendChild(add(el("div", "card"), el("div", "none", "None yet.")));
+  S.ideas.forEach(function (i) { m.appendChild(add(el("div", "card idea"), el("p", "", S.name + " thinks “" + i.name + "” could be a project." + (i.goal ? " " + i.goal : "")), add(el("div"), btn("link", "Make it a project", function () { open({ s: "proj", idea: i.id, name: i.name, goal: i.goal, first: "" }); }), btn("link q", "Leave it", function () { change("Left as it is", null, { a: "idea_no", id: i.id }); })))); });
+  var L = openIn(0); if (L.length) m.appendChild(add(el("section", "card"), lh("Not in a project", L.length), listOf(L, false)));
+}
+function grow(ta) { var fit = function () { ta.style.height = "auto"; ta.style.height = Math.max(24, ta.scrollHeight) + "px"; }; ta.addEventListener("input", fit); setTimeout(fit); if (document.fonts) document.fonts.ready.then(fit); return ta; }
+function logList(L) { return L.reduce(function (u, q) { return add(u, add(el("li"), el("time", "", q.d), add(el("span", "", q.e), q.s ? el("small", "", q.s) : null))); }, el("ul", "log")); }
+function onePage(m, p) {
+  var L = openIn(p.id), sub = el("div", "sub"), h = lh("Tasks", L.length), ta = el("textarea", "notes");
+  add(m, btn("back", "‹ Projects", function () { proj = null; draw(); }, "back"), add(el("header", "title"), add(el("div", "hrow"), el("h1", "", p.name), btn("link", "Edit", function () { open({ s: "proj", edit: p.id, name: p.name, goal: p.goal, target: p.target || "", people: p.people }); }, "edit")), p.goal ? el("p", "", p.goal) : null));
+  if (p.people) add(sub, el("span", "", "With"), el("div", "", p.people)); if (p.target) add(sub, el("span", "", "Finish"), el("div", "", say(p.target))); if (sub.childNodes.length) m.appendChild(sub);
+  h.appendChild(btn("link", "Add a task", function () { open({ s: "add", text: "", p: p.id }); }, "addp")); m.appendChild(add(el("section", "card"), h, L.length ? listOf(L, false) : el("div", "none", "No tasks yet.")));
+  ta.value = p.notes; ta.rows = 1; ta.placeholder = "What matters about this project. " + S.name + " keeps it current, and you can write here too."; ta.setAttribute("aria-label", "Where it stands"); ta.onchange = function () { p.notes = ta.value; change("", null, { a: "project_notes", id: p.id, text: ta.value }); };
+  m.appendChild(add(el("section", "card"), lh("Where it stands"), add(el("div", "pad"), grow(ta))));
+  m.appendChild(add(el("section", "card"), lh("What happened"), p.log.length ? add(el("div", "pad"), logList(p.log)) : el("div", "none", S.name + " adds a dated line here when something moves.")));
+}
+
+// ---- the assistant's page
+function lines(m, t, rows, none) { m.appendChild(add(el("section", "card"), lh(t, rows.length || null), rows.length ? rows.reduce(function (u, r) { return add(u, add(el("li", "pl"), r)); }, el("ul")) : el("div", "none", none))); }
+function two(a, b, c) { return add(el("div", "sp"), add(el("div", "", a), b ? el("small", "", b) : null), c); }
+function ava(m) {
+  m.appendChild(add(el("header", "title"), el("h1", "", S.name), el("p", "", "What needs you, what runs by itself, and what was closed.")));
+  var stop = function (r, words) { return btn("link q", "Stop", function () { change(words, null, { a: "stop", k: r.k, title: r.t }); }, "s" + r.k); };
+  lines(m, "Needs you", S.cards.map(function (c) { return two(c.t, "Raised " + c.at + ". Answer on its card in the chat."); }).concat(S.asks.map(function (q) {
+    var n = el("input", "f"), d = el("div", "in"), go = function () { if (n.value.trim()) { var v = n.value.trim(); n.blur(); change("Sent", function () { S.asks = S.asks.filter(function (x) { return x !== q; }); }, { a: "answer", id: q.id, text: v }); } };
+    n.type = "text"; n.placeholder = "Your answer"; n.enterKeyHint = "send"; n.setAttribute("aria-label", "Answer: " + q.t); n.onkeydown = function (e) { if (e.key === "Enter") go(); }; d.style.marginTop = "8px";
+    return add(el("div"), add(el("div", "sp"), el("div", "", q.t), btn("link q", "Drop", function () { change("Dropped", null, { a: "drop_question", id: q.id }); })), add(d, n, btn("btn p", "Send", go)));
+  })), "Nothing. Questions that can wait are put here.");
+  lines(m, "You're waiting on", S.waits.map(function (w) { return two(w.t, w.s, stop(w, "No longer waiting")); }), "Nobody.");
+  lines(m, "Runs by itself", S.doing.map(function (w) { return two(w.t, w.s, w.k ? stop(w, "Stopped") : null); }), "Nothing beyond the morning plan and the evening summary.");
+  if (S.did.length) lines(m, "Done without asking, last 24 hours", S.did.map(function (w) { return two(w.t, w.s); }), "");
+  lines(m, "Closed in the last 7 days", S.closed.map(function (o) { return two(o.t, o.s, o.k ? btn("link", "Put back", function () { change("Back on the board", null, { a: "back", k: o.k }); }) : null); }), "Nothing.");
+}
+
+// ---- sheets
+function open(s) { s.fresh = true; s.back = s.s === "when" && sheet && sheet.s === "task" ? sheet : null; var a = document.activeElement; s.from = a && a.getAttribute ? a.getAttribute("data-k") : null; sheet = s; draw(); var f = $("over").querySelector("[data-first]") || $("over").querySelector(".sheet"); if (f) f.focus(); }
+function shut() { var k = sheet && sheet.from; sheet = sheet && sheet.back || null; draw(); if (!sheet && k) focusOn(k); }
+function focusOn(k) { [].some.call(document.querySelectorAll("[data-k]"), function (n) { if (n.getAttribute("data-k") === k) { n.focus({ preventScroll: true }); return true; } }); }
+function head(t, small) { var x = btn("x", "", shut); x.setAttribute("aria-label", "Close"); x.appendChild(icon("x")); return add(el("div", "top"), add(el("div"), el("h2", "big", t), small ? el("p", "cap", small) : null), x); }
+function bar(title, go, fn, ok) { var g = btn("btn p", go, fn); g.disabled = !ok; return [add(el("div", "hd"), btn("btn", "Cancel", function () { sheet = null; draw(); }), el("b", "", title), g), g]; }
+function picks(x, fn) {
+  var n = D(S.day).getDay(), sat = (6 - n + 7) % 7 || 7, mon = (8 - n) % 7 || 7, L = [["Today", 0], ["Tomorrow", 1], sat <= 1 ? ["Next Saturday", sat + 7] : ["Saturday", sat], mon <= 1 ? ["Next Monday", mon + 7] : ["Monday", mon], ["In 2 weeks", 14], ["In a month", 30]];
+  return L.reduce(function (g, q) { var d = plus(S.day, q[1]); return add(g, add(btn("btn" + (x && x.due === d && !x.why ? " sel" : ""), q[0], function () { fn(d); }), el("small", "", q[1] < 2 ? wd(d) + ", " + md(d) : md(d)))); }, el("div", "picks"));
+}
+function dayIn(label, v, fn) { var i = el("input"), w = el("label"), f = el("span", "f", v ? wd(v) + ", " + md(v) : "Pick a day"); f.style.display = "block"; i.type = "date"; i.value = v || ""; i.onclick = function () { try { i.showPicker(); } catch (e) {} }; i.onchange = function () { f.textContent = i.value ? wd(i.value) + ", " + md(i.value) : "Pick a day"; fn(i.value); }; return add(w, el("span", "cap", label), add(el("span", "dayin"), f, i)); }
+function sel(opts, v, label, fn) { var s = el("select"); s.setAttribute("aria-label", label); opts.forEach(function (o) { var n = el("option", "", o[1]); n.value = o[0]; n.selected = String(o[0]) === String(v); s.appendChild(n); }); s.onchange = function () { fn(s.value); }; return s; }
+function kv(k, node, small) { return add(el("div"), add(el("span", "k", k), small ? el("small", "", small) : null), node); }
+function remSel(x) { var opts = REM.slice(); if (x.rem != null && !REM.some(function (r) { return r[0] === String(x.rem); })) opts.unshift([String(x.rem), x.rem + " days before"]); return sel(opts, x.rem == null ? "" : String(x.rem), "Reminder", function (v) { change("", function () { x.rem = v === "" ? null : +v; x.rt = ""; }, { a: "rem", k: x.k, days: v === "" ? null : +v }); }); }
+
+function whenSheet(c, x) {
+  var go = function (d) { sheet = sheet.back; setDue(x, d); };
+  c.appendChild(head("When is it due?", x.title));
+  if (x.why) c.appendChild(add(el("div", "note"), el("span", "", md(x.due) + "? " + x.why), btn("btn p", "Yes", function () { go(x.due); })));
+  add(c, picks(x, go), dayIn("Another day", x.due, function (v) { if (v) go(v); }), add(el("div", "facts"), kv("Reminder", remSel(x), x.rt || "moves with the due date")));
+  c.appendChild(add(el("div", "row"), lane(x) !== "today" ? btn("btn", "Do it today, keep the date", function () { sheet = null; pull(x); }) : null, x.pin ? btn("btn", "Not today after all", function () { sheet = null; change("Back to its date", function () { x.pin = false; }, { a: "today", k: x.k, on: false }); }) : null, btn("btn", "No date needed", function () { go(null); })));
+}
+function taskSheet(c, x, ft) {
+  if (x.list) return listSheet(c, x, ft);
+  var t = grow(el("textarea", "big")), cl = btn("x", "", shut); t.rows = 1; t.value = x.title; t.setAttribute("aria-label", "Task"); t.onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); t.blur(); } }; t.onchange = function () { var v = t.value.trim(); if (v && v !== x.title) change("", function () { x.title = v; }, { a: "title", k: x.k, text: v }); };
+  cl.setAttribute("aria-label", "Close"); cl.appendChild(icon("x")); c.appendChild(add(el("div", "top"), t, cl));
+  var v = el("span", "v", x.due ? (away(x.due) < 0 ? some(-away(x.due), "day") + " late" : say(x.due).replace(/^./, function (q) { return q.toUpperCase(); })) : x.fyi ? "Not needed" : "Set a date"); if (x.due && Math.abs(away(x.due)) < 7) v.appendChild(el("small", "", md(x.due))); if (x.why) v.appendChild(el("small", "", "A guess. " + x.why));
+  c.appendChild(add(el("div", "facts"), add(btn("", "", function () { open({ s: "when", k: x.k }); }, "due"), el("span", "k", "Due"), v), kv("Reminder", remSel(x), x.rt), kv("Project", sel(S.projects.map(function (p) { return [p.id, p.name]; }).concat([[0, "No project"]]), x.p, "Project", function (y) { change("Moved to " + pname(+y), function () { x.p = +y; }, { a: "project", k: x.k, p: +y }); }))));
+  var hist = x.log.length ? add(el("section"), el("span", "cap", "What happened"), logList(x.log)) : null; if (hist && x.news) c.appendChild(hist);
+  c.appendChild(stepsBox(x, "Steps"));
+  if (x.steps.length && x.steps.every(function (q) { return q.d; })) c.appendChild(add(el("div", "note"), el("span", "", "That was the last step. Is the whole task done?"), btn("btn p", "Yes", function () { finish(x); })));
+  var ta = grow(el("textarea", "f")); ta.value = x.notes; ta.onchange = function () { x.notes = ta.value; change("", null, { a: "notes", k: x.k, text: ta.value }); }; c.appendChild(add(el("label"), el("span", "cap", "Notes"), ta)); if (hist && !x.news) c.appendChild(hist);
+  var others = S.tasks.filter(function (y) { return y !== x && !y.list; }).sort(function (a, b) { return (b.p === x.p) - (a.p === x.p) || byDue(a, b); });
+  if (others.length) c.appendChild(add(el("div", "facts"), kv("Same as", sel([["", "Join with another task"]].concat(others.map(function (y) { return [y.k, y.title]; })), "", "Join with another task", function (k) { sheet = { s: "task", k: k }; change("Joined into one task", null, { a: "join", k: x.k, into: k }); }))));
+  add(ft, btn("btn", "Dismiss", function () { finish(x, "dismiss"); }), el("span", "gap"), btn("btn p", "Done", function () { finish(x); }));
+}
+function stepsBox(x, cap) {
+  var s = el("section"), sl = el("div", "st"), a = el("input", "f"); s.appendChild(el("span", "cap", cap + (x.steps.length ? ", " + x.steps.filter(function (q) { return q.d; }).length + " of " + x.steps.length + " done" : "")));
+  x.steps.forEach(function (q) { var b = add(btn("", "", function () { var to = !q.d; change("", function () { q.d = to; }, { a: "step", k: x.k, id: q.i, done: to }); }, "s" + q.i), add(el("span"), icon("check")), el("span", "", q.t)); b.setAttribute("role", "checkbox"); b.setAttribute("aria-checked", q.d); sl.appendChild(b); });
+  a.type = "text"; a.placeholder = x.list ? "Add an item" : "Add a step"; a.enterKeyHint = "done"; a.setAttribute("aria-label", a.placeholder); a.setAttribute("data-k", "addstep"); a.onkeydown = function (e) { if (e.key === "Enter" && a.value.trim()) { var v = a.value.trim(); a.value = ""; a.blur(); change("", function () { x.steps.push({ i: 0, t: v, d: false }); }, { a: "addstep", k: x.k, text: v }, function () { focusOn("addstep"); }); } };
+  return add(s, sl, a);
+}
+function listSheet(c, x, ft) { c.appendChild(head(x.title)); c.appendChild(stepsBox(x, "Items")); add(ft, el("span", "gap"), btn("btn p", "Close the list", function () { finish(x); })); }
+function replySheet(c, r, ft) {
+  var first = r.who.split(" ")[0], gone = function () { S.replies = S.replies.filter(function (y) { return y !== r; }); }; c.appendChild(head(r.who, r.where + ", " + r.at + (r.n > 1 ? ", " + r.n + " messages" : ""))); c.appendChild(el("p", "quote", r.said));
+  add(ft, btn("btn", "No reply needed", function () { sheet = null; change("Cleared. " + first + " is back here if they write again", gone, { a: "reply_none", k: r.k }); }), btn("btn", "Later", function () { open({ s: "later", k: r.k }); }), el("span", "gap"), btn("btn p", "Draft reply", function () { sheet = null; change(S.name + " is drafting it. The card will be in the chat", null, { a: "reply_draft", k: r.k }); }));
+  if (!r.need) c.appendChild(add(el("div", "row"), btn("btn", "This one does need a reply", function () { sheet = null; change("Moved up", function () { r.need = true; }, { a: "reply_need", k: r.k }); })));
+}
+function laterSheet(c, r) { var first = r.who.split(" ")[0], go = function (d) { sheet = null; change("Reply to " + first + ", " + say(d), function () { S.replies = S.replies.filter(function (y) { return y !== r; }); }, { a: "reply_later", k: r.k, day: d }); }; add(c, head("Reply to " + first + " when?", "It becomes a task with that date."), picks(null, go), dayIn("Another day", "", function (v) { if (v) go(v); })); }
+function daySheet(c, ft) {
+  var d = sheet.d, L = S.tasks.filter(function (x) { return x.due === d || (d === S.day && lane(x) === "today"); }).sort(byDue), R = S.tasks.filter(function (x) { return x.remDay === d && x.due !== d; }); c.appendChild(head(fmt(d, { weekday: "long" }), md(d)));
+  c.appendChild(L.length ? listOf(L, true) : el("p", "", "Nothing is due.")); if (R.length) c.appendChild(add(el("section"), el("span", "cap", "Reminders"), logList(R.map(function (x) { return { d: x.remTime, e: x.title, s: x.due ? "due " + say(x.due) : "" }; }))));
+  add(ft, el("span", "gap"), btn("btn p", "Add for this day", function () { open({ s: "add", text: "", p: 0, d: d }); }));
+}
+function goSheet(c, ft) {
+  var s = sheet; while (s.at < s.ks.length && !find(s.ks[s.at])) s.at++; var x = find(s.ks[s.at]);
+  if (!x) { c.appendChild(head("All sorted")); add(ft, el("span", "gap"), btn("btn p", "Back to the board", function () { sheet = null; draw(); })); return; }
+  var late = x.due && away(x.due) < 0, step = function (words, fn, act) { s.at++; change(words, fn, act); }, set = function (d) { step("Due " + say(d), function () { x.due = d; x.why = ""; x.fyi = false; x.pin = false; }, { a: "due", k: x.k, day: d }); }, b = el("div", "bar"), i = el("i"), gone = function () { S.tasks = S.tasks.filter(function (y) { return y !== x; }); };
+  add(c, head(x.title, (s.at + 1) + " of " + s.ks.length + (x.p ? ", " + pname(x.p) : ""))); i.style.width = s.at / s.ks.length * 100 + "%"; c.appendChild(add(b, i));
+  if (late) c.appendChild(el("p", "", "It was due " + wd(x.due) + ", " + md(x.due) + ". When now?")); else if (x.why) { var y = btn("btn p go", "Yes, " + wd(x.due) + ", " + md(x.due), function () { set(x.due); }); y.setAttribute("data-first", ""); add(c, add(el("div"), el("p", "", x.why), el("p", "cap", "Is this the date?")), y); } else c.appendChild(el("p", "", "No date yet. When should it be done?"));
+  add(c, picks(null, set), dayIn("Another day", "", function (v) { if (v) set(v); }));
+  add(ft, late ? btn("btn", "Already done", function () { step("Done", gone, { a: "done", k: x.k }); }) : btn("btn", "No date needed", function () { step("Kept in Low / FYI", function () { x.due = null; x.why = ""; x.fyi = true; }, { a: "due", k: x.k, day: null }); }), btn("btn", "Dismiss", function () { step("Dismissed", gone, { a: "dismiss", k: x.k }); }), el("span", "gap"), btn("btn", "Skip", function () { s.at++; draw(); }));
+}
+function projSheet(sh, c) {
+  var s = sheet, ok = function () { return Boolean((s.name || "").trim()); }, H = bar(s.edit ? "Edit project" : "New project", s.edit ? "Save" : "Start", function () {
+    if (!ok()) return; var a = { a: s.edit ? "project_edit" : "project_new", id: s.edit, name: s.name.trim(), goal: s.goal || "", target: s.target || "", people: s.people || "", first: (s.first || "").split("\n").filter(function (l) { return l.trim(); }), idea: s.idea }; sheet = null; change(s.edit ? "Saved" : "Started " + a.name, null, a, function (r) { if (!s.edit && r.made) { tab = "projects"; proj = r.made; draw(); window.scrollTo(0, 0); } });
+  }, ok()), put = function (label, n, k, ph) { n.className = "f"; n.value = s[k] || ""; n.placeholder = ph || ""; n.oninput = function () { s[k] = n.value; H[1].disabled = !ok(); }; return add(el("label"), el("span", "cap", label), n); }, nm = el("input"), pe = el("input");
+  nm.type = pe.type = "text"; nm.setAttribute("data-first", ""); sh.appendChild(H[0]);
+  add(c, put("Name", nm, "name", "A few words"), put("What does done look like?", el("textarea"), "goal", "One sentence"), put("Who is it with?", pe, "people", "Names, if it helps"), dayIn("Finish by, if there is a date", s.target, function (v) { s.target = v; }), s.edit ? null : put("First tasks, one per line", el("textarea"), "first", "You can also just tell " + S.name));
+  if (s.edit) c.appendChild(add(el("div", "row"), btn("btn", "Finish this project", function () { var n = openIn(s.edit).length; sheet = null; proj = null; change("Finished" + (n ? ". Its " + some(n, "open task") + " stay on the board" : ""), null, { a: "project_finish", id: s.edit }); })));
+}
+
+// ---- adding: one line in, a sorted task out
+var MON = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], WD = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+function parse(v, p0, d0) {
+  var r = { title: v.trim(), due: null, guess: false, p: p0 || 0, steps: [] }, s = r.title, m, esc = function (w) { return w.replace(/[^a-z0-9 ]/gi, "").trim(); };
+  var names = function (p) { return [p.name].concat(p.aliases, p.name.split(/\s+/)[0].length > 2 ? [p.name.split(/\s+/)[0]] : []).map(esc).filter(Boolean).join("|"); };
+  S.projects.forEach(function (p) { var q = !m && s.match(new RegExp("^(?:for\\s+)?(?:the\\s+)?(?:" + names(p) + ")\\s*[:,]\\s*", "i")); if (q) { m = q; r.p = p.id; s = s.slice(q[0].length); } });
+  var pre = "(?:\\s*,?\\s*(?:needs? to be done|due|done|finish(?:ed)?)?\\s*(?:by|on|due|before)?\\s+)", eat = function (re, fn) { var q = s.match(new RegExp(pre + "(?:" + re + ")\\b\\.?", "i")); if (q && !r.due) { r.due = fn(q); s = s.replace(q[0], ""); } };
+  eat("(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?", function (q) { var y = +S.day.slice(0, 4), t = "-" + ("0" + (MON.indexOf(q[1].toLowerCase()) + 1)).slice(-2) + "-" + ("0" + q[2]).slice(-2); return iso(D(away(y + t) < 0 ? y + 1 + t : y + t)); });
+  eat("today|tonight", function () { return S.day; }); eat("tomorrow", function () { return plus(S.day, 1); }); eat("next week", function () { return plus(S.day, (8 - D(S.day).getDay()) % 7 || 7); });
+  eat("(sun|mon|tue|wed|thu|fri|sat)(?:day|sday|nesday|rsday|urday)?", function (q) { return plus(S.day, (WD.indexOf(q[1].toLowerCase()) - D(S.day).getDay() + 7) % 7 || 7); });
+  if ((m = s.match(/^([^:]{3,}):\s*(.+)$/)) && /,| then /.test(m[2])) { s = m[1]; r.steps = m[2].split(/\s*,\s*(?:and\s+|then\s+)?|\s+then\s+/).map(function (q) { return q.trim().replace(/^./, function (z) { return z.toUpperCase(); }); }).filter(Boolean); }
+  if (!r.p) S.projects.forEach(function (p) { if (!r.p && new RegExp("\\b(?:" + names(p) + ")\\b", "i").test(v)) r.p = p.id; });
+  s = s.trim().replace(/[\s,.]+$/, ""); r.title = s.charAt(0).toUpperCase() + s.slice(1); if (!r.due && d0) r.due = d0; if (!r.due) { r.due = plus(S.day, 14); r.guess = true; } return r;
+}
+function addSheet(sh, c) {
+  var s = sheet, t = el("textarea", "f"), out = el("div"), save = function () { if (!t.value.trim()) return; var r = parse(t.value, s.p, s.d); if (!r.title) return; sheet = null; change("Added, due " + say(r.due) + (r.guess ? " for now" : ""), null, { a: "add", title: r.title, due: r.guess ? null : r.due, p: r.p, steps: r.steps }); }, H = bar("New task", "Add", save, Boolean(s.text.trim()));
+  sh.appendChild(H[0]); t.setAttribute("data-first", ""); t.setAttribute("aria-label", "New task"); t.enterKeyHint = "done"; t.placeholder = "Say it the way you'd say it to " + S.name; t.value = s.text; out.style.display = "grid"; out.style.gap = "12px";
+  var show = function () {
+    s.text = t.value; H[1].disabled = !t.value.trim(); out.textContent = "";
+    if (!t.value.trim()) { out.appendChild(el("span", "cap", "For example")); ["Call the dentist tomorrow", "Fix the gate: buy hinges, sand the post, hang it by Saturday"].forEach(function (q) { var b = btn("link q", q, function () { t.value = q; show(); t.focus(); }); b.style.whiteSpace = "normal"; out.appendChild(b); }); return; }
+    var r = parse(t.value, s.p, s.d); add(out, el("b", "", r.title || "…"), el("span", "cap", (r.guess ? "Due " + md(r.due) + "?" : "Due " + say(r.due)) + ", " + (r.p ? pname(r.p) : "no project"))); if (r.steps.length) out.appendChild(logList(r.steps.map(function (q, i) { return { d: "Step " + (i + 1), e: q }; }))); if (r.guess) out.appendChild(el("span", "cap", "No date in there, so it gets one two weeks out, marked to check."));
+  };
+  t.oninput = show; t.onkeydown = function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); save(); } }; add(c, t, out); show();
+}
+
+// ---- drawing
+function page() {
+  var m = $("root"), d = $("dock"), w = el("div"), n = S.cards.length + S.asks.length; m.textContent = ""; $("wrap").className = "wrap" + (tab === "board" ? " wide" : ""); (tab === "projects" ? projects : tab === "ava" ? ava : board)(m); d.textContent = "";
+  [["board", "Board"], ["projects", "Projects"], ["ava", S.name]].forEach(function (q) { var b = btn("tab", q[1], function () { setTab(q[0]); }, "tab" + q[0]); if (tab === q[0]) b.setAttribute("aria-current", "page"); if (q[0] === "ava" && n) { var u = el("u", "", n); u.setAttribute("aria-label", n + " need you"); b.appendChild(u); } w.appendChild(b); });
+  w.appendChild(btn("plus", "Add", function () { open({ s: "add", text: "", p: (tab === "projects" && proj) || filter || 0 }); }, "plus")); d.appendChild(w);
+}
+function draw() {
+  if (!S) return; var a = document.activeElement, k = a && a.getAttribute && a.getAttribute("data-k"), o = $("over"), old = o.querySelector(".sc"), y = old ? old.scrollTop : 0; page(); o.textContent = "";
+  if (sheet) {
+    var x = /^(when|task)$/.test(sheet.s) ? find(sheet.k) : /^(reply|later)$/.test(sheet.s) ? S.replies.filter(function (r) { return r.k === sheet.k; })[0] : true; if (!x) { sheet = null; } else {
+      var shade = btn("shade", "", function () { sheet = null; draw(); }), tall = sheet.s === "add" || sheet.s === "proj", s = el("div", "sheet" + (tall ? " tall" : "") + (sheet.fresh ? " in" : "")), c = el("div", "sc"), f = el("div", "ft"); shade.setAttribute("aria-label", "Close"); shade.tabIndex = -1;
+      s.setAttribute("role", "dialog"); s.setAttribute("aria-modal", "true"); s.setAttribute("aria-label", x.title || x.who || { add: "New task", proj: "Project", day: "Day", go: "Dates to go through" }[sheet.s]); s.tabIndex = -1;
+      ({ when: whenSheet, task: function () { taskSheet(c, x, f); }, reply: function () { replySheet(c, x, f); }, later: laterSheet, day: function () { daySheet(c, f); }, go: function () { goSheet(c, f); }, add: function () { addSheet(s, c); }, proj: function () { projSheet(s, c); } })[sheet.s](c, x);
+      s.appendChild(c); if (f.childNodes.length) s.appendChild(f); else if (!tall) c.style.paddingBottom = "calc(20px + var(--bot))"; add(o, shade, s); if (!sheet.fresh) c.scrollTop = y; sheet.fresh = false;
+    }
+  }
+  document.body.style.overflow = sheet ? "hidden" : ""; if (k) focusOn(k);
+}
+function setTab(t) { tab = t; proj = null; filter = null; sheet = null; draw(); window.scrollTo(0, 0); }
+document.addEventListener("keydown", function (e) {
+  var a = document.activeElement; if (e.key === "Escape" && sheet) shut();
+  if (e.key === "n" && S && !sheet && !e.metaKey && !e.ctrlKey && !e.altKey && !/INPUT|TEXTAREA|SELECT/.test(a ? a.tagName : "")) { e.preventDefault(); open({ s: "add", text: "", p: (tab === "projects" && proj) || filter || 0 }); }
+  if (e.key === "Tab" && sheet) { var q = $("over").querySelectorAll(".sheet button:not(:disabled),.sheet input,.sheet select,.sheet textarea"); if (!q.length) return; if (e.shiftKey && (a === q[0] || (a && a.className.indexOf("sheet") === 0))) { e.preventDefault(); q[q.length - 1].focus(); } else if (!e.shiftKey && a === q[q.length - 1]) { e.preventDefault(); q[0].focus(); } }
+});
+load().then(live);
+})();
+</script>
+</body>
+</html>

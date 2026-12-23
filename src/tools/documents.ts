@@ -1,3 +1,4 @@
+import { listName } from "../todo";
 import { formatTime } from "../config";
 import { all, get } from "../db";
 import { listBody, sendDocument } from "../documents";
@@ -43,7 +44,7 @@ export const documentTools: ToolDef[] = [
         body = projectBody(Number(input.project_id))!;
         key = `project:${Number(input.project_id)}`;
       } else if (typeof input.list === "string" && input.list.trim()) {
-        const list = input.list.trim().toLowerCase();
+        const list = listName(input.list);
         if (!get("SELECT 1 AS x FROM list_items WHERE list = ?", list)) throw new ToolError(`There is no list called "${list}".`);
         title = typeof input.title === "string" && input.title.trim() ? input.title.trim() : `${list[0].toUpperCase()}${list.slice(1)} list`;
         body = listBody(list);

@@ -1,3 +1,4 @@
+import { nextInProject } from "./todo";
 import { createHash } from "node:crypto";
 import { config, formatTime, today } from "./config";
 import { all, get, kv, setKv } from "./db";
@@ -20,8 +21,8 @@ export async function homeBody(now = Date.now()): Promise<string> {
   const reminders = all("SELECT name, next_run, cron FROM tasks WHERE enabled = 1 AND next_run IS NOT NULL AND next_run < ? ORDER BY next_run LIMIT 15", now + 7 * day);
   if (reminders.length) parts.push(`## Coming up\n\n${reminders.map((t) => `- ${formatTime(t.next_run)}: ${t.name}${t.cron ? " (repeats)" : ""}`).join("\n")}`);
 
-  const projects = all("SELECT name, goal, next_step FROM projects WHERE status = 'active' ORDER BY updated_at DESC");
-  if (projects.length) parts.push(`## Projects\n\n${projects.map((p) => `- **${p.name}**: ${p.next_step ? `next, ${p.next_step}` : p.goal}`).join("\n")}`);
+  const projects = all("SELECT id, name, goal FROM projects WHERE status = 'active' ORDER BY updated_at DESC");
+  if (projects.length) parts.push(`## Projects\n\n${projects.map((p) => `- **${p.name}**: ${nextInProject(Number(p.id)) ? `next, ${nextInProject(Number(p.id))}` : p.goal}`).join("\n")}`);
 
   const lists = all("SELECT list, COUNT(*) AS n FROM list_items WHERE done = 0 GROUP BY list ORDER BY list");
   for (const l of lists) {
@@ -75,12 +76,12 @@ export async function sendKnowledge(): Promise<string> {
   const byCategory = new Map<string, string[]>();
   for (const m of memories) byCategory.set(m.category, [...(byCategory.get(m.category) ?? []), m.content]);
   const people = all("SELECT name, relation, aliases, reach, notes FROM people ORDER BY name");
-  const projects = all("SELECT name, goal, status, next_step, notes FROM projects WHERE status IN ('active', 'paused') ORDER BY updated_at DESC");
+  const projects = all("SELECT id, name, goal, status, notes FROM projects WHERE status IN ('active', 'paused') ORDER BY updated_at DESC");
   const parts = [
     `This is what ${config.assistantName}, my personal assistant, has on file about me. It is kept up to date by ${config.assistantName}.`,
     ...[...byCategory].map(([c, items]) => `## ${c[0].toUpperCase()}${c.slice(1)}\n\n${items.map((i) => `- ${i}`).join("\n")}`),
     people.length ? `## People\n\n${people.map((p) => `- **${p.name}**${p.relation ? `, ${p.relation}` : ""}${p.aliases ? ` (also called ${p.aliases})` : ""}${p.reach ? `. Reached by ${p.reach}` : ""}${p.notes ? `. ${String(p.notes).replace(/\n/g, " ")}` : ""}`).join("\n")}` : "",
-    ...projects.map((p) => `## Project: ${p.name}\n\n**Goal:** ${p.goal}\n\n**Status:** ${p.status}${p.next_step ? `\n\n**Next:** ${p.next_step}` : ""}${p.notes ? `\n\n${p.notes}` : ""}`),
+    ...projects.map((p) => `## Project: ${p.name}\n\n**Goal:** ${p.goal}\n\n**Status:** ${p.status}${nextInProject(Number(p.id)) ? `\n\n**Next:** ${nextInProject(Number(p.id))}` : ""}${p.notes ? `\n\n${p.notes}` : ""}`),
   ].filter(Boolean);
   return (await sendDocument({ title: `What ${config.assistantName} knows`, key: "knowledge", body: parts.join("\n\n") })).url;
 }

@@ -1,9 +1,10 @@
 import { Cron } from "croner";
-import { config, formatTime, voiceEnabled, NAGS_PER_DAY } from "../config";
+import { config, formatTime, today, voiceEnabled, NAGS_PER_DAY } from "../config";
 import { all, get, run } from "../db";
 import { refreshPage } from "../documents";
 import { announceReminder, notify, setUnannounced } from "../notify";
 import { incident } from "../feedback";
+import { DUE_SOURCE, REMINDER_DAY, adoptReminder, changeTodo, daysTo, timeOf } from "../todo";
 import { relatedOpen, sameOpen } from "./open";
 import { INVISIBLE, ToolDef, ToolError, requireString } from "./types";
 
@@ -39,7 +40,7 @@ const ACCOUNT_MATTER = /\b(buy(?:s|ing)?|bought|purchas\w+|order(?:s|ed|ing)?|gi
 export const accountMatter = (text: string) => ACCOUNT_MATTER.test(text.replace(INVISIBLE, "").normalize("NFKC"));
 /** Card-free reminders set from something read in the last day. Past this, no more are set that day and the assistant says what it would have set, so nothing floods. */
 const DAILY_PLAIN = 8;
-const plainToday = (now = Date.now()) => Number(get("SELECT COUNT(*) AS n FROM tasks WHERE plain = 1 AND outside = 1 AND created_at > ?", now - 24 * 3600_000)?.n ?? 0);
+const plainToday = (now = Date.now()) => Number(get("SELECT COUNT(*) AS n FROM tasks WHERE plain = 1 AND outside = 1 AND created_at > ? AND COALESCE(source, '') != ?", now - 24 * 3600_000, DUE_SOURCE)?.n ?? 0);
 
 /**
  * The line under a reminder that says where it came from. When it was set from something read,
@@ -64,9 +65,17 @@ export function firedOneOff(id: number, any = false) {
   return /^\[(marked done|closed as done)/.test(last) ? undefined : row;
 }
 
+/** The to-do that was written down by setting this very reminder, and has not been touched since: it goes when the reminder is taken back. */
+export const madeBy = (task: number): number | undefined => {
+  const row = get("SELECT i.id FROM tasks t JOIN list_items i ON i.id = t.item_id WHERE t.id = ? AND i.created_at = t.created_at AND i.done = 0", task);
+  return row ? Number(row.id) : undefined;
+};
+
 // A reminder the owner could not be told about is not kept: it would arrive later out of nowhere.
 setUnannounced((id) => {
+  const made = madeBy(id);
   if (run("DELETE FROM tasks WHERE id = ? AND plain = 1 AND last_run IS NULL", id).changes) {
+    if (made) run("DELETE FROM list_items WHERE id = ?", made);
     console.error(`[reminders] reminder ${id} was withdrawn: the notice that it was set could not be sent`);
     incident("reminder withdrawn", `reminder ${id}: the notice that it was set could not be sent`);
   }
@@ -195,7 +204,7 @@ export const scheduleTools: ToolDef[] = [
       const about = typeof input.about === "string" && /^reply:(texts|whatsapp|email):\S/i.test(input.about.trim()) ? input.about.trim().slice(6, 226) : "";
       // One thing is on the list once. What is already there gets this time; it is not written down a second time.
       const same = input.separate === true ? undefined : sameOpen(text, { about });
-      if (same?.due !== undefined) throw new ToolError(`Not set: this is already on their list with a time. ${same.key}, "${same.text.replace(/\s+/g, " ").slice(0, 120)}", comes up ${formatTime(same.due)}. To change when, use update_task (move, id ${same.task}). If it truly is a different thing, call again with separate: true.`);
+      if (same?.comes !== undefined) throw new ToolError(`Not set: this is already on their list with a time. ${same.key}, "${same.text.replace(/\s+/g, " ").slice(0, 120)}", comes up ${formatTime(same.comes)}. To change when, use update_task (move, id ${same.task}). If it truly is a different thing, call again with separate: true.`);
       if (same?.reminded !== undefined && same.task) {
         // It went off and was not done: it is put off to the new time, as the same thing.
         run("UPDATE tasks SET enabled = 1, attempts = 0, paused = 0, next_run = ? WHERE id = ?", at, same.task);
@@ -206,10 +215,16 @@ export const scheduleTools: ToolDef[] = [
       const item = same?.key.startsWith("item:") ? Number(same.key.slice(5)) : null;
       const r = run("INSERT INTO tasks (name, prompt, cron, next_run, deliver, created_at, outside, plain, source, item_id, about) VALUES (?, ?, NULL, ?, 'telegram', ?, ?, 1, ?, ?, ?)", text.slice(0, 80), text, at, Date.now(), ctx.tainted || ctx.afterOutside ? 1 : 0, from || null, item, about || null);
       const id = Number(r.lastInsertRowid);
+      // The thing to do and the time they are told of it are one record: a new one is due the day it comes up, until they say otherwise.
+      if (item) {
+        const t = get("SELECT due FROM list_items WHERE id = ?", item)!;
+        const day = today(at);
+        run("UPDATE list_items SET remind_days = ?, remind_time = ?, due = COALESCE(due, ?), due_why = CASE WHEN due IS NULL THEN ? ELSE due_why END WHERE id = ?", t.due ? Math.max(0, daysTo(String(t.due), day)) : 0, timeOf(at), day, REMINDER_DAY, item);
+      } else adoptReminder(get("SELECT * FROM tasks WHERE id = ?", id)!, text, Date.now(), ctx.ownerWords && !ctx.unattended && !ctx.tainted ? "owner" : "assistant");
       // Told a moment later, together with any others set just now. One they cannot be told about at all is withdrawn (see below).
       announceReminder(`Reminder set for ${formatTime(at)}: ${text}${sourceLine(from, ctx.tainted || ctx.afterOutside, text)}`, id);
       if (item) return `Reminder [${id}] set for ${formatTime(at)}. It is the time on a to-do already on their list (${same!.key}, "${same!.text.replace(/\s+/g, " ").slice(0, 120)}"): one thing, not two. They have been told, with a button to remove it; do not say it again.`;
-      const related = relatedOpen(text, `reminder:${id}`);
+      const related = relatedOpen(text, `item:${get("SELECT item_id FROM tasks WHERE id = ?", id)?.item_id}`);
       return `Reminder [${id}] set for ${formatTime(at)}. They have been told, with a button to remove it; do not say it again.${related.length ? ` Also on their list, and possibly the same thing in other words: ${related.join("; ")}. If one is, close it with settle_item so it is there once.` : ""}`;
     },
   },
@@ -278,6 +293,10 @@ export const scheduleTools: ToolDef[] = [
         const name = row.plain ? prompt.slice(0, 80) : typeof input.name === "string" && input.name.trim() ? input.name.trim() : String(row.name);
         // Its words are now from this run: if this run has read outside content, the reminder runs as one that has.
         run("UPDATE tasks SET prompt = ?, name = ?, outside = ? WHERE id = ?", prompt, name, ctx.tainted || ctx.afterOutside || row.outside ? 1 : 0, row.id);
+        if (row.plain && row.item_id) {
+          changeTodo(Number(row.item_id), { text: prompt });
+          if (ctx.tainted || ctx.afterOutside) run("UPDATE list_items SET outside = 1 WHERE id = ?", row.item_id);
+        }
         return `Reworded task [${row.id}] "${name}". Its time (${formatTime(Number(row.next_run))}) and everything else about it are unchanged.`;
       }
       throw new ToolError(`"action" must be pause, resume, run_now, move or reword.`);

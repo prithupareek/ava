@@ -69,8 +69,6 @@ export const config = {
   /** Folders on this Mac the assistant may search and read (never change), comma separated. Empty for none. */
   fileFolders: (env("FILE_FOLDERS") ?? "").split(",").map((f) => f.trim()).filter(Boolean),
   /** Look at new mail this often and speak up when something needs the owner. 0 switches it off. */
-  /** How often the board is brought level with the records, in the daytime. 0 switches that off; "read the board" still works. */
-  boardSyncMinutes: env("BOARD_SYNC") === "off" ? 0 : Math.max(10, Number(env("BOARD_SYNC_MINUTES") ?? 30)),
   inboxWatchMinutes: env("INBOX_WATCH") === "off" ? 0 : Math.max(5, Number(env("INBOX_WATCH_MINUTES") ?? 10)),
   /** When the morning plan and the evening wrap are sent, as HH:MM. Empty for none. The owner can change these by asking. */
   morningPlan: env("MORNING_PLAN") === "off" ? "" : (env("MORNING_PLAN") ?? "08:30"),

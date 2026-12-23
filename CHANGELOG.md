@@ -14,6 +14,26 @@ still ahead.
 
 ### Changed
 
+- **To-dos are full records.** Each has a due date, and can have a project, steps, notes, a
+  dated record of what happened, and a reminder set by how long before the due date it comes.
+  One the owner gave no date gets a guess, shown as one until they agree. The list is in four
+  parts by due date, and a question about what is open is answered with Today, who is waiting
+  and This week, with the rest counted. `todo_save` writes one down or changes it; `list_add`
+  is for checklists, which show as one line. A reminder set by itself is a to-do as well.
+- **The board is served by the Mac** to the owner's own devices over Tailscale, and is no longer
+  a page on claude.ai. It is up to date the moment anything changes, what is done on it applies
+  at once, and everything can be undone. It needs `npm run phone-setup`. The settings
+  `BOARD_SYNC` and `BOARD_SYNC_MINUTES` are gone.
+- **Only messages that seem to need an answer are listed** as waiting on the owner. The rest are
+  counted, one tap away. A small model answers yes or no once for each new message, from its
+  first words; it can do no more than move a message between the two groups.
+- **A project holds its to-dos**, and is started only by the owner. The assistant can suggest one,
+  on the board. A project's "next step" is now its next to-do.
+- **Something taken off a list is kept as dropped**, so it can be put back.
+
+Not tried for real: the board on a phone over Tailscale, a call through the new list, and the
+yes or no on messages beyond the tests.
+
 - **One list of what is yours to do.** Reminders, to-do lists and "who needs a reply" were
   kept and shown as separate things, each with its own rules, and the assistant chose which
   to consult. A question about replies was answered from reminders, and things fell between.
@@ -36,9 +56,6 @@ still ahead.
   through the assistant. Strangers are counted, not listed.
 - **On a call the list comes a few at a time**, with how many are left, and "anything else"
   continues until it ends.
-- **The board follows the records.** It is brought up to date within about a minute of a
-  change, not every half hour, shows the list as one section, and has a new section for
-  what was closed in the last week and why.
 
 Not tried for real: all of it beyond the tests and a read-only run against a copy of one
 person's records. Conversations were tested through a stand-in for WhatsApp only.

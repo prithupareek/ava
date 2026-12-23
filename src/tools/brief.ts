@@ -1,3 +1,4 @@
+import { nextInProject } from "../todo";
 import { needsReplyText } from "../needs-reply";
 import { waSince, whatsappOn } from "../whatsapp";
 import { nameId } from "../labels";
@@ -275,7 +276,7 @@ export const briefTools: ToolDef[] = [
           const waiting = all("SELECT who, where_ AS place, about, created_at FROM watches WHERE enabled = 1 AND quiet = 1").map((w) => `no reply yet from ${w.who} (${w.place}) to what you sent ${formatTime(w.created_at)}${w.about ? `: "${w.about}"` : ""}`);
           const running = all("SELECT title FROM workers WHERE status = 'running'").map((w) => `background task running: ${w.title}`);
           const open = all("SELECT list, COUNT(*) AS n FROM list_items WHERE done = 0 AND list NOT IN (SELECT name FROM lists WHERE relevant_until IS NOT NULL AND relevant_until < ?) GROUP BY list", now).map((l) => `list "${l.list}": ${l.n} open`);
-          const projects = all("SELECT name, next_step FROM projects WHERE status = 'active' AND next_step != ''").map((p) => `project "${p.name}", next: ${p.next_step}`);
+          const projects = all("SELECT id, name FROM projects WHERE status = 'active'").filter((p) => nextInProject(Number(p.id))).map((p) => `project "${p.name}", next: ${nextInProject(Number(p.id))}`);
           return [...birthdaysSoon(now), ...due, ...waiting, ...projects, ...watching, ...running, ...open].join("\n");
         }),
       ]);

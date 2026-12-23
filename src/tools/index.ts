@@ -576,7 +576,7 @@ export async function lookUp(tool: ToolDef, input: unknown, label: string): Prom
   return typeof out === "string" ? out : "";
 }
 
-const LOOKS = /^(search|sent_pages|open_items|needs_reply|whatsapp_|venmo_link|ride_link|list_view|list_background|list_personal_details|project_view|person_find|where_they_are|get_|find|weather|time_in|convert_|contacts_lookup|texts_recent|texts_search|mac_calendar_events|mac_calendar_list|load_)/;
+const LOOKS = /^(search|sent_pages|open_items|todo_view|needs_reply|whatsapp_|venmo_link|ride_link|list_view|list_background|list_personal_details|project_view|person_find|where_they_are|get_|find|weather|time_in|convert_|contacts_lookup|texts_recent|texts_search|mac_calendar_events|mac_calendar_list|load_)/;
 /** Whether running this tool does anything beyond looking something up. */
 export const changesThings = (tool: ToolDef, risk: string) => risk === "write" || risk === "redline" || Boolean(tool.standing) || (risk === "safe" && !LOOKS.test(tool.name));
 

@@ -369,6 +369,27 @@ for (const sql of [
   "ALTER TABLE tasks ADD COLUMN item_id INTEGER",
   "ALTER TABLE tasks ADD COLUMN about TEXT",
   "ALTER TABLE list_items ADD COLUMN about TEXT",
+  // A to-do in full (see todo.ts): the day it is due (YYYY-MM-DD) and, while that day is only a guess, what the guess rests on;
+  // the project it is for; notes; how many days before the due day it is brought up, and at what time (no days: no reminder);
+  // the day it was pulled up to be done; and whether it is only good to know. done: 0 open, 1 done, 2 dropped.
+  "ALTER TABLE list_items ADD COLUMN due TEXT",
+  "ALTER TABLE list_items ADD COLUMN due_why TEXT",
+  "ALTER TABLE list_items ADD COLUMN project_id INTEGER",
+  "ALTER TABLE list_items ADD COLUMN notes TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE list_items ADD COLUMN remind_days INTEGER",
+  "ALTER TABLE list_items ADD COLUMN remind_time TEXT NOT NULL DEFAULT '09:00'",
+  "ALTER TABLE list_items ADD COLUMN pulled TEXT",
+  "ALTER TABLE list_items ADD COLUMN fyi INTEGER NOT NULL DEFAULT 0",
+  "CREATE TABLE IF NOT EXISTS item_steps (id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INTEGER NOT NULL, text TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0)",
+  // What happened on a to-do, dated, with where it was learnt.
+  "CREATE TABLE IF NOT EXISTS item_log (id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INTEGER NOT NULL, at INTEGER NOT NULL, entry TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', outside INTEGER NOT NULL DEFAULT 0)",
+  "ALTER TABLE projects ADD COLUMN aliases TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE projects ADD COLUMN people TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE projects ADD COLUMN target TEXT",
+  // A project the assistant thinks something should become. The owner starts it, or not.
+  "CREATE TABLE IF NOT EXISTS project_ideas (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, goal TEXT NOT NULL DEFAULT '', item_id INTEGER, at INTEGER NOT NULL, answered INTEGER NOT NULL DEFAULT 0)",
+  // Whether a message seems to need an answer, as judged once for the newest message in a conversation. by_owner: they said so.
+  "CREATE TABLE IF NOT EXISTS reply_judged (key TEXT PRIMARY KEY, at INTEGER NOT NULL, need INTEGER NOT NULL, by_owner INTEGER NOT NULL DEFAULT 0)",
 ]) {
   try {
     db.exec(sql);

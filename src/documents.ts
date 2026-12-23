@@ -223,7 +223,7 @@ export function sendDocument(doc: { title: string; body: string; key?: string; r
 
 /** A list as a document: open items as boxes to tick, finished ones below. */
 export function listBody(list: string): string {
-  const rows = all("SELECT text, done FROM list_items WHERE list = ? ORDER BY done, id", list);
+  const rows = all("SELECT text, done FROM list_items WHERE list = ? AND done < 2 ORDER BY done, id", list);
   if (!rows.length) return "Nothing on this list.";
   const open = rows.filter((r) => !r.done);
   const done = rows.filter((r) => r.done);

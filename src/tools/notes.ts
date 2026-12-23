@@ -1,7 +1,8 @@
 import { formatTime, today } from "../config";
 import { all, get, run } from "../db";
 import { refreshPage } from "../documents";
-import { sameOpen } from "./open";
+import { TODO_LISTS, createTodo, isTodo, listName, projectNamed, reopenTodo } from "../todo";
+import { dueWords, sameOpen } from "./open";
 import { ToolDef, ToolError, TurnContext, requireString } from "./types";
 
 /**
@@ -94,7 +95,7 @@ export const notesTools: ToolDef[] = [
   },
   {
     name: "list_add",
-    description: "Add one or more items to a named list (todo, groceries, packing, movies to watch...). The list is created if it does not exist. When the list is for a dated event or a trip (\"packing for Vegas\"), give relevant_until (the day it is over, e.g. the return date): after that, anything still unticked on it stays on their list, marked as left over from something that has ended, until they say it is done or dropped. A general to-do list takes no end date.",
+    description: "Add one or more items to a checklist by name (groceries, packing, movies to watch...). Something they have to do is a to-do, not a list item: use todo_save, which gives it a date and a project. A checklist shows on their list as one line. The list is created if it does not exist. When the list is for a dated event or a trip (\"packing for Vegas\"), give relevant_until (the day it is over, e.g. the return date): after that, anything still unticked on it stays on their list, marked as left over from something that has ended, until they say it is done or dropped. A general to-do list takes no end date.",
     risk: "safe",
     input_schema: {
       type: "object",
@@ -134,13 +135,24 @@ export const notesTools: ToolDef[] = [
         }
       }
       const now = Date.now();
+      // A to-do list, or a list that carries a project's name, is not a checklist: these are to-dos, each with a day.
+      const project = TODO_LISTS.test(list) ? undefined : isNew ? projectNamed(list) : undefined;
+      if (TODO_LISTS.test(list) || project) {
+        const out: string[] = [];
+        for (const text of items) {
+          const same = sameOpen(text.trim(), { now });
+          if (same) out.push(`"${text.trim().slice(0, 80)}" was already on their list (${same.key}, ${dueWords(same, now)})`);
+          else out.push(`item:${createTodo(text, { project: project?.id, outside: Boolean(mark(ctx)), by: addedBy(ctx), now })} "${text.trim().slice(0, 80)}"`);
+        }
+        return `Written down as to-dos${project ? ` for the project ${project.name}` : ""}, each due in two weeks as a guess: ${out.join("; ")}. Give each the right date with todo_save if you know it.${note}`;
+      }
       // One thing is on the list once: what is already there (on this list, or as a reminder) is not added again.
       const had: string[] = [];
       let added = 0;
       for (const text of items) {
         const same = sameOpen(text.trim(), { list, now });
         if (same) {
-          had.push(`"${text.trim().replace(/\s+/g, " ").slice(0, 80)}" (${same.key}${same.due !== undefined ? `, comes up ${formatTime(same.due)}` : ""})`);
+          had.push(`"${text.trim().replace(/\s+/g, " ").slice(0, 80)}" (${same.key}${same.comes !== undefined ? `, comes up ${formatTime(same.comes)}` : ""})`);
           continue;
         }
         run("INSERT INTO list_items (list, text, created_at, outside, added_by, touched_at) VALUES (?, ?, ?, ?, ?, ?)", list, text.trim(), now, mark(ctx), addedBy(ctx), now);
@@ -163,15 +175,15 @@ export const notesTools: ToolDef[] = [
     },
     run(input, ctx) {
       if (typeof input.list !== "string" || !input.list.trim()) {
-        const rows = all("SELECT list, SUM(done = 0) AS open, COUNT(*) AS total, MAX(outside) AS outside, MAX(COALESCE(touched_at, created_at)) AS changed FROM list_items GROUP BY list ORDER BY list");
+        const rows = all("SELECT list, SUM(done = 0) AS open, SUM(done < 2) AS total, MAX(outside) AS outside, MAX(COALESCE(touched_at, created_at)) AS changed FROM list_items GROUP BY list ORDER BY list");
         flag(ctx, rows);
         const until = new Map(all("SELECT name, relevant_until FROM lists WHERE relevant_until IS NOT NULL").map((l) => [String(l.name), Number(l.relevant_until)]));
         // The age is there so an old list is not read out as if it were today's.
         return rows.length ? rows.map((r) => `${r.list}: ${r.open} open of ${r.total}, last changed ${ago(Number(r.changed))}${until.has(r.list) ? (until.get(r.list)! < Date.now() ? " (for something that is over)" : ` (for something that ends ${today(until.get(r.list)!)})`) : ""}`).join("\n") : "No lists yet.";
       }
-      const list = input.list.trim().toLowerCase();
+      const list = listName(input.list);
       const rows = all(
-        `SELECT id, text, done, outside FROM list_items WHERE list = ? ${input.include_done ? "" : "AND done = 0"} ORDER BY id`,
+        `SELECT id, text, done, outside FROM list_items WHERE list = ? ${input.include_done ? "AND done < 2" : "AND done = 0"} ORDER BY id`,
         list,
       );
       flag(ctx, rows);
@@ -205,8 +217,10 @@ export const notesTools: ToolDef[] = [
             run("INSERT INTO task_runs (task_id, at, result) VALUES (?, ?, ?)", t.id, Date.now(), input.action === "remove" ? "[removed by them]" : "[closed as done: its to-do was ticked]");
           }
         }
-        if (input.action === "remove") run("DELETE FROM list_items WHERE id = ?", id);
+        if (input.action === "remove") run("UPDATE list_items SET done = 2, touched_at = ? WHERE id = ?", Date.now(), id);
         else if (input.action === "done") run("UPDATE list_items SET done = 1, touched_at = ? WHERE id = ?", Date.now(), id);
+        // A to-do comes back with its reminder.
+        else if (input.action === "reopen" && isTodo(get("SELECT * FROM list_items WHERE id = ?", id)!)) reopenTodo(id);
         else if (input.action === "reopen") run("UPDATE list_items SET done = 0, touched_at = ? WHERE id = ?", Date.now(), id);
         else throw new ToolError(`"action" must be done, reopen or remove.`);
       }
