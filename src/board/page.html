@@ -110,6 +110,32 @@ body::before{content:"";position:fixed;z-index:4;top:0;left:0;right:0;height:var
 .btn.p,.plus{background:var(--ink);color:#fff;font-weight:600;border-radius:8px;padding:9px 16px}.btn.p:hover{text-decoration:none}.btn:disabled{opacity:.4}
 .plus,.ft .btn.p,.hd .btn.p{background:var(--lit);color:var(--ink)}
 .go{width:100%;text-align:center;padding:12px!important}
+/* the chat */
+.wrap.talk{padding-bottom:calc(var(--talk,56px) + 69px + var(--bot))}.kb .wrap.talk{padding-bottom:calc(var(--talk,56px) + var(--kb) + 12px)}
+/* In the chat the orange is for what is sent and what is asked: adding a task steps back. */
+.talking .plus{background:none;padding-inline:0}
+.chead{display:flex;align-items:center;gap:16px;padding:8px 0 4px}.chead h1{font-size:28px;line-height:32px;font-weight:600;letter-spacing:-.01em;flex:1}
+.feed{display:flex;flex-direction:column;gap:3px;min-height:40vh;justify-content:flex-end}
+.dayl{align-self:center;color:var(--mid);font-size:14px;line-height:18px;padding:18px 0 8px}
+.m{max-width:86%;align-self:flex-start;display:grid;justify-items:start;min-width:0}.m.me{align-self:flex-end;justify-items:end}.m.gap{margin-top:10px}
+.bub{background:var(--card);border-radius:14px;padding:9px 13px;min-width:0;max-width:100%;text-align:left}.me .bub{background:var(--ink);color:#fff}
+.m .rich,.m.me .rich{margin:0;gap:8px;color:inherit}.me .rich a+small{color:#b4b5b0}
+.bub.ask{box-shadow:inset 3px 0 0 var(--lit);border-radius:4px 14px 14px 4px;padding-left:16px;display:grid;gap:12px}
+.bub details{border-top:1px solid var(--rule);padding-top:10px;color:var(--mid);font-size:15px}.bub summary{cursor:pointer;font-weight:500}.bub details .rich{margin-top:8px}
+.acts{display:flex;flex-wrap:wrap;gap:8px}.acts .btn{border-radius:8px;padding:9px 16px;background:#f3f3f0;font-weight:600}.acts .btn.p{background:var(--lit);color:var(--ink)}
+.under2{color:var(--mid);font-size:13px;line-height:16px;padding:3px 4px 0}.re{font-size:14px;line-height:18px;color:var(--mid);border-left:2px solid var(--line);padding-left:8px;margin:0 4px 4px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bub.pic2{padding:0;background:none;overflow:hidden}.bub.pic2 img{display:block;max-width:100%;max-height:340px;border-radius:14px;min-width:60px;min-height:60px;background:#dcdcd7}.bub.pic2 .rich{padding:8px 4px 0;color:var(--ink)!important}
+.play{display:flex;align-items:center;gap:10px;font-weight:500}.play svg{font-size:18px}
+.tools{display:flex;gap:18px;padding:6px 4px 4px;color:var(--mid)}.tools button{padding:4px 0}
+.dots{align-self:flex-start;background:var(--card);border-radius:14px;padding:13px 14px;display:flex;gap:5px;margin-top:10px}.dots i{width:7px;height:7px;border-radius:50%;background:var(--lit);animation:dot 1.1s infinite}.dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}@keyframes dot{0%,60%,100%{opacity:.25}30%{opacity:1}}
+.talkbox{position:fixed;left:0;right:0;bottom:calc(57px + var(--bot));z-index:5;background:var(--bg);padding:8px var(--rt) 8px var(--l)}.talkbox>div{max-width:34rem;margin:0 auto}.kb .talkbox{bottom:var(--kb)}.kb .dock{visibility:hidden}
+.line{display:flex;align-items:flex-end;gap:8px}.line textarea{flex:1;min-width:0;border:1px solid #cfd0cb;border-radius:20px;background:#fff;padding:8px 14px;resize:none;max-height:132px;min-height:40px;font-weight:400;display:block;-webkit-appearance:none;appearance:none}.line textarea:focus{outline:0;border-color:var(--ink)}
+.rnd{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-size:20px;flex:none;background:var(--card)}.rnd.p{background:var(--lit);color:var(--ink)}
+.menu{background:var(--card);border-radius:var(--r);margin-bottom:8px;max-height:46vh;overflow:auto}.menu button{display:flex;gap:10px;width:100%;padding:11px 16px;align-items:baseline}.menu button+button{border-top:1px solid var(--rule)}.menu small{color:var(--mid);font-size:14px;font-weight:400}
+.att{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:var(--r);padding:8px 12px;margin-bottom:8px}.att img{width:44px;height:44px;object-fit:cover;border-radius:6px}.att span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rec{display:flex;align-items:center;gap:14px;min-height:40px}.rec b{font-variant-numeric:tabular-nums;font-weight:600}.rec i{width:10px;height:10px;border-radius:50%;background:var(--lit);animation:dot 1.1s infinite}.rec .gap{flex:1}
+@media (min-width:64rem){.talking .dock{position:sticky;top:0;background:var(--bg);z-index:5;padding-top:12px;margin-top:-12px}.wrap.talk{padding-bottom:calc(var(--talk,56px) + 12px)!important}.talkbox{bottom:0;padding-bottom:20px}.wrap.talk{padding-top:12px}}
+@media (prefers-reduced-motion:reduce){.dots i,.rec i{animation:none}}
 /* sheets */
 .shade{position:fixed;inset:0;background:rgba(23,23,22,.42);z-index:9}
 .sheet{position:fixed;z-index:10;left:0;right:0;bottom:0;max-height:calc(100vh - 56px - var(--top));max-height:calc(100dvh - 12px - max(44px,var(--top)));background:#fff;border-radius:16px 16px 0 0;display:flex;flex-direction:column;overflow:hidden}
@@ -174,6 +200,7 @@ textarea.f{min-height:72px;resize:none;display:block}::placeholder{color:#71726d
   <div class="banner" id="banner" hidden></div>
   <main id="root"></main>
 </div>
+<div class="talkbox" id="talk" hidden></div>
 <div id="over"></div><div id="say" role="status" aria-live="polite"></div>
 <script nonce="__NONCE__">
 // Everything shown comes from /state, which the assistant's Mac builds from its records. Whatever
@@ -184,7 +211,7 @@ textarea.f{min-height:72px;resize:none;display:block}::placeholder{color:#71726d
 var DAY = 864e5, S = null, tab = "board", proj = null, filter = null, sheet = null, quiet = false, toastT, doing = 0, stale = false;
 var LANES = [["today", "Today"], ["week", "This week"], ["soon", "Soon"], ["low", "Low / FYI"]];
 var REM = [["0", "On the day"], ["1", "The day before"], ["3", "3 days before"], ["7", "A week before"], ["", "No reminder"]];
-var ICON = { check: "M5 12.5 10 17.5 19.5 7", x: "M6 6l12 12M18 6 6 18" };
+var ICON = { check: "M5 12.5 10 17.5 19.5 7", x: "M6 6l12 12M18 6 6 18", plus: "M12 5v14M5 12h14", up: "M12 19V5M6 11l6-6 6 6", mic: "M12 15a3.5 3.5 0 0 0 3.5-3.5v-4a3.5 3.5 0 0 0-7 0v4A3.5 3.5 0 0 0 12 15zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3", find: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 20 20", play: "M8 5.5v13l10.5-6.5z", stop: "M7 7h10v10H7z" };
 var $ = function (i) { return document.getElementById(i); };
 function el(t, c, x) { var n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; }
 function add(p) { for (var i = 1; i < arguments.length; i++) if (arguments[i]) p.appendChild(arguments[i]); return p; }
@@ -236,8 +263,8 @@ function change(words, fn, act, after) {
     if (after) after(a);
   }).catch(function () { doing--; banner(OFF); toast("That did not reach your Mac, so it was not saved."); });
 }
-function live() { if (!window.EventSource) return; var es = new EventSource("/events"); es.onmessage = function () { if (!doing) load(); }; es.onopen = function () { if (S) load(); }; }
-document.addEventListener("visibilitychange", function () { if (!document.hidden) load(); });
+function live() { if (!window.EventSource) return; var es = new EventSource("/events"); es.onmessage = function () { if (!doing) load(); }; es.addEventListener("chat", function (e) { if (e.data === "typing") showTyping(); else fresh2(); }); es.onopen = function () { if (S) { load(); fresh2(); } }; }
+document.addEventListener("visibilitychange", function () { if (!document.hidden) { load(); fresh2(); look(); } });
 window.addEventListener("pageshow", function (e) { if (e.persisted) load(); });
 /** A field being typed in is never rebuilt under the person typing. */
 function typing() { var a = document.activeElement; return a && /^(TEXTAREA|INPUT)$/.test(a.tagName); }
@@ -300,15 +327,15 @@ function board(m) {
   m.appendChild(readout());
   if (sl.length > 1) ng.appendChild(nudge(" late", some(sl.length, "task") + " slipped", "Give each a new date, or close it", "Sort", through(sl)));
   if (un.length) ng.appendChild(nudge("", some(un.length, "date") + " to check", "Dates in grey are " + S.name + "’s guesses", "Check", through(un)));
-  if (S.mail && S.mail.stopped.length && !S.mail.kept) ng.appendChild(nudge(" late", "Mail is closed on your Mac", "Nothing new from " + S.mail.stopped.join(", "), "Fix", function () { setTab("ava"); }));
-  if (S.cards.length) ng.appendChild(nudge("", some(S.cards.length, "thing") + " waiting for your okay", "Answer on the card in the chat", "See", function () { setTab("ava"); }));
+  if (S.mail && S.mail.stopped.length && !S.mail.kept) ng.appendChild(nudge(" late", "Mail is closed on your Mac", "Nothing new from " + S.mail.stopped.join(", "), "Fix", function () { setTab("ava", true); }));
+  if (S.cards.length) ng.appendChild(nudge("", some(S.cards.length, "thing") + " waiting for your okay", "Read it and answer in the chat", "See", function () { setTab("ava"); }));
   if (ng.childNodes.length) m.appendChild(ng);
   if (S.projects.length) m.appendChild([null].concat(S.projects.map(function (p) { return p.id; }), [0]).reduce(function (f, q) { var b = btn("", q === null ? "All" : pname(q), function () { filter = q; draw(); }, "f" + q); b.setAttribute("aria-pressed", filter === q); return add(f, b); }, el("div", "filter")));
   var G = el("div", "lanes");
   LANES.forEach(function (q) {
     var L = inLane(q[0]), c = el("section", "card " + q[0]), col = el("div"); c.id = "l-" + q[0]; c.appendChild(lh(q[1], L.length));
     c.appendChild(L.length ? listOf(L, filter == null) : el("div", "none", q[0] === "today" ? (S.doneToday ? "All done." : "Nothing due.") : "Nothing here."));
-    if (q[0] === "today" && S.doneToday) c.appendChild(add(el("div", "donebar"), el("span", "", S.doneToday + " done today"), btn("link", "See them", function () { setTab("ava"); })));
+    if (q[0] === "today" && S.doneToday) c.appendChild(add(el("div", "donebar"), el("span", "", S.doneToday + " done today"), btn("link", "See them", function () { setTab("ava", true); })));
     c.ondragover = function (e) { e.preventDefault(); c.classList.add("over"); }; c.ondragleave = function () { c.classList.remove("over"); };
     c.ondrop = function (e) { e.preventDefault(); c.classList.remove("over"); var x = find(e.dataTransfer.getData("text/plain")); if (!x || x.list || lane(x) === q[0]) return; if (q[0] === "today") pull(x); else open({ s: "when", k: x.k }); };
     col.appendChild(c); if (q[0] === "today" && filter == null) add(col, people()); G.appendChild(col);
@@ -342,7 +369,8 @@ function onePage(m, p) {
 function lines(m, t, rows, none) { m.appendChild(add(el("section", "card"), lh(t, rows.length || null), rows.length ? rows.reduce(function (u, r) { return add(u, add(el("li", "pl"), r)); }, el("ul")) : el("div", "none", none))); }
 function two(a, b, c) { return add(el("div", "sp"), add(el("div", "", a), b ? el("small", "", b) : null), c); }
 function ava(m) {
-  m.appendChild(add(el("header", "title"), el("h1", "", S.name), el("p", "", "What needs you, what runs by itself, and what was closed.")));
+  add(m, btn("back", "\u2039 Chat", function () { setTab("ava"); }, "back"), add(el("header", "title"), el("h1", "", "Behind the chat"), el("p", "", "What needs you, what runs by itself, and what was closed.")));
+  ring(m);
   var stop = function (r, words) { return btn("link q", "Stop", function () { change(words, null, { a: "stop", k: r.k, title: r.t }); }, "s" + r.k); };
   // What it can see is further down, unless something there has stopped: then it comes first.
   var broken = S.mail && S.mail.stopped.length && !S.mail.kept, sees = function () {
@@ -353,7 +381,7 @@ function ava(m) {
     }
   };
   if (broken) sees();
-  lines(m, "Needs you", S.cards.map(function (c) { return two(c.t, "Raised " + c.at + ". Answer on its card in the chat."); }).concat(S.asks.map(function (q) {
+  lines(m, "Needs you", S.cards.map(function (c) { return two(c.t, "Raised " + c.at + ". Answer it in the chat."); }).concat(S.asks.map(function (q) {
     var n = el("input", "f"), d = el("div", "in"), go = function () { if (n.value.trim()) { var v = n.value.trim(); n.blur(); change("Sent", function () { S.asks = S.asks.filter(function (x) { return x !== q; }); }, { a: "answer", id: q.id, text: v }); } };
     n.type = "text"; n.placeholder = "Your answer"; n.enterKeyHint = "send"; n.setAttribute("aria-label", "Answer: " + q.t); n.onkeydown = function (e) { if (e.key === "Enter") go(); }; d.style.marginTop = "8px";
     return add(el("div"), add(el("div", "sp"), el("div", "", q.t), btn("link q", "Drop", function () { change("Dropped", null, { a: "drop_question", id: q.id }); })), add(d, n, btn("btn p", "Send", go)));
@@ -364,6 +392,145 @@ function ava(m) {
   if (S.did.length) lines(m, "Done without asking, last 24 hours", S.did.map(function (w) { return two(w.t, w.s); }), "");
   lines(m, "Closed in the last 7 days", S.closed.map(function (o) { return two(o.t, o.s, o.k ? btn("link", "Put back", function () { change("Back on the board", null, { a: "back", k: o.k }); }) : null); }), "Nothing.");
 }
+
+// ---- the chat. The same conversation as in Telegram: whatever is done here runs the same code on the Mac.
+var more = false, C = { rows: [], by: {}, rev: 0, commands: [], pend: [], text: "", att: null, re: null, q: null, found: null, el: null, end: false, open: 0 };
+try { C.text = localStorage.getItem("draft") || ""; C.seen = +localStorage.getItem("read") || 0; } catch (e) { C.seen = 0; }
+function unread() { return tab === "ava" && !more && !document.hidden ? 0 : C.rows.filter(function (r) { return !r.mine && !r.quiet && r.id > C.seen; }).length; }
+function takeRows(L) { L.forEach(function (r) { if (!C.by[r.id]) C.rows.push(r); else C.rows[C.rows.indexOf(C.by[r.id])] = r; C.by[r.id] = r; C.rev = Math.max(C.rev, r.rev); }); C.rows.sort(function (a, b) { return a.id - b.id; }); C.pend = C.pend.filter(function (p) { return !p.id || !C.by[p.id]; }); }
+function getChat(q) { return fetch("/chat" + q, { cache: "no-store" }).then(function (r) { if (!r.ok) throw r; return r.json(); }); }
+var asking = false, askAgain = false;
+/** What is new or changed since the last look. */
+function fresh2() {
+  if (asking) { askAgain = true; return; } asking = true;
+  getChat(C.rows.length ? "?since=" + C.rev : "").then(function (a) {
+    if (!C.rows.length) { C.commands = a.commands; C.end = a.rows.length < 60; if (!C.seen && a.rows.length) C.seen = a.rows[a.rows.length - 1].id; }
+    var low = atEnd(), had = C.rows.length, last = had ? C.rows[had - 1].id : 0; takeRows(a.rows); if (C.rows.some(function (r) { return r.id > last && !r.mine; })) hideTyping();
+    if (a.rows.length) { feed(); if (low || !had) toEnd(); if (S && !typing()) draw(); else if (S) stale = true; } mark();
+  }).catch(function () {}).then(function () { asking = false; if (askAgain) { askAgain = false; fresh2(); } });
+}
+function mark() { if (tab === "ava" && !more && !document.hidden && C.rows.length) { C.seen = Math.max(C.seen, C.rows[C.rows.length - 1].id); try { localStorage.setItem("read", C.seen); } catch (e) {} } }
+function atEnd() { return tab === "ava" && !more && document.documentElement.scrollHeight - window.innerHeight - window.pageYOffset < 160; }
+function toEnd() { if (tab !== "ava" || more) return; window.scrollTo(0, document.documentElement.scrollHeight); setTimeout(function () { if (tab === "ava" && !more) window.scrollTo(0, document.documentElement.scrollHeight); }, 60); mark(); }
+/** While the chat is in front of them the Mac is told so, and does not ring. */
+function look() { if (tab === "ava" && !more && !document.hidden) { mark(); fetch("/do", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{\"a\":\"chat_looking\"}" }).catch(function () {}); if (navigator.clearAppBadge) navigator.clearAppBadge().catch(function () {}); } }
+setInterval(look, 8000);
+var typingT; function showTyping() { if (!C.dots) return; var low = atEnd(); C.dots.hidden = false; clearTimeout(typingT); typingT = setTimeout(hideTyping, 7000); if (low) toEnd(); } function hideTyping() { if (C.dots) C.dots.hidden = true; }
+function dayName(d) { var n = away(d); return n === 0 ? "Today" : n === -1 ? "Yesterday" : wd(d) + ", " + md(d); }
+function chatView() {
+  if (!C.el) {
+    C.el = el("div"); C.feed = el("div", "feed"); C.feed.setAttribute("role", "log"); C.dots = add(el("div", "dots"), el("i"), el("i"), el("i")); C.dots.hidden = true; C.dots.setAttribute("aria-label", "Writing"); C.top = el("div");
+    add(C.el, C.top, C.feed, C.dots); feed();
+  }
+  C.top.textContent = ""; var find = btn("rnd", "", function () { C.q = C.q === null ? "" : null; C.found = null; draw(); feed(); if (C.q === null) toEnd(); else { var i = C.top.querySelector("input"); if (i) i.focus(); } }, "find"); find.setAttribute("aria-label", C.q === null ? "Search the chat" : "Close the search"); find.appendChild(icon(C.q === null ? "find" : "x"));
+  add(C.top, add(el("header", "chead"), el("h1", "", S.name), btn("link q", "Behind the chat", function () { setTab("ava", true); }, "more"), find));
+  if (C.q !== null) { var i = el("input", "f"), t; i.type = "search"; i.placeholder = "Search the chat"; i.value = C.q; i.setAttribute("data-k", "search"); i.oninput = function () { C.q = i.value; clearTimeout(t); t = setTimeout(function () { if (!C.q.trim()) { C.found = null; return feed(); } getChat("?q=" + encodeURIComponent(C.q.trim())).then(function (a) { C.found = a.rows; feed(); window.scrollTo(0, 0); }).catch(function () {}); }, 250); }; C.top.appendChild(i); }
+  return C.el;
+}
+function feed() {
+  if (!C.feed || !S) return; var L = C.found || C.rows, f = C.feed, prev = null; f.textContent = "";
+  if (!C.found && !C.end && L.length) f.appendChild(btn("more", "Show earlier", function () { var h = document.documentElement.scrollHeight; getChat("?before=" + L[0].id).then(function (a) { C.end = a.rows.length < 60; takeRows(a.rows); feed(); window.scrollTo(0, window.pageYOffset + document.documentElement.scrollHeight - h); }); }));
+  if (C.found && !L.length) f.appendChild(el("p", "cap", "Nothing with those words."));
+  L.forEach(function (r, i) { if (!prev || prev.day !== r.day) f.appendChild(el("div", "dayl", dayName(r.day))); var n = L[i + 1]; f.appendChild(message(r, prev && prev.mine !== r.mine, !n || n.mine !== r.mine || n.day !== r.day || n.at !== r.at)); prev = r; });
+  if (!C.found) C.pend.forEach(function (p) { var b = add(el("div", "m me gap"), add(el("div", "bub"), rich(el("div", "rich"), [["p", [p.text]]], ""))); b.appendChild(el("div", "under2", p.bad || (p.id ? "Sent" : "Sending"))); if (p.bad) b.appendChild(add(el("div", "tools"), btn("", "Try again", function () { C.pend.splice(C.pend.indexOf(p), 1); p.go(); }), btn("", "Drop it", function () { C.pend.splice(C.pend.indexOf(p), 1); feed(); }))); f.appendChild(b); });
+}
+/** One already drawn, and the same as it was, is kept as it is: a picture in it does not blink each time something is said. */
+function message(r, gap, last) {
+  var sig = [r.rev, gap, last, C.open === r.id, r.on, Boolean(sound && sound.id === r.id), Boolean(C.found), S.day].join(), old = drawn[r.id];
+  if (old && old.sig === sig) return old.n; var n = drawMessage(r, gap, last); drawn[r.id] = { sig: sig, n: n }; return n;
+}
+var drawn = {};
+function drawMessage(r, gap, last) {
+  var w = el("div", "m" + (r.mine ? " me" : "") + (gap ? " gap" : "")), asks = r.btns.length > 0, b = el("div", "bub" + (asks ? " ask" : "")), words = r.b.length ? rich(el("div", "rich"), r.b, "") : null, src = "/chat/file?id=" + r.id;
+  if (r.re) { var to = C.rows.filter(function (x) { return x.tg === r.re; })[0]; if (to) w.appendChild(el("div", "re", plainOf(to.b).slice(0, 120))); }
+  if (r.file && r.kind === "photo") { b.className = "bub pic2"; var im = el("img"); im.alt = "Picture"; im.loading = "lazy"; im.src = src; im.onload = function () { if (last && atEnd()) toEnd(); }; add(b, add(btn("", "", function () { open({ s: "pic", src: src }); }), im), words); }
+  else if (r.file && r.kind === "voice") add(b, player(r, src), words);
+  else if (r.file) { var a = el("a", "", r.file.name); a.href = src; a.setAttribute("download", r.file.name); add(b, add(el("div", "rich"), a), words); }
+  else if (words) b.appendChild(words);
+  if (r.more) b.appendChild(add(el("details"), el("summary", "", "Details"), rich(el("div", "rich"), r.more, "")));
+  if (asks) b.appendChild(r.btns.reduce(function (u, row) { row.forEach(function (x) {
+    if (x.u) { if (/^https:/.test(x.u)) { var l = el("a", "btn", x.t); l.href = x.u; l.target = "_blank"; l.rel = "noopener noreferrer"; u.appendChild(l); } return; }
+    u.appendChild(btn("btn" + (/:(approve|done)$/.test(x.d) ? " p" : ""), x.t, function (e) { [].forEach.call(u.children, function (c) { c.disabled = true; }); tell({ a: "chat_tap", id: r.id, d: x.d }).then(function (q) { if (q.error) { toast(q.error); fresh2(); } else if (q.said) toast(q.said); }).catch(function () { [].forEach.call(u.children, function (c) { c.disabled = false; }); toast("That did not reach your Mac."); }); }));
+  }); return u; }, el("div", "acts")));
+  w.appendChild(b);
+  if (!asks) b.addEventListener("click", function (e) { if (e.target.closest("a,button,details") || String(window.getSelection && window.getSelection())) return; C.open = C.open === r.id ? 0 : r.id; feed(); });
+  if (C.open === r.id) { var t = el("div", "tools"); add(t, btn("", "Reply", function () { C.re = r; C.open = 0; feed(); box(true); }), btn("", "Copy", function () { var x = plainOf(r.b); (navigator.clipboard ? navigator.clipboard.writeText(x) : Promise.reject()).then(function () { toast("Copied"); }, function () { toast("Hold the words to copy them"); }); C.open = 0; feed(); })); if (!r.mine && r.id > 0) ["\ud83d\udc4d", "\ud83d\udc4e"].forEach(function (m) { t.appendChild(btn("", m, function () { r.on = m; C.open = 0; feed(); tell({ a: "chat_react", id: r.id, e: m }).then(function (q) { if (q.error) toast(q.error); }); })); }); w.appendChild(t); }
+  if (r.on) w.appendChild(el("div", "under2", r.on)); if (last || C.found) w.appendChild(el("div", "under2", (C.found ? dayName(r.day) + ", " : "") + r.at)); return w;
+}
+function plainOf(L) { return L.map(function (n) { return typeof n === "string" ? n : n[0] === "img" ? "" : plainOf(n[1]) + (n[0] === "p" ? "\n" : ""); }).join("").replace(/\n+$/, ""); }
+function tell(a) { return fetch("/do", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(a) }).then(function (r) { return r.json(); }); }
+var sound = null;
+function secs(n) { n = Math.round(n || 0); return Math.floor(n / 60) + ":" + ("0" + n % 60).slice(-2); }
+function player(r, src) { var b = btn("play", "", function () { if (sound && sound.id === r.id) { sound.a.pause(); sound = null; return feed(); } if (sound) sound.a.pause(); var a = new Audio(src); sound = { id: r.id, a: a }; a.onended = function () { sound = null; feed(); }; a.play().catch(function () { sound = null; toast("That recording can't be played just now."); feed(); }); feed(); }); return add(b, icon(sound && sound.id === r.id ? "stop" : "play"), el("span", "", "Voice note" + (r.file.secs ? ", " + secs(r.file.secs) : ""))); }
+
+// what is being written
+function box(focus) {
+  var b = $("talk"), on = tab === "ava" && !more && S; b.hidden = !on; document.body.classList.toggle("talking", Boolean(on)); if (!on) return; if (!focus && b.firstChild && b.contains(document.activeElement)) return;
+  b.textContent = ""; var w = el("div"), line = el("div", "line"); b.appendChild(w);
+  if (C.rec) { var time = el("b", "", secs(C.rec.n)); C.rec.show = time; add(w, add(el("div", "rec"), el("i"), time, el("span", "cap", "Recording"), el("span", "gap"), btn("btn", "Cancel", function () { stopRec(false); }), btn("btn p", "Send", function () { stopRec(true); }))); return size(); }
+  if (C.menu) w.appendChild([["Photo", function () { pickFile("image/*"); }], ["Take a picture", function () { pickFile("image/*", true); }], ["File", function () { pickFile(".pdf,.txt,.md,.csv,.json,.log,application/pdf,text/*"); }], ["Where I am now", place]].reduce(function (u, q) { return add(u, btn("", q[0], function () { C.menu = false; q[1](); box(); })); }, el("div", "menu")));
+  if (/^\/\w*$/.test(C.text)) { var hits = C.commands.filter(function (c) { return ("/" + c[0]).indexOf(C.text.toLowerCase()) === 0; }); if (hits.length) w.appendChild(hits.reduce(function (u, c) { return add(u, add(btn("", "", function () { C.text = "/" + c[0] + (/^(connect|bug|idea)$/.test(c[0]) ? " " : ""); if (/ $/.test(C.text)) box(true); else sendIt(); }), el("b", "", "/" + c[0]), el("small", "", c[1]))); }, el("div", "menu"))); }
+  if (C.re) w.appendChild(add(el("div", "att"), el("span", "", "Replying to: " + plainOf(C.re.b)), gone(function () { C.re = null; box(true); })));
+  if (C.att) { var a = el("div", "att"); if (C.att.url) { var im = el("img"); im.src = C.att.url; im.alt = ""; a.appendChild(im); } add(w, add(a, el("span", "", C.att.name), gone(function () { C.att = null; box(); }))); }
+  var plus = btn("rnd", "", function () { C.menu = !C.menu; box(); }), t = el("textarea"), can = function () { return Boolean(C.text.trim() || C.att); }, go = el("button", "rnd"); plus.setAttribute("aria-label", "Add a photo, a file or your place"); plus.appendChild(icon(C.menu ? "x" : "plus")); go.type = "button";
+  var face = function () { go.className = can() ? "rnd p" : "rnd"; go.textContent = ""; go.appendChild(icon(can() ? "up" : "mic")); go.setAttribute("aria-label", can() ? "Send" : "Record a voice note"); };
+  t.rows = 1; t.value = C.text; t.placeholder = "Message " + S.name; t.setAttribute("aria-label", "Message"); t.setAttribute("data-k", "talk"); t.enterKeyHint = matchMedia("(pointer:coarse)").matches ? "enter" : "send";
+  var fit = function () { t.style.height = "auto"; t.style.height = Math.min(132, Math.max(40, t.scrollHeight + 2)) + "px"; size(); };
+  t.oninput = function () { var was = /^\//.test(C.text), low = atEnd(); C.text = t.value; try { localStorage.setItem("draft", C.text); } catch (e) {} face(); if (was || /^\//.test(C.text)) box(true); else fit(); if (low) toEnd(); };
+  t.onkeydown = function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !matchMedia("(pointer:coarse)").matches) { e.preventDefault(); sendIt(); } };
+  t.onpaste = function (e) { var f = e.clipboardData && e.clipboardData.files[0]; if (f) { e.preventDefault(); attach(f); } };
+  // The press must not take the keyboard away before the message is sent.
+  go.onpointerdown = function (e) { if (can()) e.preventDefault(); }; go.onclick = function () { if (can()) sendIt(); else startRec(); };
+  add(w, add(line, plus, t, go)); face(); fit(); if (focus) { t.focus({ preventScroll: true }); t.setSelectionRange(t.value.length, t.value.length); }
+}
+function gone(fn) { var x = btn("x", "", fn); x.style.margin = "-8px"; x.setAttribute("aria-label", "Remove"); x.appendChild(icon("x")); return x; }
+function size() { document.documentElement.style.setProperty("--talk", $("talk").offsetHeight + "px"); }
+/** The phone draws its keyboard over the page: what is written in is kept just above it. */
+if (window.visualViewport) { var vv = window.visualViewport, lift = function () { var k = Math.round(window.innerHeight - vv.height - vv.offsetTop), low = atEnd(); document.body.classList.toggle("kb", k > 80); document.documentElement.style.setProperty("--kb", Math.max(0, k) + "px"); if (k > 80 && low) toEnd(); }; vv.addEventListener("resize", lift); vv.addEventListener("scroll", lift); }
+function pending(text, go) { var p = { text: text, go: go }; C.pend.push(p); C.found = null; C.q = null; feed(); toEnd(); return p; }
+function settle(p, q) { return q.then(function (a) { if (a.error) p.bad = "Not sent. " + a.error; else p.id = a.id; feed(); fresh2(); if (a.error) toEnd(); }).catch(function () { p.bad = "Not sent: your Mac can't be reached."; feed(); toEnd(); }); }
+function say2(text, re) { var p = pending(text, function () { say2(text, re); }); settle(p, tell({ a: "chat_say", text: text, re: re })); }
+function upload(kind, blob, name, caption, more2) { var p = pending(kind === "photo" ? "Photo" + (caption ? ": " + caption : "") : kind === "voice" ? "Voice note, " + secs(more2) : name + (caption ? ": " + caption : ""), function () { upload(kind, blob, name, caption, more2); }); settle(p, fetch("/send?kind=" + kind + "&name=" + encodeURIComponent(name) + "&type=" + encodeURIComponent((blob.type || "").split(";")[0]) + "&secs=" + (more2 || 0) + "&caption=" + encodeURIComponent(caption || ""), { method: "POST", headers: { "X-Board": "1", "Content-Type": "application/octet-stream" }, body: blob }).then(function (r) { return r.json(); })); }
+function sendIt() {
+  var text = C.text.trim(), a = C.att, re = C.re, had = document.activeElement && document.activeElement.getAttribute("data-k") === "talk"; if (!text && !a) return;
+  C.text = ""; C.att = null; C.re = null; C.menu = false; try { localStorage.removeItem("draft"); } catch (e) {}
+  if (a) upload(a.kind, a.blob, a.name, text); else say2(text, re ? re.tg : 0); box(had);
+}
+function pickFile(accept, camera) { var i = el("input"); i.type = "file"; i.accept = accept; if (camera) i.setAttribute("capture", "environment"); i.onchange = function () { if (i.files[0]) attach(i.files[0]); }; i.style.display = "none"; document.body.appendChild(i); i.click(); setTimeout(function () { i.remove(); }, 60000); }
+/** A picture is made a JPEG of a sensible size here, before it leaves the phone. */
+function attach(f) {
+  if (!/^image\//.test(f.type)) { C.att = { kind: "file", blob: f, name: f.name }; return box(true); }
+  var url = URL.createObjectURL(f), im = new Image(); im.onload = function () { var k = Math.min(1, 1800 / Math.max(im.naturalWidth, im.naturalHeight)), c = el("canvas"); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k); var x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height); c.toBlob(function (b) { if (!b) return toast("That picture can't be read."); C.att = { kind: "photo", blob: b, name: "Photo", url: url }; box(true); }, "image/jpeg", 0.86); }; im.onerror = function () { toast("That picture can't be read."); }; im.src = url;
+}
+function place() { if (!navigator.geolocation) return toast("This device can't say where it is."); toast("Finding where you are"); navigator.geolocation.getCurrentPosition(function (g) { settle(pending("Where I am", place), tell({ a: "chat_place", lat: g.coords.latitude, lon: g.coords.longitude })); }, function () { toast("Your place was not shared. Allow Location for this app in Settings."); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }); }
+function startRec() {
+  if (!navigator.mediaDevices || !window.MediaRecorder) return toast("This browser can't record.");
+  navigator.mediaDevices.getUserMedia({ audio: true }).then(function (st) {
+    var type = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", ""].filter(function (t) { return !t || MediaRecorder.isTypeSupported(t); })[0], r = new MediaRecorder(st, type ? { mimeType: type } : {}), parts = [], from = Date.now(); C.rec = { r: r, st: st, n: 0, from: from };
+    r.ondataavailable = function (e) { if (e.data.size) parts.push(e.data); }; r.onstop = function () { st.getTracks().forEach(function (t) { t.stop(); }); var c = C.rec, n = Math.max(1, Math.round((Date.now() - from) / 1000)); C.rec = null; box(); if (c && c.keep && parts.length) upload("voice", new Blob(parts, { type: r.mimeType || "audio/mp4" }), "voice note", "", n); };
+    r.start(1000); C.rec.t = setInterval(function () { if (!C.rec) return; C.rec.n = (Date.now() - from) / 1000; if (C.rec.show) C.rec.show.textContent = secs(C.rec.n); if (C.rec.n >= 295) stopRec(true); }, 250); box();
+  }).catch(function () { toast("The microphone was not allowed. Turn it on for this app in Settings."); });
+}
+function stopRec(keep) { if (!C.rec) return; clearInterval(C.rec.t); C.rec.keep = keep; try { C.rec.r.stop(); } catch (e) { C.rec = null; box(); } }
+
+// notifications, for this device
+var sub = null, canPush = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window, home = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").then(function (g) { return g.pushManager ? g.pushManager.getSubscription() : null; }).then(function (x) { sub = x; if (S) draw(); }).catch(function () {});
+if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", function (e) { if (e.data === "chat") setTab("ava"); });
+function ringOn() {
+  Notification.requestPermission().then(function (p) { if (p !== "granted") throw new Error("Notifications were not allowed. Turn them on for this app in Settings."); return Promise.all([navigator.serviceWorker.ready, fetch("/push/key").then(function (r) { return r.json(); })]); })
+    .then(function (q) { var k = atob(q[1].key.replace(/-/g, "+").replace(/_/g, "/")), u = new Uint8Array(k.length); for (var i = 0; i < k.length; i++) u[i] = k.charCodeAt(i); return q[0].pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: u }); })
+    .then(function (x) { sub = x; return tell({ a: "push_on", sub: x.toJSON() }); }).then(function (a) { if (a.error) throw new Error(a.error); toast("This device will ring"); return tell({ a: "push_test" }); }).then(load).catch(function (e) { toast(e.message || "Notifications could not be turned on."); });
+}
+function ring(m) {
+  var c = S.chat || {}, L = [], phone = /iPhone|iPad/.test(navigator.userAgent);
+  if (!canPush) L.push(two("Notifications", phone && !home ? "Add this to your Home Screen first: Share, then Add to Home Screen. Open it from there and turn them on here." : "This browser can't show them."));
+  else if (sub) L.push(two("This device rings", "When a message comes in and the chat is not open. What it says is sealed on your Mac for this device alone.", btn("link q", "Turn off", function () { var e = sub.endpoint; sub.unsubscribe().then(function () { sub = null; return tell({ a: "push_off", endpoint: e }); }).then(load); })), two("Try it", "Sends one now.", btn("link", "Send a test", function () { tell({ a: "push_test" }).then(function (a) { toast(a.error || "Sent"); }); })));
+  else L.push(two("Ring this device", "When a message comes in and the chat is not open.", btn("btn p", "Turn on", ringOn)));
+  if (c.devices) L.push(two(c.telegramQuiet ? "Telegram is silent" : "Telegram rings as well", c.telegramQuiet ? "Everything still arrives there, without a sound." : "So you may hear everything twice.", btn("link", c.telegramQuiet ? "Let it ring" : "Silence it", function () { tell({ a: "telegram_quiet", on: !c.telegramQuiet }).then(load); })));
+  lines(m, "Notifications", L, "");
+}
+if (location.hash === "#chat") tab = "ava";
 
 // ---- sheets
 function open(s) { s.fresh = true; if (s.s === "reply" && threads[s.k] && threads[s.k].error) delete threads[s.k]; s.back = /^(when|reply)$/.test(s.s) && sheet && sheet.s === "task" ? sheet : null; var a = document.activeElement; s.focus = a && a.getAttribute ? a.getAttribute("data-k") : null; sheet = s; draw(); var f = $("over").querySelector("[data-first]") || $("over").querySelector(".sheet"); if (f) f.focus(); }
@@ -537,9 +704,9 @@ function addSheet(sh, c) {
 
 // ---- drawing
 function page() {
-  var m = $("root"), d = $("dock"), w = el("div"), n = S.cards.length + S.asks.length; m.textContent = ""; $("wrap").className = "wrap" + (tab === "board" ? " wide" : ""); (tab === "projects" ? projects : tab === "ava" ? ava : board)(m); d.textContent = "";
+  var m = $("root"), d = $("dock"), w = el("div"), n = S.asks.length + Math.max(S.cards.length, unread()), keepAt = tab === "ava" && !more && C.el && C.el.parentNode === m ? window.pageYOffset : null; m.textContent = ""; $("wrap").className = "wrap" + (tab === "board" ? " wide" : ""); if (tab === "ava" && !more) { m.appendChild(chatView()); $("wrap").className = "wrap talk"; } else { (tab === "projects" ? projects : tab === "ava" ? ava : board)(m); } box(); d.textContent = "";
   [["board", "Board"], ["projects", "Projects"], ["ava", S.name]].forEach(function (q) { var b = btn("tab", q[1], function () { setTab(q[0]); }, "tab" + q[0]); if (tab === q[0]) b.setAttribute("aria-current", "page"); if (q[0] === "ava" && n) { var u = el("u", "", n); u.setAttribute("aria-label", n + " need you"); b.appendChild(u); } w.appendChild(b); });
-  w.appendChild(btn("plus", "Add", function () { open({ s: "add", text: "", p: (tab === "projects" && proj) || filter || 0 }); }, "plus")); d.appendChild(w);
+  w.appendChild(btn("plus", "Add", function () { open({ s: "add", text: "", p: (tab === "projects" && proj) || filter || 0 }); }, "plus")); d.appendChild(w); if (keepAt !== null) window.scrollTo(0, keepAt);
 }
 // A press that ends a field's editing also lands on a button: the page holds still until that press is over, so the button is still there to take it.
 var held = 0;
@@ -551,6 +718,7 @@ function draw() {
   if (!S) return; if (held) { stale = true; return; } var a = document.activeElement, k = a && a.getAttribute && a.getAttribute("data-k"), o = $("over"), old = o.querySelector(".sc"), y = old ? old.scrollTop : 0; page(); o.textContent = "";
   if (sheet) {
     var x = /^(when|task)$/.test(sheet.s) ? find(sheet.k) : /^(reply|later)$/.test(sheet.s) ? R(sheet.k) : true; if (!x) { sheet = null; } else {
+      if (sheet.s === "pic") { var full = btn("", "", function () { sheet = null; draw(); }), big = el("img"); full.setAttribute("aria-label", "Close the picture"); full.style.cssText = "position:fixed;inset:0;z-index:20;background:#000;display:grid;place-items:center;width:100%"; big.src = sheet.src; big.alt = "Picture"; big.style.cssText = "max-width:100%;max-height:100%;object-fit:contain"; o.appendChild(add(full, big)); document.body.style.overflow = "hidden"; return; }
       var shade = btn("shade", "", function () { sheet = null; draw(); }), tall = sheet.s === "add" || sheet.s === "proj" || (sheet.s === "reply" && ready(x)), s = el("div", "sheet" + (tall ? " tall" : "") + (sheet.fresh ? " in" : "")), c = el("div", "sc"), f = el("div", "ft"); shade.setAttribute("aria-label", "Close"); shade.tabIndex = -1;
       s.setAttribute("role", "dialog"); s.setAttribute("aria-modal", "true"); s.setAttribute("aria-label", x.title || x.who || { add: "New task", proj: "Project", day: "Day", go: "Dates to go through" }[sheet.s]); s.tabIndex = -1;
       ({ when: whenSheet, task: function () { taskSheet(c, x, f); }, reply: function () { replySheet(s, c, x, f); }, later: laterSheet, day: function () { daySheet(c, f); }, go: function () { goSheet(c, f); }, add: function () { addSheet(s, c); }, proj: function () { projSheet(s, c); } })[sheet.s](c, x);
@@ -559,13 +727,13 @@ function draw() {
   }
   document.body.style.overflow = sheet ? "hidden" : ""; document.body.classList.toggle("open", Boolean(sheet)); if (k) focusOn(k);
 }
-function setTab(t) { tab = t; proj = null; filter = null; sheet = null; draw(); window.scrollTo(0, 0); }
+function setTab(t, m) { tab = t; more = Boolean(m); proj = null; filter = null; sheet = null; C.q = null; draw(); if (t === "ava" && !m) toEnd(); else window.scrollTo(0, 0); look(); }
 document.addEventListener("keydown", function (e) {
   var a = document.activeElement; if (e.key === "Escape" && sheet) shut();
   if (e.key === "n" && S && !sheet && !e.metaKey && !e.ctrlKey && !e.altKey && !/INPUT|TEXTAREA|SELECT/.test(a ? a.tagName : "")) { e.preventDefault(); open({ s: "add", text: "", p: (tab === "projects" && proj) || filter || 0 }); }
   if (e.key === "Tab" && sheet) { var q = $("over").querySelectorAll(".sheet button:not(:disabled),.sheet input,.sheet select,.sheet textarea"); if (!q.length) return; if (e.shiftKey && (a === q[0] || (a && a.className.indexOf("sheet") === 0))) { e.preventDefault(); q[q.length - 1].focus(); } else if (!e.shiftKey && a === q[q.length - 1]) { e.preventDefault(); q[0].focus(); } }
 });
-load().then(live);
+load().then(function () { fresh2(); if (tab === "ava") toEnd(); live(); });
 })();
 </script>
 </body>

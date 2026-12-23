@@ -51,7 +51,8 @@ still ahead.
   one button a screen is for. Before, it showed only when something was late.
 
 Not tried for real: a call through the new list, an invitation's answer really going out from
-the board, and a reply sent from it through the Mail app.
+the board, a reply sent from it through the Mail app, and the chat on a real phone: its
+notifications, microphone, camera and place.
 
 - **One list of what is yours to do.** Reminders, to-do lists and "who needs a reply" were
   kept and shown as separate things, each with its own rules, and the assistant chose which
@@ -86,9 +87,12 @@ person's records. Conversations were tested through a stand-in for WhatsApp only
   and "tell me when they write", and can be answered on the board from the account it came to.
   The assistant's page on the board lists what it can see and says when an account has stopped.
   The Mail app brings mail in only while it is open: a button keeps it open in the background.
-- **The chat is kept on the Mac as it passes through Telegram**, for 180 days, readable only by
-  the owner's account, so that it can be shown and used in the owner's own web app next. What
-  is done there will run the same code as a message in Telegram. Nothing uses it yet.
+- **The chat is on the board.** The same conversation as in Telegram, mirrored both ways: text,
+  voice notes, photos, files, a place, replies to one message, reactions, commands and approval
+  cards. It has search, the last month of conversation, and notifications on a phone that has the
+  board on its Home Screen, sealed for that device. Telegram can be told to stay silent. The chat
+  is kept on the Mac for 180 days, readable only by the owner's account.
+- Answering one particular message now tells the assistant which one, in both places.
 - **Calendar invitations.** Those not answered are on the list with who is waiting, and are
   answered yes, no or maybe on the invitation itself: on the board, or by saying so
   (`invite_answer`, which asks first). The answer is read back from the calendar before it is

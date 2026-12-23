@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { Bot, Context, InputFile, InlineKeyboard } from "grammy";
 import { fixNames } from "./names";
 import { loadSpeech, speechInstalled, transcribe } from "./speech";
-import { fileBytes, keepChat } from "./chat";
+import { bringEarlier, fileBytes, keepChat } from "./chat";
 import { newConversation, noteToHistory, runTurn } from "./agent";
 import { config, formatTime } from "./config";
 import { connectorReport, expectNewService } from "./connectors";
@@ -666,7 +666,11 @@ export function buildTelegram(bot: Bot, owner = config.telegramOwnerId) {
       flush();
       return handle(ctx, `The user forwarded you this message:\n<forwarded_message>\n${neutralize(ctx.message.text)}\n</forwarded_message>`, true, "[The user forwarded a message here. Its text is not kept between turns.]");
     }
-    if (config.messageGapMs <= 0) return handle(ctx, ctx.message.text);
+    // A reply to one message says which it is to: "yes, that one" means nothing without it.
+    const to = ctx.message.reply_to_message;
+    const answered = to && "text" in to ? neutralize(String(to.text ?? "")).replace(/\s+/g, " ").trim().slice(0, 240) : "";
+    const typed = answered ? `[In reply to this message in the chat: "${answered}"]\n${ctx.message.text}` : ctx.message.text;
+    if (config.messageGapMs <= 0) return handle(ctx, typed);
     void ctx.replyWithChatAction("typing").catch(() => {});
     if (droppable && !held) {
       // The answer on its way has done nothing yet: it is dropped, leaving no trace, and one
@@ -678,10 +682,10 @@ export function buildTelegram(bot: Bot, owner = config.telegramOwnerId) {
     }
     if (held) {
       clearTimeout(held.timer);
-      held.parts.push(ctx.message.text);
+      held.parts.push(typed);
       held.ctx = ctx;
     } else {
-      held = { ctx, parts: [ctx.message.text], timer: undefined as unknown as NodeJS.Timeout };
+      held = { ctx, parts: [typed], timer: undefined as unknown as NodeJS.Timeout };
     }
     // While an answer is on its way they wait for it (two minutes at most, in case it never comes).
     held.timer = setTimeout(flush, answering ? 120_000 : config.messageGapMs);
@@ -826,7 +830,15 @@ export function buildTelegram(bot: Bot, owner = config.telegramOwnerId) {
 export function startTelegram() {
   const bot = new Bot(config.telegramToken!);
   // Written down as it passes, so the same chat can be shown in the owner's own app as well.
-  if (config.telegramOwnerId) keepChat(bot, config.telegramOwnerId);
+  if (config.telegramOwnerId) {
+    keepChat(bot, config.telegramOwnerId);
+    try {
+      const n = bringEarlier();
+      if (n) console.log(`[chat] ${n} earlier messages brought into the app's chat`);
+    } catch (e) {
+      console.error("[chat] could not bring in the earlier conversation:", (e as Error).message);
+    }
+  }
   const telegram = buildTelegram(bot);
   // Telegram sends reactions only when asked for by name, and naming one kind means naming all
   // of them: these are the kinds of update the bot acts on.

@@ -110,7 +110,16 @@ assumes the model *can* be fooled and limits what a fooled model is able to do:
    never by a model, and is shown above the words; others on a mail thread are copied only if
    you say so. What goes out is the text on your screen, to the people on your screen, after
    the same few seconds in which any send can be taken back, and it is recorded like any other
-   approval. Every other approval is still its card in the chat.
+   approval. Every other approval is its card in the chat, which the board now has as well.
+14. **The chat on the board is the same chat.** What you write, record or press there is handed to
+   the code that handles Telegram's messages, in the same shape, so the same rules hold: a photo
+   or a file is outside content, a card is answered only by a button that is on it, a command
+   runs without the model. It is kept on your Mac for 180 days and no model reads that copy. A
+   picture is shown as a JPEG your Mac has made; a file is handed back to be saved and never
+   opened as a page. While Telegram is mirrored, everything still passes through it.
+15. **Notifications are sealed for your device.** They go through the phone maker's service, as all
+   notifications do, encrypted on your Mac with a key only that device has: the service sees that
+   something was sent and when, and not what. They are sent only to the services browsers use.
 
 Known limits, so you can decide what to connect:
 

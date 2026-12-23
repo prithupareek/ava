@@ -1,0 +1,179 @@
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { ChatRow, FromOwner, chatFile, chatRows, chatSearch, onChat, ownerReacts, ownerSays, ownerTaps } from "./chat";
+import { config, today } from "./config";
+import { kv, setKv } from "./db";
+import { push, pushDevices, pushKey, subscribe, unsubscribe } from "./push";
+import { Rich, fromText } from "./rich";
+import { toJpeg } from "./tools/mac";
+import { ToolError } from "./tools/types";
+
+/**
+ * The chat on the board. It shows the record of the one conversation (see chat.ts) and hands
+ * what the owner does here to the same code Telegram's messages go through. Everything here is
+ * reached only after board.ts has made sure of who is asking.
+ */
+const label = (ms: number) => new Intl.DateTimeFormat("en-US", { timeZone: config.timezone, hour: "numeric", minute: "2-digit" }).format(ms);
+/** The commands, as the app offers them. They run by themselves, without the model. */
+export const COMMANDS: Array<[string, string]> = [
+  ["today", "What was done for you today"], ["status", "Whether everything is working"], ["tasks", "Background tasks and schedules"], ["new", "Start a fresh conversation"], ["memory", "What is remembered about you"], ["notes", "Your saved notes"], ["skills", "Saved ways of doing things"],
+  ["usage", "How much has been used today"], ["log", "The last actions taken"], ["policy", "What may be done without asking"], ["services", "Connected services"], ["connect", "Connect a service: /connect name"], ["logins", "Sites that can be signed in to"], ["bug", "Report something wrong: /bug what"], ["idea", "Ask for something new: /idea what"], ["feedback", "Open bugs and ideas"], ["home", "Your home page"], ["knowledge", "What is known about you, as a page"],
+];
+
+function shape(r: ChatRow) {
+  // The part of a card that is folded away is kept apart from what is said on it.
+  const fold = r.marks.find((m) => m.type === "expandable_blockquote");
+  const main = fold ? r.text.slice(0, fold.offset).trimEnd() : r.text;
+  return {
+    id: r.id, mine: r.mine, kind: r.kind, b: fromText(main) as Rich[], more: fold ? fromText(r.text.slice(fold.offset, fold.offset + fold.length).replace(/^Details\n/, "")) : null,
+    btns: r.buttons.map((row) => row.map((x) => ({ t: x.text, d: x.data ?? "", u: x.url ?? "" }))), file: r.file ? { name: r.file.name, secs: r.file.seconds ?? 0, pdf: r.file.mime === "application/pdf" } : null,
+    re: r.replyTo ?? 0, tg: r.tg, on: r.reaction, at: label(r.at), day: today(r.at), rev: r.rev, quiet: r.silent,
+  };
+}
+
+// ---- ringing -----------------------------------------------------------------------------------------
+
+/** When a page with the chat on it was last being looked at: nobody is rung about what is in front of them. */
+let lookedAt = 0;
+export const looking = (now = Date.now()) => void (lookedAt = now);
+let unread = 0;
+let ringing = false;
+/** A message with sound that arrives while the chat is not open rings the devices that asked for it. */
+export function startRinging() {
+  if (ringing) return;
+  ringing = true;
+  let last = Number(chatRows({ limit: 1 })[0]?.id ?? 0);
+  onChat((e) => {
+    if (e.type !== "changed") return;
+    const fresh = chatRows({ limit: 20 }).filter((r) => r.id > last);
+    if (!fresh.length) return;
+    last = fresh.at(-1)!.id;
+    if (Date.now() - lookedAt < 12_000) return void (unread = 0);
+    const loud = fresh.filter((r) => !r.mine && !r.silent);
+    if (!loud.length || !pushDevices()) return;
+    unread += loud.length;
+    for (const r of loud.slice(-3)) {
+      const asks = r.buttons.flat().some((b) => /^ap:/.test(b.data ?? ""));
+      const text = (r.text || (r.kind === "photo" ? "Sent a picture" : r.file ? `Sent ${r.file.name}` : "")).replace(/\s+/g, " ");
+      void push({ title: asks ? `${config.assistantName} needs your okay` : config.assistantName, body: text, tag: `chat-${r.id}`, count: unread });
+    }
+  });
+}
+
+// ---- requests ------------------------------------------------------------------------------------------
+
+type Json = (v: unknown) => void;
+const COMMON = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin", "X-Frame-Options": "DENY", "Content-Security-Policy": "default-src 'none'; sandbox" };
+
+/** Sound as every phone can play it, whatever it was recorded in. */
+const asSound = (bytes: Buffer) =>
+  new Promise<Buffer>((resolve, reject) => {
+    // The container keeps its index at the end while it is written, so it is written to a file.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chat-sound-"));
+    const out = path.join(dir, "sound.m4a");
+    const done = (fn: () => void) => (fn(), fs.rmSync(dir, { recursive: true, force: true }));
+    const ff = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-vn", "-ac", "1", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", out], { stdio: ["pipe", "ignore", "ignore"] });
+    ff.on("error", (e) => done(() => reject(e)));
+    ff.on("close", (code) => done(() => (code === 0 ? resolve(fs.readFileSync(out)) : reject(new Error("the recording could not be read")))));
+    ff.stdin.on("error", () => {});
+    ff.stdin.end(bytes);
+  });
+const ready = new Map<number, { type: string; bytes: Buffer }>();
+async function fileFor(id: number): Promise<{ type: string; bytes: Buffer; name: string; kind: string } | undefined> {
+  const f = await chatFile(id);
+  if (!f) return undefined;
+  const kind = /^image\//.test(f.mime) ? "photo" : /^audio\/|ogg/.test(f.mime) ? "voice" : "file";
+  if (kind === "file") return { type: f.mime === "application/pdf" ? "application/pdf" : "application/octet-stream", bytes: f.bytes, name: f.name, kind };
+  let made = ready.get(id);
+  if (!made) {
+    if (kind === "voice") made = { type: "audio/mp4", bytes: await asSound(f.bytes) };
+    else {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chat-picture-"));
+      try {
+        fs.writeFileSync(path.join(dir, "p"), f.bytes, { mode: 0o600 });
+        made = { type: "image/jpeg", bytes: await toJpeg(path.join(dir, "p")) };
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+    ready.set(id, made);
+    if (ready.size > 40) ready.delete(ready.keys().next().value!);
+  }
+  return { ...made, name: f.name, kind };
+}
+
+/** What a page may ask of the chat with a plain request. Resolves to whether this was one. */
+export async function chatGet(req: http.IncomingMessage, url: URL, res: http.ServerResponse, json: Json): Promise<boolean> {
+  const n = (k: string) => (url.searchParams.has(k) ? Number(url.searchParams.get(k)) || 0 : undefined);
+  if (url.pathname === "/chat") {
+    const rows = url.searchParams.has("q") ? chatSearch(String(url.searchParams.get("q"))) : chatRows({ since: n("since"), before: n("before"), limit: 60 });
+    json({ rows: rows.map(shape), commands: COMMANDS, name: config.assistantName, day: today() });
+    return true;
+  }
+  if (url.pathname === "/chat/file") {
+    const f = await fileFor(n("id") ?? 0).catch((e) => void console.warn(`[chat] could not show a file: ${(e as Error).message.slice(0, 120)}`));
+    if (!f) return res.writeHead(404, COMMON).end(), true;
+    const head: Record<string, string | number> = { ...COMMON, "Content-Type": f.type, "Cache-Control": "private, max-age=86400", "Accept-Ranges": "bytes" };
+    // Somebody's file is handed over to be kept, never opened as a page of this site.
+    if (f.kind === "file") head["Content-Disposition"] = `attachment; filename*=UTF-8''${encodeURIComponent(f.name.replace(/[\u0000-\u001f/\\]/g, "_"))}`;
+    // A phone asks for sound in pieces, and plays none of it from a server that will not.
+    const range = String(req.headers.range ?? "").match(/^bytes=(\d*)-(\d*)$/);
+    if (range && (range[1] || range[2])) {
+      const size = f.bytes.length;
+      const from = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+      const to = range[1] && range[2] ? Math.min(size - 1, Number(range[2])) : size - 1;
+      if (from > to || from >= size) return res.writeHead(416, { ...COMMON, "Content-Range": `bytes */${size}` }).end(), true;
+      res.writeHead(206, { ...head, "Content-Range": `bytes ${from}-${to}/${size}`, "Content-Length": to - from + 1 }).end(f.bytes.subarray(from, to + 1));
+    } else res.writeHead(200, { ...head, "Content-Length": f.bytes.length }).end(f.bytes);
+    return true;
+  }
+  if (url.pathname === "/push/key") return json({ key: pushKey() }), true;
+  return false;
+}
+
+/** Something sent as it is: a picture, a recording, a file. The page has already been checked. */
+export async function chatUpload(url: URL, bytes: Buffer): Promise<{ id: number }> {
+  const q = (k: string, max = 200) => String(url.searchParams.get(k) ?? "").slice(0, max);
+  const kind = q("kind");
+  const m: FromOwner | undefined =
+    kind === "photo" ? { kind, bytes, caption: q("caption", 4000) } : kind === "voice" ? { kind, bytes, mime: /^audio\/[\w.+-]+$/.test(q("type")) ? q("type") : "audio/mp4", seconds: Math.max(0, Math.min(3600, Number(q("secs")) || 0)) } : kind === "file" ? { kind, bytes, name: q("name") || "file", mime: q("type") || "application/octet-stream", caption: q("caption", 4000) } : undefined;
+  if (!m) throw new ToolError("That can't be sent.");
+  return { id: await ownerSays(m) };
+}
+
+/** What the owner did in the chat, by name. Undefined when it is not one of these. */
+export async function chatAction(a: Record<string, unknown>): Promise<Record<string, unknown> | undefined> {
+  switch (a.a) {
+    case "chat_say":
+      return { id: await ownerSays({ kind: "text", text: String(a.text ?? ""), ...(Number(a.re) ? { replyTo: Number(a.re) } : {}) }) };
+    case "chat_tap":
+      return { said: await ownerTaps(Number(a.id), String(a.d ?? "")) };
+    case "chat_react":
+      await ownerReacts(Number(a.id), String(a.e ?? ""));
+      return {};
+    case "chat_place":
+      return { id: await ownerSays({ kind: "location", latitude: Number(a.lat), longitude: Number(a.lon) }) };
+    case "chat_looking":
+      looking();
+      unread = 0;
+      return {};
+    case "push_on":
+      subscribe(a.sub);
+      return {};
+    case "push_off":
+      unsubscribe(a.endpoint);
+      return {};
+    case "push_test":
+      if (!(await push({ title: config.assistantName, body: "This is what a notification from me looks like.", tag: "test" }))) throw new ToolError("It could not be sent. Turn notifications off and on again on this device.");
+      return {};
+    case "telegram_quiet":
+      setKv("telegram_quiet", a.on === true ? "yes" : "no");
+      return {};
+    default:
+      return undefined;
+  }
+}
+export const chatSettings = () => ({ devices: pushDevices(), telegramQuiet: kv("telegram_quiet") === "yes" });

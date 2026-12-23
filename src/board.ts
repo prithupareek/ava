@@ -4,6 +4,8 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { accountsSeen, keepMailOpen, mailKeptOpen, mailStopped } from "./accounts";
+import { chatAction, chatGet, chatSettings, chatUpload, startRinging } from "./board-chat";
+import { onChat } from "./chat";
 import { config, today } from "./config";
 import { all, get, run } from "./db";
 import { ANSWERS, inviteTools } from "./invites";
@@ -163,6 +165,7 @@ export async function boardState(now = Date.now(), who = replies(now)) {
     cards: pendingCards().map((c) => ({ t: line(c.line, 200), at: moment(c.at, now) })),
     asks: all("SELECT id, text FROM questions WHERE answered_at IS NULL ORDER BY id LIMIT 30").map((q) => ({ id: Number(q.id), t: line(q.text, 400) })),
     accounts: (await accountsSeen(now).catch(() => [])).map((a) => ({ t: line(a.name, 120), s: line(a.detail, 240), ok: a.ok })),
+    chat: chatSettings(),
     mail: { kept: mailKeptOpen(), stopped: (await mailStopped(now).catch(() => undefined))?.names ?? [] },
     waits, doing, closed: closed.slice(0, 40), did: doneUnasked(now),
     doneToday: Number(get("SELECT COUNT(*) AS n FROM list_items WHERE done = 1 AND touched_at >= ? AND (list = ? OR project_id IS NOT NULL)", momentOn(day, "00:00"), TODO)?.n ?? 0),
@@ -497,6 +500,10 @@ const listeners = new Set<http.ServerResponse>();
 const changed = () => {
   for (const l of listeners) l.write("data: changed\n\n");
 };
+// The chat's own news goes by its own name, so the board is not read again for every message.
+onChat((e) => {
+  for (const l of listeners) l.write(`event: chat\ndata: ${e.type}\n\n`);
+});
 let mark = "";
 let watching: NodeJS.Timeout | undefined;
 /** While a page is open, the records are looked at every two seconds, and the conversations every minute. */
@@ -527,6 +534,21 @@ export async function boardTick(now = Date.now()): Promise<void> {
 const TYPES: Record<string, string> = { ".woff2": "font/woff2", ".png": "image/png" };
 const COMMON = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin", "X-Frame-Options": "DENY" };
 
+/** What is sent as it is (a picture, a recording, a file), up to what the chat takes. */
+function bytesOf(req: http.IncomingMessage, max: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const got: Buffer[] = [];
+    let n = 0;
+    req.on("data", (c: Buffer) => {
+      n += c.length;
+      if (n > max) return void (reject(new ToolError("That is too large: 20 MB at most.")), req.destroy());
+      got.push(c);
+    });
+    req.on("end", () => resolve(Buffer.concat(got)));
+    req.on("error", reject);
+    req.on("close", () => reject(new Error("closed")));
+  });
+}
 function body(req: http.IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
     let got = "";
@@ -550,6 +572,16 @@ export async function handleBoard(req: http.IncomingMessage, res: http.ServerRes
   const url = new URL(req.url ?? "/", base);
   const json = (v: unknown) => void res.writeHead(200, { ...COMMON, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }).end(JSON.stringify(v));
 
+  if (req.method === "POST" && url.pathname === "/send") {
+    // Another site cannot send this either: the origin is checked, and a request with this header is one a browser asks about first.
+    if (req.headers.origin !== base || req.headers["x-board"] !== "1" || (req.headers["sec-fetch-site"] && req.headers["sec-fetch-site"] !== "same-origin")) return deny(403, "Not allowed.");
+    try {
+      return json(await chatUpload(url, await bytesOf(req, 20_500_000)));
+    } catch (e) {
+      if (!(e instanceof ToolError)) console.error("[board] something sent could not be taken:", (e as Error).message);
+      return json({ error: e instanceof ToolError ? e.message : "That did not arrive whole. Try once more." });
+    }
+  }
   if (req.method === "POST") {
     if (url.pathname !== "/do") return deny(404, "Not found.");
     // Another site open on the same phone can make a browser send a request here, but not with this origin and this type.
@@ -562,6 +594,8 @@ export async function handleBoard(req: http.IncomingMessage, res: http.ServerRes
       return deny(400, "Not understood.");
     }
     try {
+      const chat = await chatAction(a);
+      if (chat) return json(chat);
       const done = applyBoardAction(a);
       audit({ label: "board" }, "board_action", { action: String(a.a ?? "").slice(0, 20), key: String(a.k ?? a.id ?? "").slice(0, 80) }, "applied, from the owner's board");
       changed();
@@ -576,10 +610,13 @@ export async function handleBoard(req: http.IncomingMessage, res: http.ServerRes
   if (req.method !== "GET") return deny(405, "Not allowed.");
   if (url.pathname === "/") {
     const nonce = crypto.randomBytes(16).toString("base64");
-    const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+    const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; media-src 'self' blob:; worker-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
     return void res.writeHead(200, { ...COMMON, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": csp }).end(fs.readFileSync(path.join(here, "page.html"), "utf8").replace("__NONCE__", nonce));
   }
   if (url.pathname === "/state") return json(await boardState());
+  if (await chatGet(req, url, res, json)) return;
+  // What runs on the phone when a notification arrives and the app is not open.
+  if (url.pathname === "/sw.js") return void res.writeHead(200, { ...COMMON, "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache", "Content-Security-Policy": "default-src 'none'; connect-src 'self'" }).end(fs.readFileSync(path.join(here, "sw.js"), "utf8"));
   if (url.pathname === "/thread") {
     try {
       return json(await threadFor(String(url.searchParams.get("k") ?? "").slice(0, 230)));
@@ -602,7 +639,7 @@ export async function handleBoard(req: http.IncomingMessage, res: http.ServerRes
     res.on("close", () => void (listeners.delete(res), clearInterval(beat)));
     return watchRecords();
   }
-  if (url.pathname === "/manifest.json") return json({ name: "Tasks", short_name: "Tasks", start_url: "/", display: "standalone", background_color: "#eeeeeb", theme_color: "#eeeeeb", icons: [{ src: "/icon.png", sizes: "180x180", type: "image/png" }] });
+  if (url.pathname === "/manifest.json") return json({ name: config.assistantName, short_name: config.assistantName, id: "/", start_url: "/", display: "standalone", background_color: "#eeeeeb", theme_color: "#eeeeeb", icons: [{ src: "/icon.png", sizes: "180x180", type: "image/png" }] });
   const file = url.pathname.match(/^\/(icon\.png|fonts\/[a-z0-9-]+\.woff2)$/)?.[1];
   if (file && fs.existsSync(path.join(here, file))) return void res.writeHead(200, { ...COMMON, "Content-Type": TYPES[path.extname(file)], "Cache-Control": "private, max-age=604800" }).end(fs.readFileSync(path.join(here, file)));
   return deny(404, "Not found.");
@@ -622,6 +659,7 @@ async function publish(socket: string, quiet = false): Promise<void> {
 export function startBoard(socket = socketPath): http.Server {
   if (server) return server;
   settleDrafts();
+  startRinging();
   fs.rmSync(socket, { force: true });
   server = http.createServer((req, res) => {
     handleBoard(req, res).catch((e) => {

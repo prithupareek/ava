@@ -3,7 +3,7 @@ import path from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Bot } from "grammy";
 import { config } from "./config";
-import { all, get, run } from "./db";
+import { all, get, kv, run, setKv } from "./db";
 import { ToolError } from "./tools/types";
 
 /**
@@ -81,6 +81,38 @@ export function chatRows(o: { before?: number; since?: number; limit?: number } 
   return all("SELECT * FROM chat_log WHERE id < ? ORDER BY id DESC LIMIT ?", o.before ?? Number.MAX_SAFE_INTEGER, limit).map(shape).reverse();
 }
 
+/** Messages with these words in them, the newest of them, oldest first. */
+export function chatSearch(q: string): ChatRow[] {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6);
+  if (!words.length) return [];
+  return all(`SELECT * FROM chat_log WHERE ${words.map(() => "text LIKE ? ESCAPE '!'").join(" AND ")} ORDER BY id DESC LIMIT 60`, ...words.map((w) => `%${w.replace(/[!%_]/g, "!$&")}%`)).map(shape).reverse();
+}
+
+/**
+ * Once: the last month of the conversation, from the assistant's own record of it, so that the
+ * chat does not begin empty. Words only, what was said and answered; numbered before everything
+ * that is kept as it happens.
+ */
+export function bringEarlier(now = Date.now()): number {
+  if (kv("chat_earlier")) return 0;
+  setKv("chat_earlier", String(now));
+  const first = Number(get("SELECT MIN(at) AS at FROM chat_log WHERE id > 0")?.at ?? now);
+  const rows: Array<{ mine: boolean; text: string; at: number }> = [];
+  const wordsIn = (v: unknown) => (typeof v === "string" ? v : Array.isArray(v) ? v.filter((b) => b?.type === "text").map((b) => String(b.text)).join("\n") : "").trim();
+  const turns = new Map<number, Array<Record<string, any>>>();
+  for (const m of all("SELECT turn, role, content, created_at FROM messages WHERE created_at > ? AND created_at < ? ORDER BY id", now - 30 * DAY, first)) turns.set(Number(m.turn), [...(turns.get(Number(m.turn)) ?? []), m]);
+  for (const turn of turns.values()) {
+    const via = String(wordsIn(parse<unknown>(turn[0].content, turn[0].content))).match(/^\[[^\]|]*\| via (\w+)\]\n?([\s\S]*)$/);
+    if (!via || !["telegram", "system"].includes(via[1])) continue;
+    // Only what they typed is theirs; what the program told the assistant is not part of the chat.
+    if (via[1] === "telegram" && via[2].trim() && !/^\[The user/.test(via[2])) rows.push({ mine: true, text: via[2].replace(/^\[Sent as a voice note[^\]]*\]\n/, "").trim(), at: Number(turn[0].created_at) });
+    const said = turn.filter((m) => m.role === "assistant").map((m) => ({ text: wordsIn(parse<unknown>(m.content, m.content)), at: Number(m.created_at) })).filter((m) => m.text).at(-1);
+    if (said && !/^NOTHING_TO_REPORT/.test(said.text) && !/^\[/.test(said.text)) rows.push({ mine: false, text: said.text.replace(/^URGENT:?\s*\n+/, ""), at: said.at });
+  }
+  rows.forEach((r, i) => run("INSERT INTO chat_log (id, tg, mine, kind, text, silent, via, at, rev) VALUES (?, ?, ?, 'text', ?, 1, 'telegram', ?, 0)", i - rows.length, 0, r.mine ? 1 : 0, r.text.slice(0, 8000), r.at));
+  return rows.length;
+}
+
 interface New {
   tg: number;
   mine: boolean;
@@ -155,11 +187,14 @@ export function keepChat(b: Bot, owner: number) {
     if (method === "getFile" && String(p.file_id).startsWith(WEB)) return { ok: true, result: { file_id: p.file_id, file_unique_id: p.file_id, file_path: p.file_id } } as any;
     // A button pressed elsewhere is answered elsewhere.
     if (method === "answerCallbackQuery" && String(p.callback_query_id).startsWith(WEB)) return presses.set(String(p.callback_query_id), String(p.text ?? "")), { ok: true, result: true } as any;
+    // When their own app rings, Telegram can be told not to: the message still arrives there. How loud it was meant to be is kept.
+    const loud = !p.disable_notification;
+    if (loud && /^send(?:Message|Photo|Document)$/.test(method) && Number(p.chat_id) === owner && kv("telegram_quiet") === "yes" && get("SELECT 1 FROM push_devices LIMIT 1")) payload = { ...p, disable_notification: true } as typeof payload;
     const out = await prev(method, payload, signal);
     if (!out.ok || Number(p.chat_id) !== owner || repeating.getStore()) return out;
     safely(method, () => {
       const m = out.result as any;
-      if (method === "sendMessage" || method === "sendPhoto" || method === "sendDocument") keep({ tg: Number(m.message_id), mine: false, ...holds({ text: p.text, caption: p.caption, photo: m.photo, document: m.document }), marks: p.entities, buttons: buttonsOf(p.reply_markup), replyTo: p.reply_parameters?.message_id, silent: Boolean(p.disable_notification) });
+      if (method === "sendMessage" || method === "sendPhoto" || method === "sendDocument") keep({ tg: Number(m.message_id), mine: false, ...holds({ text: p.text, caption: p.caption, photo: m.photo, document: m.document }), marks: p.entities, buttons: buttonsOf(p.reply_markup), replyTo: p.reply_parameters?.message_id, silent: !loud });
       else if (method === "editMessageText") change(Number(p.message_id), { text: String(p.text), marks: p.entities ? JSON.stringify(p.entities) : null, buttons: buttonsOf(p.reply_markup) ? JSON.stringify(buttonsOf(p.reply_markup)) : null, edited: 1 });
       else if (method === "editMessageReplyMarkup") change(Number(p.message_id), { buttons: buttonsOf(p.reply_markup) ? JSON.stringify(buttonsOf(p.reply_markup)) : null });
       else if (method === "setMessageReaction") change(Number(p.message_id), { reaction: String(p.reaction?.[0]?.emoji ?? "") });
@@ -246,9 +281,10 @@ export async function ownerSays(m: FromOwner): Promise<number> {
     })
     .catch((e) => (console.error("[chat] could not repeat it in Telegram:", (e as Error).message), undefined));
   const tg = copy?.message_id ?? -(Date.now() * 10 + (++made % 10));
+  const answered = m.kind === "text" && m.replyTo ? String(get("SELECT text FROM chat_log WHERE tg = ? AND tg != 0 LIMIT 1", m.replyTo)?.text ?? "") : "";
   const file_ = { file_id: id, file_unique_id: id };
   const body =
-    m.kind === "text" ? { text, ...(/^\/[a-z]\w*/i.test(text) ? { entities: [{ type: "bot_command", offset: 0, length: text.match(/^\/\w+/)![0].length }] } : {}) }
+    m.kind === "text" ? { text, ...(answered ? { reply_to_message: { message_id: m.replyTo, ...person(), text: answered } } : {}), ...(/^\/[a-z]\w*/i.test(text) ? { entities: [{ type: "bot_command", offset: 0, length: text.match(/^\/\w+/)![0].length }] } : {}) }
     : m.kind === "photo" ? { photo: [{ ...file_, width: 0, height: 0 }], ...(text ? { caption: text } : {}) }
     : m.kind === "voice" ? { voice: { ...file_, duration: Math.round(m.seconds), mime_type: m.mime } }
     : m.kind === "file" ? { document: { ...file_, file_name: m.name.replace(/[\u0000-\u001f/\\<>"]/g, " ").trim().slice(0, 120) || "file", mime_type: m.mime, file_size: m.bytes.length }, ...(text ? { caption: text } : {}) }

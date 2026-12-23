@@ -90,6 +90,7 @@ the summary or in search either; the assistant's own replies about them are.
 | `src/accounts.ts`, `src/mac-mail.ts` | Which accounts can be seen, found by looking, and whether each is current; mail from every account signed in on the Mac |
 | `src/rich.ts` | What somebody wrote, with its formatting, as a small safe tree: no markup of theirs reaches a page |
 | `src/tie.ts` | Ties a to-do that is really an answer owed to its conversation |
+| `src/board-chat.ts`, `src/push.ts` | The chat on the board, and notifications sealed for one device |
 | `src/chat.ts` | The chat as it passes through the bot, kept on the Mac, and the way in for a second place to use it from |
 | `src/invites.ts` | Calendar invitations: finding the unanswered ones, and answering one |
 | `src/replies.ts` | Answering from the board: reading one conversation, who an answer goes to, and the draft beside it |

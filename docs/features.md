@@ -39,6 +39,11 @@ Everything here works by text in Telegram and, unless it says otherwise, on a ph
   written there, for you to change and send; the address it goes to is shown above it.
   Invitations have Yes, Maybe and No. Send is your approval, with the usual few seconds to
   undo. Everything else that would send, spend or share still gets its card in the chat.
+- **The chat is on the board too.** The same conversation as in Telegram, both ways: text, voice
+  notes, photos, files, where you are, replies to one message, reactions, every command (type a
+  slash), and approval cards with their buttons. It can be searched, and begins with the last
+  month. Added to a phone's Home Screen it rings and shows a count: turn that on under "Behind
+  the chat", where Telegram can also be told to keep quiet. Answering a message says which.
 - On WhatsApp it reads whole conversations by the person's name, finds messages by who wrote
   them, and names people only from your contacts: a number nobody has a name for is called an
   unknown number, never guessed at.

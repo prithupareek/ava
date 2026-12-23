@@ -839,3 +839,143 @@ test("a to-do that is an answer owed is tied to its conversation by code, wherev
     await empty();
   }
 });
+
+test("a notification is sealed for one device by the standard, goes only to the services browsers use, and one that is gone is forgotten", async () => {
+  const p = await import("../src/push");
+  const { run } = await import("../src/db");
+  // The worked example in RFC 8291, appendix A.
+  const sealed = p.seal("When I grow up, I want to be a watermelon", { p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", auth: "BTBZMqHH6r4Tts7J_aSIgg" }, { privateKey: Buffer.from("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw", "base64url"), salt: Buffer.from("DGv6ra1nlYgDCS1FRnbzlw", "base64url") });
+  assert.equal(sealed.toString("base64url"), "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN");
+  const keys = { p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", auth: "BTBZMqHH6r4Tts7J_aSIgg" };
+  for (const endpoint of ["https://evil.example/x", "http://web.push.apple.com/x", "https://web.push.apple.com.evil.example/x", "https://user@web.push.apple.com/x", "https://127.0.0.1/x", "x"]) assert.throws(() => p.subscribe({ endpoint, keys }), /could not be set up/, endpoint);
+  assert.throws(() => p.subscribe({ endpoint: "https://web.push.apple.com/a", keys: { ...keys, auth: "x" } }));
+  const crypto = await import("node:crypto");
+  const got: Array<{ url: string; init: any }> = [];
+  p.setPushPost(async (url, init) => (got.push({ url, init }), new Response(null, { status: url.endsWith("gone") ? 410 : 201 })));
+  try {
+    p.subscribe({ endpoint: "https://web.push.apple.com/a", keys });
+    p.subscribe({ endpoint: "https://web.push.apple.com/gone", keys });
+    assert.equal(await p.push({ title: "Ava", body: "The gate code is 4411" }), 1);
+    assert.equal(p.pushDevices(), 1);
+    // Nothing readable in what is sent; who sends it is signed, and says nothing of the owner.
+    assert.ok(!Buffer.from(got[0].init.body).includes("4411") && !JSON.stringify(got[0].init.headers).includes(OWNER));
+    const [, t, k] = got[0].init.headers.Authorization.match(/^vapid t=(.+), k=(.+)$/);
+    const [head, claims, sig] = t.split(".");
+    const raw = Buffer.from(k, "base64url");
+    const pub = crypto.createPublicKey({ format: "jwk", key: { kty: "EC", crv: "P-256", x: raw.subarray(1, 33).toString("base64url"), y: raw.subarray(33).toString("base64url") } });
+    assert.ok(crypto.verify("sha256", Buffer.from(`${head}.${claims}`), { key: pub, dsaEncoding: "ieee-p1363" }, Buffer.from(sig, "base64url")));
+    assert.equal(JSON.parse(Buffer.from(claims, "base64url").toString()).aud, "https://web.push.apple.com");
+    assert.equal(fs.statSync(path.join(dir, "push-key.pem")).mode & 0o777, 0o600);
+  } finally {
+    p.setPushPost();
+    run("DELETE FROM push_devices");
+  }
+});
+
+test("the chat on the board: the same conversation, from the owner's own page only; what is sent arrives as if from Telegram, and rings only when nobody is looking", async () => {
+  const { Bot } = await import("grammy");
+  const http = await import("node:http");
+  const { run, get } = await import("../src/db");
+  const chat = await import("../src/chat");
+  const board = await import("../src/board");
+  const push = await import("../src/push");
+  const { setPhoneStatus } = await import("../src/phone");
+  setPhoneStatus(async () => ({ base: `https://${HOST}:8443`, login: OWNER }));
+  for (const t of ["chat_log", "messages"]) run(`DELETE FROM ${t}`);
+  // The conversation from before: what they typed and what was answered, not what the program told the assistant.
+  const old = Date.now() - 2 * DAY;
+  const kept = (turn: number, role: string, content: unknown) => run("INSERT INTO messages (turn, role, content, created_at) VALUES (?, ?, ?, ?)", turn, role, JSON.stringify(content), old + turn);
+  kept(9001, "user", "[Mon, Dec 21, 2026, 9:00 AM PST | via telegram]\nWhat time is lunch?");
+  kept(9001, "assistant", [{ type: "tool_use", id: "x", name: "agenda", input: {} }]);
+  kept(9001, "assistant", [{ type: "text", text: "At 1 PM." }]);
+  kept(9002, "user", "[Mon, Dec 21, 2026, 9:05 AM PST | via system]\n[Mail came in, and you acted on it.]");
+  kept(9002, "assistant", "Sam wrote back: yes to Friday.");
+  kept(9003, "user", "[Mon, Dec 21, 2026, 9:06 AM PST | via system]\n[Something.]");
+  kept(9003, "assistant", "NOTHING_TO_REPORT");
+  assert.equal(chat.bringEarlier(), 3);
+  assert.equal(chat.bringEarlier(), 0, "once");
+  assert.deepEqual(chat.chatRows().map((r) => [r.mine, r.text]), [[true, "What time is lunch?"], [false, "At 1 PM."], [false, "Sam wrote back: yes to Friday."]]);
+
+  let n = 100;
+  const made: any[] = [];
+  const bot = new Bot("1:test", { botInfo: { id: 1, is_bot: true, first_name: "Ava", username: "a_bot" } as any });
+  bot.api.config.use((async (_p: unknown, method: string, payload: any) => (made.push({ method, payload }), { ok: true, result: /^send/.test(method) ? { message_id: ++n, date: 0, chat: { id: 7, type: "private" } } : true })) as any);
+  chat.keepChat(bot, 7);
+  const arrived: any[] = [];
+  bot.on("message", (ctx) => void arrived.push(ctx.message));
+  const rung: string[] = [];
+  push.setPushPost(async (url) => (rung.push(url), new Response(null, { status: 201 })));
+  const sock = path.join(dir, "c.sock");
+  board.stopBoard();
+  board.startBoard(sock);
+  await new Promise<void>((ok) => void setTimeout(ok, 60));
+  const ask = (method: string, url: string, headers: Record<string, string> = {}, body?: Buffer | string) =>
+    new Promise<{ status: number; headers: any; text: string; bytes: Buffer }>((ok, bad) => {
+      const q = http.request({ socketPath: sock, method, path: url, headers: { "tailscale-user-login": OWNER, ...headers } }, (res) => {
+        const got: Buffer[] = [];
+        res.on("data", (c) => got.push(c)).on("end", () => ok({ status: res.statusCode!, headers: res.headers, text: Buffer.concat(got).toString(), bytes: Buffer.concat(got) }));
+      });
+      q.on("error", bad).end(body);
+    });
+  const own = { origin: `https://${HOST}:8444`, "content-type": "application/json" };
+  const act = async (a: object) => JSON.parse((await ask("POST", "/do", own, JSON.stringify(a))).text);
+  const up = { origin: `https://${HOST}:8444`, "x-board": "1" };
+  try {
+    for (const u of ["/chat", "/chat/file?id=1", "/push/key"]) assert.equal((await ask("GET", u, { "tailscale-user-login": "someone@example.com" })).status, 403, u);
+    for (const h of [{ ...up, origin: "https://evil.example" }, { origin: up.origin }, { ...up, "sec-fetch-site": "cross-site" }]) assert.equal((await ask("POST", "/send?kind=file&name=a.txt", h as any, "x")).status, 403);
+    assert.equal(arrived.length, 0);
+
+    const said = await act({ a: "chat_say", text: "Hello from here" });
+    assert.ok(said.id > 0);
+    assert.equal(arrived[0].text, "Hello from here");
+    // A reply says what it answers.
+    await act({ a: "chat_say", text: "That one", re: arrived[0].message_id });
+    assert.equal(arrived[1].reply_to_message.text, "Hello from here");
+    // A file, whole; handed back to be kept, never opened as a page here.
+    const file = JSON.parse((await ask("POST", "/send?kind=file&name=../note.html&type=text/html&caption=read%20this", up, "<script>1</script>")).text);
+    assert.deepEqual([arrived[2].caption, arrived[2].document.file_name.includes("/")], ["read this", false]);
+    const back = await ask("GET", `/chat/file?id=${file.id}`);
+    assert.deepEqual([back.headers["content-type"], /^attachment/.test(back.headers["content-disposition"]), /sandbox/.test(back.headers["content-security-policy"]), back.text], ["application/octet-stream", true, true, "<script>1</script>"]);
+    assert.equal((await ask("GET", `/chat/file?id=${file.id}`, { range: "bytes=0-6" })).text, "<script");
+    assert.match(JSON.parse((await ask("POST", "/send?kind=photo", up, "not a picture")).text).error, /not in a form/);
+    assert.match((await act({ a: "chat_tap", id: said.id, d: "ap:x:approve" })).error ?? "", /no longer there/);
+    assert.match((await act({ a: "chat_place", lat: 999, lon: 0 })).error ?? "", /not a place/);
+
+    // The page gets it as a small tree, a card's folded part apart, and only what is new when it asks for that.
+    await bot.api.sendMessage(7, "Text Sam?\n\nDetails\nFrom your number", { entities: [{ type: "expandable_blockquote", offset: 11, length: 24 }], reply_markup: { inline_keyboard: [[{ text: "Approve", callback_data: "ap:q:approve" }]] } });
+    const all_ = JSON.parse((await ask("GET", "/chat")).text);
+    const card = all_.rows.at(-1);
+    assert.deepEqual([card.b, card.more, card.btns[0][0].t], [[["p", ["Text Sam?"]]], [["p", ["From your number"]]], "Approve"]);
+    assert.equal(JSON.parse((await ask("GET", `/chat?since=${card.rev}`)).text).rows.length, 0);
+    assert.deepEqual(JSON.parse((await ask("GET", "/chat?q=friday%20sam")).text).rows.map((r: any) => r.b[0][1][0]), ["Sam wrote back: yes to Friday."]);
+
+    // Ringing: with sound, when nobody has the chat open. Telegram can then be told to keep quiet; the message still goes there.
+    const keys = { p256dh: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", auth: "BTBZMqHH6r4Tts7J_aSIgg" };
+    assert.deepEqual(await act({ a: "push_on", sub: { endpoint: "https://web.push.apple.com/a", keys } }), {});
+    await act({ a: "chat_looking" });
+    await bot.api.sendMessage(7, "While they look");
+    await bot.api.sendMessage(7, "Quietly", { disable_notification: true });
+    assert.equal(rung.length, 0);
+    const { looking } = await import("../src/board-chat");
+    looking(0);
+    await bot.api.sendMessage(7, "Quietly again", { disable_notification: true });
+    assert.equal(rung.length, 0);
+    await act({ a: "telegram_quiet", on: true });
+    await bot.api.sendMessage(7, "Your reminder: water the ferns");
+    await new Promise((ok) => setTimeout(ok, 30));
+    assert.equal(rung.length, 1);
+    assert.equal(made.filter((c) => c.method === "sendMessage").at(-1).payload.disable_notification, true);
+    assert.equal(chat.chatRows().at(-1)!.silent, false);
+    const sw = await ask("GET", "/sw.js");
+    assert.match(sw.headers["content-type"], /javascript/);
+    assert.equal(get("SELECT COUNT(*) AS n FROM push_devices")!.n, 1);
+  } finally {
+    push.setPushPost();
+    board.stopBoard();
+    setPhoneStatus(async () => ({ problem: "off" }));
+    for (const t of ["push_devices", "chat_log"]) run(`DELETE FROM ${t}`);
+    run("DELETE FROM messages WHERE turn BETWEEN 9001 AND 9003");
+    run("DELETE FROM kv WHERE key IN ('telegram_quiet', 'chat_earlier')");
+    await empty();
+  }
+});
