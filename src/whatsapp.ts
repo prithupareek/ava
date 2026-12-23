@@ -74,6 +74,8 @@ const dbFile = () => {
   if (storeDir === null) storeDir = whatsappStore();
   return storeDir ? path.join(storeDir, "messages.db") : undefined;
 };
+/** The folder the helper keeps its store and what it has downloaded in. */
+export const waFolder = () => (dbFile() ? path.dirname(dbFile()!) : undefined);
 /** Whether there is a WhatsApp store to read at all. */
 export const whatsappOn = () => {
   const f = dbFile();
@@ -250,10 +252,10 @@ export function waWho(address: string): string | undefined {
 }
 
 /** The last messages of one conversation, oldest first, for the owner to read on the board. */
-export function waMessages(chat: WaChat, limit = 12): Array<{ who: string; at: number; mine: boolean; text: string }> {
+export function waMessages(chat: WaChat, limit = 12): Array<{ who: string; at: number; mine: boolean; text: string; words: string; id: string; jid: string; media?: string; file?: string }> {
   const ix = load();
   if (!ix) return [];
-  return chat.messages.slice(-limit).map((m) => ({ who: m.mine ? "You" : chat.group ? nameOf(ix, m.from) : chat.name, at: m.at, mine: m.mine, text: m.text || (m.media ? `[${m.media}]` : "") }));
+  return chat.messages.slice(-limit).map((m) => ({ who: m.mine ? "You" : chat.group ? nameOf(ix, m.from) : chat.name, at: m.at, mine: m.mine, text: m.text || (m.media ? `[${m.media}]` : ""), words: m.text, id: m.id, jid: m.jid, media: m.media, file: m.file }));
 }
 
 /** The last messages of one conversation, oldest first, as lines for the assistant to read. */

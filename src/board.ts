@@ -11,7 +11,8 @@ import { notify } from "./notify";
 import { phoneStatus, serveInside } from "./phone";
 import { audit } from "./policy";
 import { humanizeToolName, spokenAction } from "./text";
-import { Conversation, conversationOf, draftOf, dropDraft, setDraft, settleDrafts, writingEnded } from "./replies";
+import { Conversation, conversationOf, draftOf, dropDraft, gistOf, makeGist, setDraft, settleDrafts, whoIs, withoutQuoted, writingEnded } from "./replies";
+import { fromText } from "./rich";
 import { TODO, activeProjects, addStep, adoptReminder, changeTodo, createProject, createTodo, finishProject, isDay, joinTodos, keep, logOf, momentOn, reopenTodo, restore, stepsOf } from "./todo";
 import { runForOwner } from "./tools";
 import { answeredIn, looseReminders, openList, settle, wordsOfReminder } from "./tools/open";
@@ -83,6 +84,7 @@ export function refreshReplies(now = Date.now()): Promise<unknown> {
       read = { at: Date.now(), ...r };
       changed();
       if (await judgeReplies(r.rows, now).catch((e) => void console.error("[board] could not judge the replies:", (e as Error).message))) changed();
+      void readAhead();
     })
     .catch((e) => console.error("[board] could not read the conversations:", (e as Error).message))
     .finally(() => void (reading = undefined));
@@ -110,7 +112,7 @@ export async function boardState(now = Date.now(), who = replies(now)) {
   const { pendingCards } = await import("./policy");
   const said = (w: Waiting, need: boolean) => {
     const d = draftOf(w.key, now);
-    return { k: w.key, who: line(w.who, 80), where: w.where, said: line(plain(w.preview), 300), at: wrote(w.at, now), v: w.at, n: w.count, need, inv: w.invite ? { title: line(w.invite.title, 160), when: w.invite.when, place: line(w.invite.place, 160), guests: w.invite.guests, repeats: w.invite.repeats } : null, draft: d ? { st: d.state, text: d.text, note: d.note, at: d.at } : null };
+    return { k: w.key, who: line(w.who, 80), where: w.where, said: line(plain(w.gist ?? w.preview), 200), at: wrote(w.at, now), v: w.at, g: gistOf(w), n: w.count, need, inv: w.invite ? { title: line(w.invite.title, 160), when: w.invite.when, place: line(w.invite.place, 160), guests: w.invite.guests, repeats: w.invite.repeats } : null, draft: d ? { st: d.state, text: d.text, note: d.note, at: d.at } : null };
   };
   // One on its way out is off the board already; if it does not go, it is back.
   const here = (w: Waiting) => draftOf(w.key, now)?.state !== "sending";
@@ -180,13 +182,57 @@ export const setBoardSent = (fn: typeof sent) => void (sent = fn);
 
 /** Conversations as they were last shown on an open page: what is sent goes to who was shown there, and nobody else. */
 const shown = new Map<string, Conversation>();
+const current = (w: Waiting) => {
+  const c = shown.get(w.key);
+  return c && w.at <= (c.messages.at(-1)?.at ?? 0) + 1000 ? c : undefined;
+};
+const hold = (k: string, c: Conversation) => {
+  shown.delete(k);
+  shown.set(k, c);
+  if (shown.size > 60) shown.delete(shown.keys().next().value!);
+};
+let ahead: Promise<void> | undefined;
+/** Read every conversation that needs an answer before it is opened, and sum up the longer ones, so that opening one waits for nothing and a mail service that fails for a minute is not noticed. */
+export function readAhead(): Promise<void> {
+  ahead ??= (async () => {
+    for (const w of withNeed(read?.rows.filter((x) => !x.invite && !dismissedSince(x)) ?? []).filter((x) => x.need).slice(0, 20)) {
+      try {
+        const c = current(w) ?? (await conversationOf(w));
+        hold(w.key, c);
+        if (await makeGist(w, c)) changed();
+      } catch (e) {
+        console.warn(`[board] could not read a conversation ahead of time: ${(e as Error).message.slice(0, 120)}`);
+      }
+    }
+  })().finally(() => void (ahead = undefined));
+  return ahead;
+}
+/** A picture in a conversation that has been shown. */
+const pictures = new Map<string, Buffer>();
+async function pictureFor(k: string, id: string): Promise<Buffer | undefined> {
+  const key = `${k}|${id}`;
+  const load = shown.get(k)?.pictures.get(id);
+  if (!load) return undefined;
+  const jpeg = pictures.get(key) ?? (await load());
+  pictures.set(key, jpeg);
+  if (pictures.size > 40) pictures.delete(pictures.keys().next().value!);
+  return jpeg;
+}
 /** One conversation, for the page: its newest messages, and who an answer would go to. */
 export async function threadFor(k: string, now = Date.now()) {
   const w = read?.rows.find((r) => r.key === k && !r.invite) ?? no("That conversation is no longer waiting.");
-  const c = await conversationOf(w);
-  shown.set(k, c);
-  if (shown.size > 60) shown.delete(shown.keys().next().value!);
-  return { v: w.at, to: c.to, others: c.others, print: c.print, subject: line(plain(c.subject ?? ""), 200), m: c.messages.map((m) => ({ who: line(m.who, 60), mine: m.mine, at: moment(m.at, now), t: plain(m.text) })) };
+  const about = { v: w.at, gist: gistOf(w), whois: whoIs(w.who) };
+  let c = current(w);
+  try {
+    c ??= await conversationOf(w);
+  } catch (e) {
+    // The thread cannot be read just now. What the inbox already gave is shown whole; only sending waits.
+    const all_ = plain(withoutQuoted(w.full || w.preview));
+    return { ...about, error: e instanceof ToolError ? e.message : "The rest of this conversation can't be read just now.", subject: "", m: [{ who: line(w.who, 60), mine: false, at: moment(w.at, now), b: fromText(all_), f: [] as string[] }] };
+  }
+  hold(k, c);
+  if (!about.gist) void makeGist(w, c).then((made) => made && changed()).catch(() => {});
+  return { ...about, to: c.to, others: c.others, print: c.print, subject: line(plain(c.subject ?? ""), 200), m: c.messages.map((m) => ({ who: line(m.who, 60), mine: m.mine, at: moment(m.at, now), b: m.rich ?? fromText(m.text), f: m.files ?? [] })) };
 }
 /** Something the owner sent off from the board: held for the moment in which it can be taken back, then done. Returns how to take it back. */
 function sendOff(w: Waiting, tool: ToolDef, input: Record<string, unknown>, o: { words: string; from?: number; onBack: () => void }): () => void {
@@ -333,17 +379,18 @@ export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): 
     case "reply_draft": {
       const w = waiting();
       if (w.invite) no("An invitation is answered with yes, no or maybe.");
-      if (draftOf(w.key)?.state === "sending") no("That one is on its way out.");
+      const was = draftOf(w.key);
+      if (was?.state === "sending") no("That one is on its way out.");
       setDraft(w.key, { state: "writing", text: "", note: "", at: now }, now);
       void (async () => {
         // As the page showed it, when nothing newer has come. If it cannot be read at all, the assistant is still asked, and told to open it itself.
-        const seen = shown.get(w.key);
-        const c = seen && w.at <= (seen.messages.at(-1)?.at ?? 0) + 1000 ? seen : await conversationOf(w).catch((e) => void console.error("[board] could not read a conversation to draft from:", (e as Error).message));
-        await drafts?.(w, c ? c.messages.map((m) => `[${moment(m.at, now)}] ${m.mine ? "The owner" : m.who}: ${m.text}`).join("\n\n") : `(It could not be read just now. All that is known is how it begins: "${w.preview}". Open the conversation yourself before writing.)`);
+        const c = current(w) ?? await conversationOf(w).catch((e) => void console.error("[board] could not read a conversation to draft from:", (e as Error).message));
+        await drafts?.(w, c ? c.messages.map((m) => `[${moment(m.at, now)}] ${m.mine ? "The owner" : m.who}: ${m.text}`).join("\n\n") : `(It could not be read just now. All that is known is this much of it: "${(w.full || w.preview).slice(0, 4000)}". Open the conversation yourself before writing.)`);
       })()
         .catch((e) => console.error("[board] could not ask for a draft:", (e as Error).message))
         .finally(() => (writingEnded(w.key), changed()));
-      return {};
+      // What was in the box before can be had back.
+      return was?.text ? { undo: canUndo(() => setDraft(w.key, { ...was, state: "ready" })) } : {};
     }
     case "reply_text":
       // Kept as they type it, so nothing is lost if the page is closed.
@@ -521,6 +568,11 @@ export async function handleBoard(req: http.IncomingMessage, res: http.ServerRes
       if (!(e instanceof Refused || e instanceof ToolError)) console.error("[board] could not read a conversation:", (e as Error).message);
       return json({ error: e instanceof Refused || e instanceof ToolError ? e.message : "That conversation could not be read just now." });
     }
+  }
+  if (url.pathname === "/picture") {
+    const jpeg = await pictureFor(String(url.searchParams.get("k") ?? "").slice(0, 230), String(url.searchParams.get("i") ?? "").slice(0, 200)).catch((e) => void console.warn(`[board] could not show a picture: ${(e as Error).message.slice(0, 120)}`));
+    if (!jpeg) return deny(404, "Not found.");
+    return void res.writeHead(200, { ...COMMON, "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=86400" }).end(jpeg);
   }
   if (url.pathname === "/events") {
     res.writeHead(200, { ...COMMON, "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });

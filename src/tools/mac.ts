@@ -209,6 +209,9 @@ export interface Text {
   guid: string;
   group: boolean;
   handle: string;
+  /** The message's row, and its words without the marks for what was sent with them. */
+  id: number;
+  words: string;
 }
 
 const MESSAGE_SQL = `
@@ -291,6 +294,8 @@ function readTexts(where: string, params: any[], limit: number, reactions = fals
         who: whois(other) ?? other,
         chat: group ? String(r.chat_name || unnamed(r.chat_id)) : (whois(String(r.chat_ident ?? "")) ?? String(r.chat_ident ?? "")),
         text,
+        id: Number(r.id),
+        words: kind ? text : messageText(r.text, r.body),
         guid: String(r.chat_guid ?? ""),
         group,
         handle: group ? "" : String(r.chat_ident ?? ""),
@@ -318,7 +323,8 @@ export function recentPeople(limit = 40): string[] {
   try {
     const db = openReadOnly(chatDb());
     try {
-      const rows = db.prepare("SELECT c.chat_identifier AS ident, MAX(j.message_date) AS last FROM chat c JOIN chat_message_join j ON j.chat_id = c.ROWID WHERE c.style != 43 GROUP BY c.ROWID ORDER BY last DESC LIMIT 150").all() as any[];
+      // Only the order matters: the dates themselves are larger than a plain number can hold.
+      const rows = db.prepare("SELECT ident FROM (SELECT c.chat_identifier AS ident, MAX(j.message_date) AS last FROM chat c JOIN chat_message_join j ON j.chat_id = c.ROWID WHERE c.style != 43 GROUP BY c.ROWID ORDER BY last DESC LIMIT 150)").all() as any[];
       const names: string[] = [];
       for (const r of rows) {
         const name = whois(String(r.ident ?? ""));
@@ -364,14 +370,32 @@ export function textsUnanswered(days = 14, now = Date.now()): Array<{ who: strin
   return out.sort((a, b) => b.at - a.at);
 }
 
+/** The pictures and files sent with these messages, as Messages keeps them. */
+function sentWith(ids: number[]): Map<number, Array<{ id: string; file: string; name: string; picture: boolean }>> {
+  const out = new Map<number, Array<{ id: string; file: string; name: string; picture: boolean }>>();
+  if (!ids.length) return out;
+  const db = openReadOnly(chatDb());
+  try {
+    for (const r of db.prepare(`SELECT maj.message_id AS message, a.ROWID AS id, a.filename, a.transfer_name AS name, a.mime_type AS mime FROM message_attachment_join maj JOIN attachment a ON a.ROWID = maj.attachment_id WHERE maj.message_id IN (${ids.map(() => "?").join(",")}) ORDER BY a.ROWID`).all(...ids) as any[]) {
+      const name = path.basename(String(r.name ?? r.filename ?? "file")).replace(/\s+/g, " ").slice(0, 80);
+      if (/\.pluginPayloadAttachment$/i.test(name)) continue;
+      out.set(Number(r.message), [...(out.get(Number(r.message)) ?? []), { id: `text-${r.id}`, file: String(r.filename ?? ""), name, picture: isImage(String(r.mime ?? ""), name) }]);
+    }
+  } finally {
+    db.close();
+  }
+  return out;
+}
+
 /** One conversation as textsUnanswered names it: its newest messages, oldest first, and where an answer goes. */
-export function textsIn(chat: string, limit = 12, now = Date.now()): { name: string; group: boolean; guid: string; handle: string; messages: Array<{ who: string; at: number; mine: boolean; text: string }> } | undefined {
+export function textsIn(chat: string, limit = 12, now = Date.now()): { name: string; group: boolean; guid: string; handle: string; messages: Array<{ who: string; at: number; mine: boolean; text: string; words: string; sent: Array<{ id: string; file: string; name: string; picture: boolean }> }> } | undefined {
   const rows = readTexts("AND m.date > ?", [toAppleNs(now - 60 * 86_400_000)], 3000).filter((t) => t.chat === chat);
   const last = rows.find((t) => !t.fromMe) ?? rows[0];
   if (!last) return undefined;
   // Two groups can carry one name: only the one the newest message came in.
   const same = rows.filter((t) => (last.group ? t.guid === last.guid : !t.group)).slice(0, limit).reverse();
-  return { name: chat, group: last.group, guid: last.guid, handle: last.handle, messages: same.map((t) => ({ who: t.fromMe ? "You" : t.who, at: t.at, mine: t.fromMe, text: t.text })) };
+  const sent = sentWith(same.map((t) => t.id));
+  return { name: chat, group: last.group, guid: last.guid, handle: last.handle, messages: same.map((t) => ({ who: t.fromMe ? "You" : t.who, at: t.at, mine: t.fromMe, text: t.text, words: t.words, sent: sent.get(t.id) ?? [] })) };
 }
 
 export function textsSentSince(sinceMs: number, limit = 40): Text[] {

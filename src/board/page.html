@@ -139,7 +139,16 @@ textarea.f{min-height:72px;resize:none;display:block}::placeholder{color:#71726d
 .note{background:#f3f3f0;border-radius:10px;padding:10px 12px;display:flex;gap:16px;align-items:center;justify-content:space-between}
 .bar{height:4px;border-radius:2px;background:var(--rule);overflow:hidden}.bar i{display:block;height:100%;background:var(--lit)}
 .quote{font-size:18px;line-height:26px;font-weight:400;overflow-wrap:anywhere}
-.msgs{display:grid;gap:16px}.msgs p{font-weight:400;white-space:pre-wrap;overflow-wrap:anywhere}.msgs .me p{color:var(--mid)}.msgs b{font-weight:600}.msgs time{color:var(--mid);font-size:14px;font-weight:400;margin-left:8px}
+.msgs{display:grid;gap:18px}.msgs b.n{font-weight:600}.msgs time{color:var(--mid);font-size:14px;font-weight:400;margin-left:8px}.msgs .fl{color:var(--mid);font-size:15px;margin-top:6px}
+/* What they wrote, with its formatting. */
+.rich{font-weight:400;overflow-wrap:anywhere;display:grid;gap:10px;margin-top:2px;min-width:0}.rich>*{min-width:0}.me .rich{color:var(--mid)}
+.rich p,.rich .li,.rich h3{white-space:pre-wrap}.rich h3{margin:4px 0 0;font-size:inherit;font-weight:600}.rich strong{font-weight:600}.rich code{font:14px/20px ui-monospace,Menlo,monospace}
+.rich .li{padding-left:18px;position:relative}.rich .li::before{content:"";position:absolute;left:5px;top:9px;width:4px;height:4px;border-radius:2px;background:var(--mid)}.rich .li+.li{margin-top:-4px}
+.rich blockquote{margin:0;padding-left:12px;border-left:2px solid var(--rule);color:var(--mid);display:grid;gap:10px}.rich hr{width:100%;height:1px;border:0;margin:2px 0;background:var(--rule)}
+.rich a{color:inherit;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}.rich a+small{color:var(--mid);font-size:14px}
+.rich .pic{display:inline-block;vertical-align:top;max-width:100%}.rich .pic img{display:block;max-width:100%;max-height:300px;border-radius:8px;background:#f3f3f0;min-width:24px;min-height:24px}.rich .pic.big{display:block}.rich .pic.big img{max-height:none;width:100%}.rich .pic.gone{color:var(--mid);font-size:15px}
+.gist{border-left:3px solid var(--lit);padding-left:12px;display:grid;gap:4px}.gist small{font-size:14px;line-height:18px;color:var(--mid);font-weight:400}
+.clip{max-height:176px;overflow:hidden;position:relative}.clip::after{content:"";position:absolute;left:0;right:0;bottom:0;height:56px;background:linear-gradient(rgba(255,255,255,0),#fff)}
 .write{min-height:132px!important;line-height:24px;overflow:hidden}
 .facts .v.w{overflow-wrap:anywhere}.copy span:first-child{min-width:0;overflow-wrap:anywhere;font-weight:400}.copy i{font-style:normal;font-weight:600;flex:none}
 .pr time.up{color:var(--late);font-weight:600}
@@ -394,38 +403,69 @@ function listSheet(c, x, ft) { c.appendChild(head(x.title)); c.appendChild(steps
 // The conversation is read when it is opened, and again when something newer has come. What is typed is kept here, and on the Mac a moment later.
 var threads = {}, typed = {};
 function thread(r) {
-  var T = threads[r.k]; if (T && T.v === r.v && !T.error) return T; if (T && T.busy) return null;
-  if (T && T.error && T.v === r.v) return T;
-  threads[r.k] = { busy: true, v: r.v };
-  fetch("/thread?k=" + encodeURIComponent(r.k), { cache: "no-store" }).then(function (q) { return q.json(); }).catch(function () { return { error: OFF }; }).then(function (t) { if (t.error) t.v = r.v; threads[r.k] = t; if (!sheet || sheet.k !== r.k) return; if (typing()) stale = true; else draw(); });
-  return null;
+  var T = threads[r.k]; if (T && T.busy) return T.old || null; if (T && T.v === r.v && T.g === r.g && !(T.error && T.again)) return T;
+  var n = T && T.error ? (T.tries || 0) + 1 : 0, old = T && T.m ? T : null; threads[r.k] = { busy: true, v: r.v, old: old };
+  fetch("/thread?k=" + encodeURIComponent(r.k), { cache: "no-store" }).then(function (q) { return q.json(); }).catch(function () { return { error: OFF }; }).then(function (t) {
+    t.v = r.v; t.g = r.g; t.tries = n; if (t.error && !t.m && old) t.m = old.m; threads[r.k] = t; if (!sheet || sheet.k !== r.k) return;
+    // It could not all be read: it is asked for again by itself, a few times, while it is open.
+    if (t.error && n < 6) setTimeout(function () { if (sheet && sheet.k === r.k && threads[r.k] === t) { t.again = true; thread(r); } }, 3000 + 3000 * n);
+    if (typing()) stale = true; else draw();
+  });
+  return old;
 }
+/** What somebody wrote, built element by element from the few kinds the Mac sends. Nothing in it is ever read as markup. */
+var TAG = { p: "p", b: "strong", i: "em", u: "u", s: "s", code: "code", h: "h3", li: "div", quote: "blockquote" };
+function rich(to, L, k) {
+  L.forEach(function (n) {
+    if (typeof n === "string") return to.appendChild(document.createTextNode(n));
+    if (n[0] === "hr") return to.appendChild(el("hr"));
+    if (n[0] === "img") {
+      var im = el("img"), b = btn("pic", "", function () { b.classList.toggle("big"); }); im.alt = "Picture they sent"; im.loading = "lazy"; im.onerror = function () { b.textContent = "A picture that can't be shown just now"; b.className = "pic gone"; };
+      im.src = "/picture?k=" + encodeURIComponent(k) + "&i=" + encodeURIComponent(n[1]); return add(to, add(b, im));
+    }
+    if (n[0] === "a") { if (!/^(https?|mailto):/i.test(n[2])) return rich(to, n[1], k); var a = el("a"); a.href = n[2]; a.target = "_blank"; a.rel = "noopener noreferrer"; to.appendChild(rich(a, n[1], k)); if (n[3]) to.appendChild(el("small", "", " (" + n[3] + ")")); return; }
+    if (TAG[n[0]]) to.appendChild(rich(el(TAG[n[0]], n[0] === "li" ? "li" : ""), n[1], k));
+  }); return to;
+}
+function oneSaid(m, k) { return add(el("div", m.mine ? "me" : ""), el("b", "n", m.mine ? "You" : m.who), el("time", "", m.at), rich(el("div", "rich"), m.b, k), m.f.length ? el("p", "fl", (m.f.length > 1 ? "Files: " : "File: ") + m.f.join(", ")) : null); }
+/** The background first: in short what they want, and who they are. */
+function gist(r, T) { var g = (T && T.gist) || r.g, w = T && T.whois; return g || w ? add(el("div", "gist"), g ? el("p", "", g) : null, w ? el("small", "", r.who.split(" ")[0] + ": " + w) : null) : null; }
+/** Where the part that is new to the owner begins: at their own last message. */
+function newFrom(T) { var from = 0; T.m.forEach(function (m, i) { if (m.mine && i < T.m.length - 1) from = i; }); return Math.max(from, T.m.length - 6); }
 function said(r, T, all) {
-  if (!T || T.error) return add(el("div"), el("p", "quote", r.said), T ? el("p", "cap", T.error) : null);
-  var from = 0; T.m.forEach(function (m, i) { if (m.mine && i < T.m.length - 1) from = i; }); if (T.m.length - from > 6) from = T.m.length - 6; if (all) from = 0;
-  var box = el("div", "msgs"); if (from) box.appendChild(btn("link q", "Show " + some(from, "earlier message"), function () { sheet.all = true; draw(); }));
-  T.m.slice(from).forEach(function (m) { box.appendChild(add(el("div", m.mine ? "me" : ""), el("b", "", m.mine ? "You" : m.who), el("time", "", m.at), el("p", "", m.t))); }); return box;
+  if (!T || !T.m) return add(el("div"), el("p", "quote", r.said), T && T.error ? el("p", "cap", T.error) : null);
+  var from = all ? 0 : newFrom(T), box = el("div", "msgs"); if (from) box.appendChild(btn("link q", "Show " + some(from, "earlier message"), function () { sheet.all = true; draw(); }));
+  T.m.slice(from).forEach(function (m) { box.appendChild(oneSaid(m, r.k)); }); if (T.error) box.appendChild(el("p", "cap", T.error)); return box;
 }
 function ready(r) { return !r.inv && r.draft && r.draft.st === "ready"; }
 function replySheet(sh, c, r, ft) {
   if (r.inv) return inviteSheet(c, r, ft); if (ready(r)) return writeSheet(sh, c, r);
-  var s = sheet, first = r.who.split(" ")[0], T = thread(r), busy = r.draft && r.draft.st === "writing"; c.appendChild(head(r.who, T && T.subject ? T.subject : r.where + ", " + r.at)); c.appendChild(said(r, T, s.all));
+  var s = sheet, first = r.who.split(" ")[0], T = thread(r), busy = r.draft && r.draft.st === "writing"; c.appendChild(head(r.who, T && T.subject ? T.subject : r.where + ", " + r.at)); add(c, gist(r, T), said(r, T, s.all));
   if (busy) { c.appendChild(add(el("div", "note"), el("span", "", S.name + " is writing a reply. You can close this; it will be here."), btn("link q", "Stop", function () { change("", function () { r.draft = null; }, { a: "reply_drop", k: r.k }); }))); return; }
   add(ft, btn("btn", "No reply needed", function () { sheet = null; change("Cleared. " + first + " is back here if they write again", off(r), { a: "reply_none", k: r.k }); }), btn("btn", "Later", function () { open({ s: "later", k: r.k }); }), el("span", "gap"), btn("btn p", "Draft reply", function () { change("", function () { r.draft = { st: "writing" }; }, { a: "reply_draft", k: r.k }); }));
   if (!r.need) c.appendChild(add(el("div", "row"), btn("btn", "This one does need a reply", function () { sheet = null; change("Moved up", function () { r.need = true; }, { a: "reply_need", k: r.k }); })));
 }
 /** The draft, to read, change and send. Who it goes to is said by the Mac, never by the draft. */
 function writeSheet(sh, c, r) {
-  var s = sheet, d = r.draft, T = thread(r), ta = el("textarea", "f write"), mine = typed[r.k] && typed[r.k].at === d.at ? typed[r.k] : (typed[r.k] = { at: d.at, v: d.text }), can = function () { return Boolean(T && !T.error && ta.value.trim()); };
+  var s = sheet, d = r.draft, T = thread(r), ta = el("textarea", "f write"), mine = typed[r.k] && typed[r.k].at === d.at ? typed[r.k] : (typed[r.k] = { at: d.at, v: d.text }), can = function () { return Boolean(T && T.to && !T.error && ta.value.trim()); };
   var H = bar("Reply", "Send", function () {
     if (!can()) return; clearTimeout(mine.t); sheet = null;
     change("To " + r.who.split(" ")[0] + (S.hold ? ", going out in " + S.hold + " seconds" : ""), off(r), { a: "reply_send", k: r.k, text: ta.value, to: T.print, all: Boolean(s.copy), from: s.from });
   }, false); H[0].firstChild.textContent = "Close"; H[0].firstChild.onclick = shut; sh.appendChild(H[0]);
   ta.value = mine.v; ta.setAttribute("aria-label", "Your reply"); ta.setAttribute("data-k", "write"); ta.placeholder = "Your reply";
   ta.oninput = function () { mine.v = ta.value; H[1].disabled = !can(); clearTimeout(mine.t); mine.t = setTimeout(function () { d.text = mine.v; fetch("/do", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ a: "reply_text", k: r.k, text: mine.v }) }).catch(function () {}); }, 900); };
-  var to = add(el("div", "facts"), kv("To", el("span", "v w", T ? T.error || T.to : "Reading who this goes to"))); if (T && T.subject) to.appendChild(kv("Subject", el("span", "v w", T.subject)));
+  var to = add(el("div", "facts"), kv("To", el("span", "v w", T ? T.to || r.who : r.who))); if (T && T.subject) to.appendChild(kv("Subject", el("span", "v w", T.subject)));
   if (T && T.others && T.others.length) { var cp = add(btn("copy", "", function () { s.copy = !s.copy; draw(); }, "copy"), el("span", "", (s.copy ? "Copying " : "Not copying ") + T.others.join(", ")), el("i", "", s.copy ? "Leave out" : "Copy them")); to.appendChild(cp); }
-  add(c, to, d.note ? el("p", "", d.note) : null, grow(ta), add(el("div", "row"), btn("btn", "Throw away", function () { sheet = null; delete typed[r.k]; change("Draft thrown away", function () { r.draft = null; }, { a: "reply_drop", k: r.k }); })), said(r, T, s.all)); H[1].disabled = !can();
+  var theirs = el("div"), last = T && T.m ? T.m[T.m.length - 1] : null, more = null;
+  if (last) {
+    var i = T.m.length - 1; while (i > 0 && !T.m[i].mine && !T.m[i - 1].mine) i--; if (T.m[i].mine) i = T.m.length - 1;
+    var box = el("div", "msgs"); T.m.slice(i).forEach(function (m) { box.appendChild(oneSaid(m, r.k)); }); theirs.appendChild(box);
+    // A long one is cut short here, so the reply is not a page further down; the rest is one tap away.
+    if (!s.full) { more = btn("link q", "Show all of it", function () { s.full = true; draw(); }); more.hidden = true; theirs.appendChild(more); var fit = function () { if (box.scrollHeight > 230) { box.classList.add("clip"); more.hidden = false; } }; setTimeout(fit); box.addEventListener("load", fit, true); }
+  } else theirs = said(r, T, false);
+  var before = last && i > 0 ? (s.all ? T.m.slice(0, i).reverse().reduce(function (u, m) { return add(u, oneSaid(m, r.k)); }, add(el("div", "msgs"), el("p", "cap", "Before that, newest first"))) : btn("link q", "Show " + some(i, "earlier message"), function () { s.all = true; draw(); })) : null;
+  add(c, to, gist(r, T), theirs, T && T.error ? el("p", "cap", T.error + (T.tries < 6 ? " Trying again." : "")) : null, add(el("div"), d.note ? el("p", "cap", d.note) : el("span", "cap", d.text ? S.name + "\u2019s draft, yours to change" : "Your reply"), grow(ta)),
+    add(el("div", "row"), btn("btn", d.text ? "Draft it again" : "Draft it for me", function () { var had = ta.value.trim(); clearTimeout(mine.t); delete typed[r.k]; change(had ? "Writing another" : "", function () { r.draft = { st: "writing" }; }, { a: "reply_draft", k: r.k }); }), btn("btn", "Throw away", function () { sheet = null; delete typed[r.k]; change("Draft thrown away", function () { r.draft = null; }, { a: "reply_drop", k: r.k }); })), before); H[1].disabled = !can();
 }
 function inviteSheet(c, r, ft) {
   var i = r.inv, s = sheet, go = function (how, w) { return function () { sheet = null; change(w + (S.hold ? ", going out in " + S.hold + " seconds" : ""), off(r), { a: "invite", k: r.k, how: how, from: s.from }); }; };

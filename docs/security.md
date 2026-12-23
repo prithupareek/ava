@@ -99,6 +99,9 @@ assumes the model *can* be fooled and limits what a fooled model is able to do:
    door calls use, and it answers only requests that Tailscale says come from your own
    account. A request to change something must also come from the board's own page, so another
    site open in your browser cannot act through it. The page loads nothing from anywhere else.
+   A mail shown on it is rebuilt from a few kinds of formatting, never from the sender's own
+   HTML; pictures are made again on your Mac as JPEGs, and those a mail would fetch from the
+   web, which tell the sender it was opened, are left out.
    Almost everything on it touches only the assistant's own records, by key; an answer you type
    is handed over as words to read. Two things on it do reach another person, and pressing them
    is your approval: **Send** on a reply, and **Yes, No or Maybe** to an invitation. For a reply

@@ -30,6 +30,8 @@ export interface Waiting {
   need?: boolean;
   /** More of what a mail says than the preview shows, for judging it. */
   gist?: string;
+  /** All a mail says, as the inbox gave it: shown when its thread cannot be read just then. */
+  full?: string;
   /** For an invitation: what it is to. */
   invite?: Invite;
 }
@@ -74,6 +76,7 @@ interface Mail {
   at: number;
   preview: string;
   gist: string;
+  full: string;
 }
 /** Mail the calendar sends about somebody's answer, or about an invitation the calendar itself already shows. */
 const CALENDAR_MAIL = /^\s*(?:accepted|declined|tentative(?:ly accepted)?|cancell?ed(?: event)?|(?:updated )?invitation(?: from [^:]+)?)\s*:/i;
@@ -87,7 +90,7 @@ function mailsIn(json: unknown, out: Mail[] = [], depth = 0): Mail[] {
   if (typeof o.subject === "string" && (o.sender || o.from || o.to)) {
     const when = o.messageTimestamp || o.internalDate || o.date;
     const at = when ? (Number.isFinite(Number(when)) ? Number(when) : Date.parse(String(when))) : 0;
-    out.push({ thread: String(o.threadId ?? o.thread_id ?? o.messageId ?? o.id ?? ""), from: String(o.sender ?? o.from ?? ""), subject: o.subject, at: Number.isNaN(at) ? 0 : at, preview: String(o.preview?.body ?? o.snippet ?? o.messageText ?? "").replace(/\s+/g, " ").slice(0, 100), gist: String(o.messageText ?? o.preview?.body ?? o.snippet ?? "").replace(/\s+/g, " ").slice(0, 600) });
+    out.push({ thread: String(o.threadId ?? o.thread_id ?? o.messageId ?? o.id ?? ""), from: String(o.sender ?? o.from ?? ""), subject: o.subject, at: Number.isNaN(at) ? 0 : at, preview: String(o.preview?.body ?? o.snippet ?? o.messageText ?? "").replace(/\s+/g, " ").slice(0, 100), gist: String(o.messageText ?? o.preview?.body ?? o.snippet ?? "").replace(/\s+/g, " ").slice(0, 600), full: String(o.messageText ?? "").slice(0, 20_000) });
     return out;
   }
   for (const v of Object.values(o)) mailsIn(v, out, depth + 1);
@@ -124,7 +127,7 @@ async function mailWaiting(days: number, now: number): Promise<Waiting[]> {
   for (const m of newest.values()) {
     const mine = answered.get(m.thread);
     if (mine !== undefined && mine >= m.at) continue;
-    rows.push({ key: `email:${m.thread}`, where: "email", who: m.from.replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "").trim() || m.from, at: m.at, preview: `${m.subject}${m.preview ? `: ${m.preview}` : ""}`.slice(0, 140), count: m.count, known: mine !== undefined, gist: `${m.subject}: ${m.gist}` });
+    rows.push({ key: `email:${m.thread}`, where: "email", who: m.from.replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "").trim() || m.from, at: m.at, preview: `${m.subject}${m.preview ? `: ${m.preview}` : ""}`.slice(0, 140), count: m.count, known: mine !== undefined, gist: `${m.subject}: ${m.gist}`, full: m.full });
   }
   mailCache = { at: now, days, rows };
   return rows;

@@ -390,6 +390,8 @@ for (const sql of [
   "CREATE TABLE IF NOT EXISTS project_ideas (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, goal TEXT NOT NULL DEFAULT '', item_id INTEGER, at INTEGER NOT NULL, answered INTEGER NOT NULL DEFAULT 0)",
   // Whether a message seems to need an answer, as judged once for the newest message in a conversation. by_owner: they said so.
   "CREATE TABLE IF NOT EXISTS reply_judged (key TEXT PRIMARY KEY, at INTEGER NOT NULL, need INTEGER NOT NULL, by_owner INTEGER NOT NULL DEFAULT 0)",
+  // In a sentence or two, what the newest message in a conversation says and wants. Made once for each new message, shown on the board.
+  "CREATE TABLE IF NOT EXISTS reply_gist (key TEXT PRIMARY KEY, at INTEGER NOT NULL, text TEXT NOT NULL)",
   // The chat as it was shown, so it can be shown somewhere other than Telegram (see chat.ts). Nothing the assistant reads.
   "CREATE TABLE IF NOT EXISTS chat_log (id INTEGER PRIMARY KEY AUTOINCREMENT, tg INTEGER NOT NULL, mine INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', marks TEXT, buttons TEXT, file_id TEXT, file_name TEXT, file_mime TEXT, seconds INTEGER, reply_to INTEGER, silent INTEGER NOT NULL DEFAULT 0, reaction TEXT NOT NULL DEFAULT '', via TEXT NOT NULL DEFAULT 'telegram', at INTEGER NOT NULL, edited INTEGER NOT NULL DEFAULT 0, rev INTEGER NOT NULL)",
   "CREATE INDEX IF NOT EXISTS chat_log_tg ON chat_log (tg)",

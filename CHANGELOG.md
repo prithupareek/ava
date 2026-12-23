@@ -14,6 +14,12 @@ still ahead.
 
 ### Changed
 
+- **A message on the board is read in full, with its background.** A sentence or two on what it
+  says and wants, who the person is, then the whole message with its formatting, links that say
+  where they go, and the photos sent in it (mail, texts, WhatsApp). It stays in view while the
+  reply is written. Conversations are read ahead, so one opens at once and is still there when
+  the mail service fails for a while. A sender's HTML is never passed to the page, and pictures
+  a mail would load from elsewhere are not loaded.
 - **To-dos are full records.** Each has a due date, and can have a project, steps, notes, a
   dated record of what happened, and a reminder set by how long before the due date it comes.
   One the owner gave no date gets a guess, shown as one until they agree. The list is in four
@@ -90,6 +96,7 @@ group conversations by the ids used, and it does; no message was sent to a real 
 
 ### Fixed
 
+- The names of the people texted most, which help a call hear a name right, came back empty.
 - **A draft survives a hiccup in the mail connection.** Reading the conversation was tried once;
   a failure of a few seconds meant no draft. It is tried again, and if it still cannot be read
   the assistant is asked all the same and opens it itself.

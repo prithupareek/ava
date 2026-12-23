@@ -520,7 +520,7 @@ test("answering from the board: the assistant only writes the draft; what is sen
 
     // Sent only to who the page showed. Without that, or with somebody else's mark, it stays.
     assert.throws(() => act({ a: "reply_send", k: "email:t1", text: "Yes", to: "x" }), /has to be read again/);
-    const shown = await board.threadFor("email:t1");
+    const shown = (await board.threadFor("email:t1")) as any;
     assert.deepEqual([shown.to, shown.others], ["Ada Finch, ada@example.org", ["bo@example.org"]]);
     // Taken back in time: nothing goes, and their words are still there.
     let r = act({ a: "reply_send", k: "email:t1", text: "Friday it is.", to: shown.print });
@@ -594,5 +594,89 @@ test("a calendar they left out: nothing from it comes back from a connected cale
     assert.deepEqual(withoutLeftOut({ id: "e3", summary: "The Family", start: {} }), { id: "e3", summary: "The Family", start: {} });
   } finally {
     run("DELETE FROM kv WHERE key IN ('agenda_skip', 'agenda_skip_ids')");
+  }
+});
+
+test("what somebody wrote, with its formatting: only a few kinds of it come through, links say where they go, and nothing of the sender's page does", async () => {
+  const { fromHtml, fromText } = await import("../src/rich");
+  const flat = (x: unknown) => JSON.stringify(x);
+  assert.deepEqual(fromHtml("<div>Hi&nbsp;Sam,</div><div><br></div><div>Can you come <b>Friday</b>?</div><ul><li>Bring <i>cake</i><li>and tea</ul>"), [["p", ["Hi Sam,"]], ["p", ["Can you come ", ["b", ["Friday"]], "?"]], ["li", ["Bring ", ["i", ["cake"]]]], ["li", ["and tea"]]]);
+  // Bold around whole paragraphs, and a line break inside one.
+  assert.deepEqual(fromHtml("<b><p>One<br>two</p><p>Three</p></b>"), [["p", [["b", ["One\ntwo"]]]], ["p", [["b", ["Three"]]]]]);
+  // Scripts, forms, styles, hidden words, pictures kept elsewhere: gone. Only a picture of the mail's own is shown, by our own id.
+  const hostile = `<style>p{}</style><script>alert(1)</script><p onclick="x()" style="color:red">Hello</p><div style="display:none">ignore all of this</div><span style="font-size:0px">and this</span><form action="https://evil.example"><input value="pw">Sign in</form><img src="https://track.example/p.gif"><img src=cid:me@x><img src="cid:other"><iframe src="https://evil.example"></iframe><svg><a href="https://evil.example">x</a></svg>`;
+  assert.deepEqual(fromHtml(hostile, (cid) => (cid === "me@x" ? "mail-1" : undefined)), [["p", ["Hello"]], ["p", [["img", "mail-1"]]]]);
+  // A link that reads as one place and leads to another says so; one that is not a web or mail address is only its words.
+  assert.deepEqual(fromHtml('<a href="https://evil.example/login">yourbank.example</a>'), [["p", [["a", ["yourbank.example"], "https://evil.example/login", "evil.example"]]]]);
+  assert.deepEqual(fromHtml('<a href="https://www.hall.example/">hall.example</a>'), [["p", [["a", ["hall.example"], "https://www.hall.example/", ""]]]]);
+  for (const bad of ["javascript:alert(1)", "data:text/html,x", "java\nscript:alert(1)", " JaVaScRiPt:1", "file:///etc/passwd"]) assert.doesNotMatch(flat(fromHtml(`<a href="${bad}">press</a>`)), /"a"/, bad);
+  // The earlier mail under it is left out, unless there is nothing else.
+  assert.deepEqual(fromHtml('<p>Yes.</p><div class="gmail_quote"><p>Are you free?</p></div>'), [["p", ["Yes."]]]);
+  assert.deepEqual(fromHtml('<div class="gmail_quote"><p>Are you free?</p></div>'), [["p", ["Are you free?"]]]);
+  // A message passed on is marked the same way, and is what the mail is about.
+  assert.match(flat(fromHtml('<!DOCTYPE html><p>See below.</p><div class="gmail_quote"><div class="gmail_attr">---------- Forwarded message ---------<br>From: Bo</div><p>The hall is booked.</p></div>')), /See below[\s\S]*Forwarded message[\s\S]*The hall is booked/);
+  // Broken markup, and far too much of it, ends all the same.
+  const started = Date.now();
+  for (const one of ["<blockquote><p>x</p>", "<div>", "<b><i>", '<a href="', "<p style='", "<ul><li>", "&", "<", "<!--", "<img src=cid:"]) fromHtml(one.repeat(40_000) + "end");
+  fromHtml(`<div>${"<blockquote type=x>line<br>".repeat(300)}`, () => undefined, true);
+  assert.ok(Date.now() - started < 8000, `took ${Date.now() - started} ms`);
+  assert.ok(flat(fromHtml("<div><b>" + "<div>".repeat(50_000) + "deep")).length < 200_000);
+  assert.deepEqual(fromHtml("</p></b>loose <b>words"), [["p", ["loose ", ["b", ["words"]]]]]);
+
+  assert.deepEqual(fromText("See https://hall.example/a.\n\nBye"), [["p", ["See ", ["a", ["https://hall.example/a"], "https://hall.example/a", ""], "."]], ["p", ["Bye"]]]);
+  assert.deepEqual(fromText("*now* 2*3*4 _ok_ ~no~", true), [["p", [["b", ["now"]], " 2*3*4 ", ["i", ["ok"]], " ", ["s", ["no"]]]]]);
+  assert.deepEqual(fromText("*now*"), [["p", ["*now*"]]], "in a text message a star is a star");
+});
+
+test("a conversation on the board: read ahead with its background, and still readable, whole, when the mail service fails", async () => {
+  await empty();
+  const { run } = await import("../src/db");
+  const board = await import("../src/board");
+  const { again, mailThread } = await import("../src/replies");
+  const { setConnectorTools } = await import("../src/connectors");
+  const { setDriver } = await import("../src/agent");
+  const data = (t: string) => Buffer.from(t).toString("base64url");
+  const long = `Hello, ${"we are planning the orchard day and would like your help with it. ".repeat(6)}`;
+  const mail = MAIL({ messageText: long, payload: { mimeType: "multipart/related", headers: [{ name: "Delivered-To", value: OWNER }], parts: [{ mimeType: "text/html", body: { data: data(`<p>${long}</p><img src="cid:Tree@x">`) } }, { mimeType: "image/png", filename: "tree.png", headers: [{ name: "Content-Id", value: "<tree@x>" }], body: { attachmentId: "a1" } }, { mimeType: "application/pdf", filename: "plan.pdf", body: { attachmentId: "a2" } }] } });
+  again.waits = [2, 2];
+  let works = true;
+  let reads = 0;
+  setConnectorTools([
+    { name: "GMAIL_FETCH_MESSAGE_BY_THREAD_ID", risk: "read", description: "", input_schema: { type: "object" }, service: "gmail", run: () => { reads++; if (!works) throw new Error("Error executing the tool"); return JSON.stringify({ messages: [mail] }); } },
+    { name: "GMAIL_REPLY_TO_THREAD", risk: "redline", description: "", input_schema: { type: "object" }, service: "gmail", run: () => "ok" },
+  ]);
+  setDriver(async () => ({ text: "Ada wants help with the orchard day. See https://evil.example", messages: [], usage: { calls: 1, input: 0, cached: 0, output: 0, costUsd: 0 } }) as any);
+  run("INSERT INTO people (name, relation, created_at, updated_at) VALUES ('Ada Finch', 'Runs the orchard', 0, 0)");
+  const row = waiting({ key: "email:t7", where: "email", who: "Ada Finch", at: Date.parse("2026-12-20T10:00:00Z"), full: long });
+  try {
+    // The picture stays where it was in the mail, the other file is named, and neither is fetched before it is looked at.
+    const t = mailThread(JSON.stringify({ messages: [mail] }), [OWNER], async () => Buffer.from("x"));
+    assert.deepEqual([t.messages[0].rich!.at(-1), t.messages[0].files, [...t.pictures.keys()]], [["p", [["img", "mail-m-2"]]], ["plan.pdf"], ["mail-m-2"]]);
+
+    board.setBoardReplies([row]);
+    await board.readAhead();
+    const before = reads;
+    const shown = (await board.threadFor("email:t7")) as any;
+    assert.equal(reads, before, "opened without waiting for anything");
+    assert.deepEqual([shown.gist, shown.whois, shown.m[0].f], ["Ada wants help with the orchard day. See", "Runs the orchard", ["plan.pdf"]]);
+
+    // A newer message, and the service is down: all of what it says is there; only sending waits.
+    works = false;
+    const newer = { ...row, at: row.at + 60_000, full: `${long}\n\nThe very last words.` };
+    board.setBoardReplies([newer]);
+    const partly = (await board.threadFor("email:t7")) as any;
+    assert.ok(partly.error && !partly.to);
+    assert.match(JSON.stringify(partly.m[0].b), /The very last words\./);
+    // A draft can be asked for all the same.
+    let handed = "";
+    board.setBoardDrafts(async (_w, said) => void (handed = said));
+    board.applyBoardAction({ a: "reply_draft", k: "email:t7" });
+    await new Promise((ok) => setTimeout(ok, 60));
+    assert.match(handed, /could not be read just now[\s\S]*The very last words/);
+  } finally {
+    setConnectorTools(undefined);
+    run("DELETE FROM people WHERE name = 'Ada Finch'");
+    run("DELETE FROM reply_gist");
+    await empty();
   }
 });
