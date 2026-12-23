@@ -122,7 +122,7 @@ function ceilingNotices(was: Record<string, any>, now: Record<string, any>) {
   else if (a < 0.8 && b >= 0.8 && b < 1 && once("ceiling_warned")) void notify(`Heads-up: today's usage is at four fifths of the daily ceiling (${what}). When it is reached I stop until midnight.`, { quiet: true });
 }
 
-const WHO: Record<string, string> = { main: "chat", "web-worker": "web tasks", "private-worker": "private tasks", call: "calls to others" };
+const WHO: Record<string, string> = { main: "chat", "web-worker": "web tasks", "private-worker": "private tasks", job: "tasks handed over", call: "calls to others" };
 
 // ---- the driver: whatever actually runs the model -----------------------------------
 

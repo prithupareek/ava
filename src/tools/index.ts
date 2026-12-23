@@ -108,7 +108,7 @@ export async function runTool(tools: ToolDef[], name: string, input: unknown, ct
 
   // A run that was started only to look something up cannot do anything else, whatever it has
   // read and whatever would otherwise need no card. Refused here, before the rules are consulted.
-  if (ctx.looksOnly && changesThings(tool, risk)) {
+  if (ctx.looksOnly && !tool.ownRecord && changesThings(tool, risk)) {
     audit(ctx, name, input, "refused: this run may only look things up");
     return { content: "NOT DONE: this run may only look things up. Nothing was changed, set, saved or sent, and no card was raised. Answer the one question you were asked.", is_error: true };
   }
@@ -130,7 +130,7 @@ export async function runTool(tools: ToolDef[], name: string, input: unknown, ct
     const about = aimedAt(name, input);
     if (about && changesThings(tool, risk)) withdrawPending((a) => a === about);
   }
-  if (d.action === "allow") return execute(tool, input, ctx, risk === "safe" ? (changesThings(tool, risk) ? "safe: ran" : null) : risk === "write" ? "ran, no card needed" : "ran");
+  if (d.action === "allow") return execute(tool, input, ctx, risk === "safe" ? (changesThings(tool, risk) && !tool.ownRecord ? "safe: ran" : null) : risk === "write" ? "ran, no card needed" : "ran");
   if (d.action === "deny") {
     audit(ctx, name, input, "blocked by policy");
     return { content: `Not done: ${d.why} Tell the user; do not look for another way to do it.`, is_error: true };

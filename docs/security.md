@@ -64,6 +64,15 @@ assumes the model *can* be fooled and limits what a fooled model is able to do:
    accounts but cannot open web pages. Web tasks have a browser but none of your memory, email or
    connected services; they see only the brief. The agent that phones other people has one tool
    (hang up) and knows only the brief you approved.
+   A task you hand over is split the same way. The part that leads it reads your mail, calendar,
+   notes and files, can only look things up (the check in code refuses it anything that changes
+   or sends), and has no web. When something has to be looked up on the web it writes a short
+   brief for a helper that knows nothing else. A brief is refused if it holds your saved
+   details, an email address, a long number, a web address, or a person you know whom you did
+   not name yourself, and is then read by a separate model that has seen nothing private. You
+   can read every brief on the task's page. A brief is still words chosen by a model that has
+   read your things, so this makes a leak hard, not impossible. What you choose to do with a
+   result goes to the main assistant, whose cards ask as always.
 3. **The exits are guarded, not the reading.** The assistant may read anything of yours, in
    any run, and what it reads is marked as someone else's text. What a fooled model could do
    with it is what is closed off, in code: nothing reaches another person or a website without

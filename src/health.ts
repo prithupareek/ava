@@ -51,7 +51,7 @@ const LOW_DISK_GB = 3;
 let lastModelOk = 0;
 let lastAuthError = "";
 /** Whether the model has answered since then. */
-export const modelWorkedSince = (at: number) => lastModelOk > at;
+export const modelWorkedSince = (at: number) => lastModelOk >= at;
 export const modelWorked = () => void ((lastModelOk = Date.now()), (lastAuthError = ""));
 export const modelAuthFailed = (message: string) => void (lastAuthError = message.split("\n")[0].slice(0, 200));
 

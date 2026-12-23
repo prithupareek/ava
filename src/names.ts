@@ -30,6 +30,9 @@ export function knownNames(): string[] {
   return cache.names;
 }
 
+/** People they know, by first and last name together. */
+export const fullNames = (): string[] => [...new Set([...all("SELECT name FROM people").map((p) => String(p.name)), ...recentPeople(300)])].filter((n) => /^\p{Lu}[\p{L}'’-]+(?: \p{L}[\p{L}'’.-]*)+$/u.test(n));
+
 /** For tests, and after memory changes. */
 export const forgetNames = () => void (cache = undefined);
 

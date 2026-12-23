@@ -3,6 +3,7 @@ import path from "node:path";
 import { ownerLastWrote, turnsUnderWay } from "./agent";
 import { config } from "./config";
 import { get } from "./db";
+import { jobsUnderWay } from "./jobs";
 import { approvalsWaiting } from "./policy";
 import { actionsInFlight } from "./tools";
 import { callOwner } from "./tools/calls";
@@ -24,6 +25,8 @@ export function busyReasons(now = Date.now()): string[] {
   if (ownerLastWrote() && now - ownerLastWrote() < RECENTLY) why.push("they wrote or spoke in the last two minutes");
   const tasks = Number(get("SELECT COUNT(*) AS n FROM workers WHERE status = 'running'")?.n ?? 0);
   if (tasks) why.push(`${tasks === 1 ? "a background task is" : `${tasks} background tasks are`} running`);
+  const jobs = jobsUnderWay();
+  if (jobs) why.push(`${jobs === 1 ? "a task they handed over is" : `${jobs} tasks they handed over are`} being worked on`);
   return why;
 }
 

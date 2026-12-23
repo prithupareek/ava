@@ -83,6 +83,9 @@ function list(lines: string[], start: number): { html: string; next: number } {
 }
 
 /** The assistant's text (light markdown) as HTML. Anything that is not recognised stays as plain text. */
+export function asHtml(text: string): string {
+  return toHtml(text);
+}
 function toHtml(text: string): string {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   const out: string[] = [];

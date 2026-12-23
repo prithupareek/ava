@@ -168,6 +168,8 @@ export function joinTodos(from: number, into: number, now = Date.now()): boolean
     earlier ? a.due : b.due, earlier ? a.due_why : b.due_why, [b.notes, a.notes].filter(Boolean).join("\n").slice(0, 4000), b.project_id ?? a.project_id, b.about ?? a.about, a.outside || b.outside ? 1 : 0, now, into,
   );
   for (const t of all("SELECT id FROM tasks WHERE item_id = ?", from)) run("UPDATE tasks SET enabled = 0, nags_left = 0, item_id = NULL, last_run = NULL WHERE id = ?", t.id);
+  // Work handed over goes with it, unless the other has its own.
+  if (!get("SELECT 1 AS x FROM jobs WHERE item_id = ? AND status != 'stopped'", into)) run("UPDATE jobs SET item_id = ? WHERE item_id = ?", into, from);
   run("DELETE FROM list_items WHERE id = ?", from);
   placeReminder(into, now);
   return true;

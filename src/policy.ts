@@ -84,6 +84,9 @@ const WRITE =
 /** A connected service's action that reaches out to the open web, whatever it is called a read of. */
 const OPEN_WEB = /(^|_)(HTTP|URL|WEBPAGE|WEB_?PAGE|SCRAPE|SCRAP|CRAWL|BROWSE|BROWSER|WEB_?SEARCH|SEARCH_?WEB|FETCH_?(URL|WEB)|OPEN_?URL)(_|$)/;
 
+/** Whether a connected service's action reaches the open web. */
+export const isOpenWeb = (name: string) => OPEN_WEB.test(name.toUpperCase());
+
 /** Anything not clearly a read is treated as a write, so unknown tools ask first. */
 export function classifyByName(name: string, hints: { readOnly?: boolean } = {}): Risk {
   const w = words(name);

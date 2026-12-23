@@ -92,6 +92,11 @@ person's records. Conversations were tested through a stand-in for WhatsApp only
 
 ### Added
 
+- **A task can be handed over.** It makes a plan, and once you press Start it works until there
+  is something to use: options, a message, or a page. The work is a record on the task: it
+  survives a restart, can wait days for an answer, and can be changed while it runs. The part
+  that reads your things has no web, and what is looked up on the web goes through checked
+  briefs. Not tried for real yet. New: `src/jobs.ts`.
 - **A note can be pinned to an event** (`event_note`), and is brought up before it whatever kind of
   event it is, even if the event is moved or taken off. The assistant may not promise that
   something will come up beforehand in any other way.

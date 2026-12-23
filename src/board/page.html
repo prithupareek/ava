@@ -146,7 +146,20 @@ html,body{height:100%;overflow:hidden;overscroll-behavior:none}
 .menu{background:var(--card);border-radius:var(--r);margin-bottom:8px;max-height:46vh;overflow:auto}.menu button{display:flex;gap:10px;width:100%;padding:11px 16px;align-items:baseline}.menu button+button{border-top:1px solid var(--rule)}.menu small{color:var(--mid);font-size:14px;font-weight:400}
 .att{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:var(--r);padding:8px 12px;margin-bottom:8px}.att img{width:44px;height:44px;object-fit:cover;border-radius:6px}.att span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rec{display:flex;align-items:center;gap:14px;min-height:40px}.rec b{font-variant-numeric:tabular-nums;font-weight:600}.rec i{width:10px;height:10px;border-radius:50%;background:var(--lit);animation:dot 1.1s infinite}.rec .gap{flex:1}
-@media (prefers-reduced-motion:reduce){.dots i,.rec i{animation:none}}
+@media (prefers-reduced-motion:reduce){.dots i,.rec i,.jb .tag .beat{animation:none}}
+/* a task handed over */
+.with .pr p.hot{color:var(--late);font-weight:600}.with .pr .bar{grid-column:1/-1;margin:7px 0 3px;height:3px;background:var(--rule)}.with .lh i:not(.z){color:#8b8c87}
+.meta .can{color:var(--ink);font-weight:500}.meta .can::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--lit);margin-right:6px;vertical-align:1px}
+.jb{padding:14px 16px;display:grid;gap:10px}.jb>*{min-width:0}.jb .cap{margin:0}.jb p{overflow-wrap:anywhere;text-wrap:pretty}.jb .q{font-size:18px;line-height:24px;font-weight:600}.ask2{box-shadow:inset 3px 0 0 var(--lit)}
+.jb .tag{font-size:14px;line-height:18px;color:var(--late);font-weight:600;display:flex;align-items:center;gap:7px}.jb .tag i{width:8px;height:8px;border-radius:50%;background:var(--lit)}.jb .tag .beat{animation:dot 1.4s infinite}
+.steps{list-style:none;margin:0;padding:0;display:grid;gap:10px;font-weight:400}.steps li{display:grid;grid-template-columns:22px minmax(0,1fr);gap:10px}.steps i{width:22px;height:22px;border-radius:50%;border:1.5px solid var(--line);display:grid;place-items:center;font:600 13px/1 Barlow,sans-serif;color:var(--mid)}.steps .d i{background:var(--ink);border-color:var(--ink);color:#fff}.steps .n i{background:var(--lit);border-color:var(--lit)}.steps .n{font-weight:600}.steps .t{color:var(--mid)}
+.fnd{display:grid;gap:8px;font-weight:400}.fnd li{padding-left:14px;position:relative;overflow-wrap:anywhere}.fnd li::before{content:"";position:absolute;left:2px;top:9px;width:4px;height:4px;border-radius:2px;background:var(--mid)}
+.with2{display:flex;gap:8px;align-items:flex-end}.with2 .f{flex:1;min-height:42px;overflow:hidden}
+.chs{display:grid;gap:8px}.chs.side{grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}.chs .btn,.opt .btn{background:#f3f3f0;border-radius:8px;padding:11px 12px;text-align:center;font-weight:600;white-space:normal}.chs .sel{box-shadow:inset 0 0 0 1.5px var(--ink)}
+.opt{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;overflow-wrap:anywhere}.opt+.opt{border-top:1px solid var(--rule);padding-top:12px}.opt b,.opt span{font-weight:600}.opt small{grid-column:1/-1;font-size:14px;line-height:19px;font-weight:400;color:var(--mid)}.opt .btn,.opt em{grid-column:1/-1;margin-top:8px}.opt em{font-style:normal;color:var(--late);font-weight:600}.opt .btn.p,.jb .btn.go{background:var(--lit);color:var(--ink)}
+.jb details{border-top:1px solid var(--rule);padding-top:10px}.jb summary{cursor:pointer;overflow-wrap:anywhere}.jb details>*+*{margin-top:8px}
+.act{flex:none;background:var(--card);border-top:1px solid #dcdcd7;padding:10px var(--rt) calc(10px + var(--bot)) var(--l)}.act>div{max-width:34rem;margin:0 auto;display:grid}.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}.act .btn{background:#f3f3f0;border-radius:8px;padding:12px;text-align:center;font-weight:600}.act .btn.p{background:var(--lit);color:var(--ink)}
+.injob .dock{display:none}.injob .toast{bottom:calc(80px + var(--bot))}
 /* sheets */
 .shade{position:absolute;inset:0;background:rgba(23,23,22,.42);z-index:9}
 .sheet{position:absolute;z-index:10;left:0;right:0;bottom:0;max-height:calc(100% - 12px - max(20px,var(--top)));background:#fff;border-radius:16px 16px 0 0;display:flex;flex-direction:column;overflow:hidden}
@@ -196,7 +209,7 @@ textarea.f{min-height:72px;resize:none;display:block}::placeholder{color:#71726d
 .open .toast{top:calc(10px + var(--top));bottom:auto;background:#fff;color:var(--ink)}.open .toast button{color:var(--late)}
 @media (min-width:64rem){
   /* On a computer the tabs and the header are one line across the top. */
-  #app{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto}#view,.talkbox{grid-column:1/-1}#bar{grid-column:2;grid-row:1;height:auto;min-height:64px;padding:16px 32px 12px;justify-content:flex-end;border:0!important}#bar h1{display:none}#bar.sub h1{display:block;font-size:18px}
+  #app{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto}#view,.talkbox,.act{grid-column:1/-1}#bar{grid-column:2;grid-row:1;height:auto;min-height:64px;padding:16px 32px 12px;justify-content:flex-end;border:0!important}#bar h1{display:none}#bar.sub h1{display:block;font-size:18px}.injob #bar{grid-column:1/-1}
   .wrap{padding-bottom:48px}.wrap.wide{max-width:82rem;padding-inline:32px}.talkbox{padding-bottom:20px}
   .dock{grid-column:1;grid-row:1;border:0;background:none;padding:16px 0 12px 32px}.dock div{max-width:none;display:flex;gap:28px}.toast{bottom:24px}
   .wide .read{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:0 48px}.wide .read h1{grid-column:1/-1}.wide .grid{margin-top:8px;align-content:end}.wide .grid i{height:9px}
@@ -216,6 +229,7 @@ textarea.f{min-height:72px;resize:none;display:block}::placeholder{color:#71726d
   <main id="root"></main>
 </div></div>
 <div class="talkbox" id="talk" hidden></div>
+<div class="act" id="act" hidden></div>
 <nav class="dock" id="dock" aria-label="Pages"></nav>
 <div id="over"></div><div id="say" role="status" aria-live="polite"></div>
 </div>
@@ -251,7 +265,8 @@ function short(x) { return !x.due ? "Set date" : away(x.due) === 0 ? "Today" : a
 // ---- what is on the board
 function lane(x) { if (x.pin) return "today"; if (!x.due) return "low"; var n = away(x.due); return n <= 0 ? "today" : n <= 7 ? "week" : n <= 30 ? "soon" : "low"; }
 function byDue(a, b) { return (a.due || "9999").localeCompare(b.due || "9999") || (a.fyi ? 1 : 0) - (b.fyi ? 1 : 0) || S.tasks.indexOf(a) - S.tasks.indexOf(b); }
-function inLane(k, all) { return S.tasks.filter(function (x) { return lane(x) === k && (all || filter == null || x.p === filter); }).sort(byDue); }
+/** What is handed over has its own place, and is not listed twice. */
+function inLane(k, all) { return S.tasks.filter(function (x) { return !x.job && lane(x) === k && (all || filter == null || x.p === filter); }).sort(byDue); }
 function openIn(p) { return S.tasks.filter(function (x) { return x.p === p; }).sort(byDue); }
 function slipped() { return S.tasks.filter(function (x) { return x.due && away(x.due) < 0; }).sort(byDue); }
 function unsure() { return S.tasks.filter(function (x) { return x.why && !x.list && away(x.due) >= 0; }).sort(byDue).concat(S.tasks.filter(function (x) { return !x.due && !x.fyi && !x.list; })); }
@@ -302,6 +317,7 @@ function row(x, showP) {
   if (x.pin && x.due && away(x.due) > 0) me.push(["", "pulled up"]);
   if (x.remDay && x.rt && away(x.remDay) >= 0 && away(x.remDay) <= 2) me.push(["", "reminder " + x.rt]);
   if (x.steps.length && !x.list) me.push(["", x.steps.filter(function (q) { return q.d; }).length + " of " + x.steps.length + " steps"]);
+  if (x.job) me.push([x.job.you ? "new" : "", "with " + S.name]); else if (x.can && /^(today|week)$/.test(lane(x))) me.push(["can", S.name + " can start this"]);
   if (x.wrote) me.push(["", "you wrote back " + x.wrote]); else if (fresh(x)) me.push(["new", "new update"]);
   m.appendChild(el("span", "tt", x.title));
   if (me.length) m.appendChild(me.reduce(function (s, q) { return add(s, el("span", q[0], q[1])); }, el("span", "meta")));
@@ -356,11 +372,93 @@ function board(m) {
     if (q[0] === "today" && S.doneToday) c.appendChild(add(el("div", "donebar"), el("span", "", S.doneToday + " done today"), btn("link", "See them", function () { setTab("ava", true); })));
     c.ondragover = function (e) { e.preventDefault(); c.classList.add("over"); }; c.ondragleave = function () { c.classList.remove("over"); };
     c.ondrop = function (e) { e.preventDefault(); c.classList.remove("over"); var x = find(e.dataTransfer.getData("text/plain")); if (!x || x.list || lane(x) === q[0]) return; if (q[0] === "today") pull(x); else open({ s: "when", k: x.k }); };
-    col.appendChild(c); if (q[0] === "today" && filter == null) add(col, people()); G.appendChild(col);
+    col.appendChild(c); if (q[0] === "today") add(col, withHer(), filter == null ? people() : null); G.appendChild(col);
   });
   m.appendChild(G);
 }
 function pull(x) { change("Pulled to today. Still " + (x.due ? "due " + say(x.due) : "no due date"), function () { x.pin = true; }, { a: "today", k: x.k, on: true }); }
+
+// ---- a task handed over: a page of its own, with what it plans, does, asks and brings back
+var job = null, J = {};
+function goJob(k) { sheet = null; tab = "board"; job = k; draw(); up(); }
+function mine() { return S.tasks.filter(function (x) { return x.job && (filter == null || x.p === filter); }).sort(function (a, b) { return (b.job.you ? 1 : 0) - (a.job.you ? 1 : 0) || byDue(a, b); }); }
+function handOver(x) { sheet = null; change("", function () { x.job = { id: 0, st: "planning", line: "Working out a plan", you: false, of: 0, at: 0, v: 0 }; tab = "board"; job = x.k; }, { a: "job_new", k: x.k }); up(); }
+function withHer() {
+  var L = mine(); if (!L.length) return null; var c = add(el("section", "card with"), lh("With " + S.name, L.length));
+  return add(c, L.reduce(function (u, x) { var j = x.job, b = add(btn("pr", "", function () { goJob(x.k); }, "j" + x.k), el("b", "", x.title), el("time", x.due && away(x.due) <= 0 ? "up" : "", x.due ? short(x) : ""), el("p", j.you ? "hot" : "", j.line)); if (j.st === "working" && j.of) b.appendChild(add(el("span", "bar"), barTo(j.at / j.of))); return add(u, b); }, el("div")));
+}
+function barTo(f) { var i = el("i"); i.style.width = Math.max(4, Math.round(f * 100)) + "%"; return i; }
+/** The whole of one, asked for again whenever the list says it has changed. What is typed is kept here meanwhile. */
+function jobOf(x) {
+  var c = J[x.k] = J[x.k] || { v: -1, text: "" };
+  if (x.job.id && c.v !== x.job.v && !c.busy) {
+    c.busy = true; var v = x.job.v; fetch("/job?k=" + encodeURIComponent(x.k), { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (d) { c.busy = false; c.v = v; if (!d.error) c.d = d; if (job === x.k) { if (typing()) stale = true; else draw(); } }).catch(function () { c.busy = false; });
+  }
+  return c;
+}
+function block(t) { var c = el("section", "card jb"); if (t) c.appendChild(el("span", "cap", t)); return c; }
+function tag2(t) { return add(el("div", "tag"), el("i"), el("span", "", t)); }
+function stepsList(d, going) {
+  var at = -1; d.steps.forEach(function (s, i) { if (!s.d && at < 0) at = i; });
+  return d.steps.reduce(function (u, s, i) { var now = going && i === at, m = el("i"); if (s.d) m.appendChild(icon("check")); else if (!going) m.textContent = i + 1; return add(u, add(el("li", s.d ? "d" : now ? "n" : going ? "t" : ""), m, el("span", "", s.t))); }, el("ol", "steps"));
+}
+function jobPage(m, x) {
+  var c = jobOf(x), d = c.d, st = x.job.st, ft = $("act"), foot = el("div"), go = function (words, a, fn) { a.id = x.job.id; change(words, fn, a); };
+  ft.textContent = ""; ft.appendChild(foot); if (x.title.length > 30) m.appendChild(el("p", "lead", x.title));
+  var field = function (label, ph, key) { var t = grow(el("textarea", "f")); t.rows = 1; t.value = c[key || "text"] || ""; t.placeholder = ph; t.setAttribute("aria-label", label); t.setAttribute("data-k", "jobtext"); t.oninput = function () { c[key || "text"] = t.value; if (c.face) c.face(); }; return t; };
+  var send = function (fn) { var v = (c.text || "").trim(); if (!v) { var t = document.querySelector("[data-k=jobtext]"); if (t) t.focus(); return; } if (document.activeElement) document.activeElement.blur(); c.text = ""; c.open = null; fn(v); };
+  var tell3 = function (words, st2) { return function () { send(function (v) { go(words, { a: "job_say", text: v }, st2 ? function () { x.job.st = st2; x.job.line = "Working on it"; } : null); }); }; };
+  var talk = function (label, ph, words, st2) { var b = block(label), s = btn("btn p", "Send", tell3(words, st2)); c.face = function () { s.hidden = !(c.text || "").trim(); }; c.face(); return add(b, add(el("div", "with2"), field(label, ph), s)); };
+  var stop = function () { goAway(); go("Stopped. The task is still on your board", { a: "job_stop" }, function () { x.job = null; }); }, two2 = function (a, b) { return add(el("div", "pair"), a, b); };
+  if (!d || st === "planning") {
+    m.appendChild(add(block(), add(el("div", "tag"), el("i", "beat"), el("span", "", "Working out a plan")), el("p", "", "It looks at the task, and at what it can find about it, and says here what it would do. A minute or two. You can leave this page.")));
+    if (x.job.id) foot.appendChild(btn("btn", "Never mind", stop)); return;
+  }
+  if (st === "planned") {
+    m.appendChild(add(block("What I’d do"), stepsList(d, false))); m.appendChild(add(block("You’d get"), el("p", "", d.gives)));
+    if (d.ask) m.appendChild(askBox(d.ask, c, "It would help to know", x));
+    if (d.said.length) m.appendChild(add(block("You said"), el("p", "", d.said[d.said.length - 1])));
+    m.appendChild(talk("Change the plan, or add something", "Say what should be different", "Changing the plan", "planning"));
+    add(foot, two2(btn("btn", "Not now", stop), btn("btn p", "Start", function () { var a = { a: "job_start", text: (c.text || "").trim(), pick: c.pick || "" }; c.pick = ""; c.text = ""; go("Started", a, function () { x.job.st = "working"; x.job.line = "Working on it"; x.job.you = false; }); }))); return;
+  }
+  var doneSteps = function (going) { return add(block(), stepsList(d, going), going && d.doing ? el("p", "cap", d.doing) : null); };
+  var found = function () { return d.found.length ? add(block("Found so far"), d.found.slice(-8).reduce(function (u, f) { return add(u, el("li", "", f)); }, el("ul", "fnd"))) : null; };
+  if (st === "asking" && d.ask) {
+    var a = askBox(d.ask, c, "Needs you", x, function (v) { go("Thanks, carrying on", { a: "job_say", text: v }, function () { x.job.st = "working"; x.job.you = false; x.job.line = "Working on it"; }); }); a.classList.add("ask2");
+    add(m, a, talk("Or say it your way", "Your answer", "Thanks, carrying on", "working"), doneSteps(true), found(), errands(d));
+    foot.appendChild(two2(btn("btn", "Stop", stop), btn("btn", "Decide for me", function () { go("Leaving it to " + S.name, { a: "job_say", text: "Decide this for me, with your best judgement, and say what you chose." }, function () { x.job.st = "working"; x.job.you = false; }); }))); return;
+  }
+  if (st === "working" || st === "paused" || st === "failed") {
+    if (st !== "working") m.appendChild(add(block(), tag2(st === "paused" ? "Paused" : "Stopped before the end"), d.doing ? el("p", "", d.doing) : null));
+    add(m, doneSteps(st === "working"), found(), talk("Tell " + S.name + " something", "Anything to take into account", "Passed on"), errands(d));
+    foot.appendChild(two2(btn("btn", "Stop", stop), st === "working" ? btn("btn", "Pause", function () { go("Paused", { a: "job_pause" }, function () { x.job.st = "paused"; x.job.line = "Paused"; }); }) : btn("btn p", st === "failed" ? "Try again" : "Carry on", function () { go("Under way again", { a: "job_start" }, function () { x.job.st = "working"; }); }))); return;
+  }
+  var r = d.result; if (!r) return;
+  m.appendChild(add(block(), tag2("Ready"), el("p", "", r.say)));
+  if (r.options.length) m.appendChild(r.options.reduce(function (b, o, i) { var on = r.picked === i; return add(b, add(el("div", "opt"), el("b", "", o.t), el("span", "", o.p), o.d ? el("small", "", o.d) : null, on ? el("em", "", "You chose this") : btn("btn" + (i === 0 && r.picked == null ? " p" : ""), o.b, function () { go(o.does ? S.name + " takes it from here, in the chat" : "Noted", { a: "job_pick", n: i }, function () { r.picked = i; }); }))); }, block()));
+  if (r.draft) {
+    var w = c.words != null ? c.words : r.draft.words, t2 = grow(el("textarea", "f write")); t2.value = w; t2.disabled = Boolean(r.draft.sent); t2.setAttribute("aria-label", "The message"); t2.oninput = function () { c.words = t2.value; };
+    m.appendChild(add(block("To " + r.draft.to + ", by " + r.draft.by + (r.draft.subject ? ": " + r.draft.subject : "")), t2, r.draft.sent ? el("small", "cap", "Handed on. Your okay for it is in the chat.") : btn("btn p go", "Send it", function () { var v = t2.value.trim(); if (!v) return; go("Your okay for it is on its way to the chat", { a: "job_send", text: v }, function () { r.draft.sent = true; r.draft.words = v; }); })));
+  }
+  if (r.page) m.appendChild(pageBox(r, c, go));
+  if (r.left.length) m.appendChild(add(block("Left for you"), r.left.reduce(function (u, f) { return add(u, el("li", "", f)); }, el("ul", "fnd"))));
+  m.appendChild(talk(r.page || r.draft ? "Change something" : "Ask for something different", "Say what should be different", "Working on it again", "working"));
+  add(m, errands(d)); foot.appendChild(two2(btn("btn", "Take it back", stop), btn("btn" + ((r.options.length && r.picked == null) || (r.draft && !r.draft.sent) ? "" : " p"), "Task done", function () { goAway(); finish(x); })));
+}
+function goAway() { job = null; up(); }
+function askBox(ask, c, title, x, fn) {
+  var b = block(fn ? null : title); if (fn) b.appendChild(tag2(title)); b.appendChild(el("p", "q", ask.q));
+  if (ask.choices.length) b.appendChild(ask.choices.reduce(function (g, v) { var o = btn("btn" + (!fn && c.pick === v ? " sel" : ""), v, function () { if (fn) return fn(v); c.pick = c.pick === v ? "" : v; draw(); }, "c" + v); if (!fn) o.setAttribute("aria-pressed", c.pick === v); return add(g, o); }, el("div", "chs" + (fn ? "" : " side")))); return b;
+}
+function pageBox(r, c, go) {
+  var b = block();
+  if (c.edit != null) { var t = grow(el("textarea", "f")); t.value = c.edit; t.setAttribute("aria-label", "The page"); t.oninput = function () { c.edit = t.value; }; return add(b, t, add(el("div", "row"), btn("btn p", "Save", function () { var v = c.edit; c.edit = null; go("Saved", { a: "job_page", text: v }); }), btn("btn", "Cancel", function () { c.edit = null; draw(); }))); }
+  add(b, rich(el("div", "rich"), r.page, ""));
+  if (c.share != null) { var i = el("input", "f"); i.type = "text"; i.placeholder = "Who with?"; i.value = c.share; i.setAttribute("aria-label", "Who to share it with"); i.oninput = function () { c.share = i.value; }; return add(b, add(el("div", "with2"), i, btn("btn p", "Share", function () { var v = c.share.trim(); if (!v) return i.focus(); c.share = null; i.blur(); go("Your okay for it is on its way to the chat", { a: "job_share", text: v }); }))); }
+  return add(b, add(el("div", "row"), btn("btn", "Edit it", function () { c.edit = r.raw; draw(); }), btn("btn", "Share it", function () { c.share = ""; draw(); })));
+}
+/** What was asked on the web, word for word, and what came back. */
+function errands(d) { return d.out.length ? d.out.reduce(function (b, e) { return add(b, add(el("details"), el("summary", "", e.t), el("p", "cap", "Asked: " + e.brief), rich(el("div", "rich"), e.b, ""))); }, block("Looked up on the web")) : null; }
 
 // ---- projects
 function projects(m) {
@@ -601,6 +699,7 @@ function taskSheet(c, x, ft) {
   var v = el("span", "v", x.due ? (away(x.due) < 0 ? some(-away(x.due), "day") + " late" : say(x.due).replace(/^./, function (q) { return q.toUpperCase(); })) : x.fyi ? "Not needed" : "Set a date"); if (x.due && Math.abs(away(x.due)) < 7) v.appendChild(el("small", "", md(x.due))); if (x.why) v.appendChild(el("small", "", "A guess. " + x.why));
   c.appendChild(add(el("div", "facts"), add(btn("", "", function () { open({ s: "when", k: x.k }); }, "due"), el("span", "k", "Due"), v), kv("Reminder", remSel(x), x.rt), kv("Project", sel(S.projects.map(function (p) { return [p.id, p.name]; }).concat([[0, "No project"]]), x.p, "Project", function (y) { change("Moved to " + pname(+y), function () { x.p = +y; }, { a: "project", k: x.k, p: +y }); }))));
   if (x.r) c.appendChild(add(el("div", "note"), el("span", "", x.r.inv ? "Not answered yet: " + x.r.inv.title : x.r.who + (x.r.draft && x.r.draft.st === "ready" ? ": a draft is ready" : " is waiting for your reply")), btn("btn p", x.r.inv ? "Answer" : x.r.draft && x.r.draft.st === "ready" ? "Read it" : "Reply", function () { open({ s: "reply", k: x.r.k, from: x.k }); })));
+  c.appendChild(x.job ? add(el("div", "note"), el("span", "", "With " + S.name + ": " + x.job.line), btn("btn p", "Open", function () { goJob(x.k); })) : add(el("div", "note"), el("span", "", x.can ? S.name + " can do most of this" : "See what " + S.name + " could do here"), btn("btn" + (x.can ? " p" : ""), "Get a plan", function () { handOver(x); })));
   if (x.wrote) c.appendChild(add(el("div", "note"), el("span", "", "You wrote back on " + x.wrote + ". Is this done?"), btn("btn p", "Yes", function () { finish(x); })));
   var hist = x.log.length ? add(el("section"), el("span", "cap", "What happened"), logList(x.log)) : null; if (hist && x.news) c.appendChild(hist);
   c.appendChild(stepsBox(x, "Steps"));
@@ -743,6 +842,7 @@ function addSheet(sh, c) {
 // ---- the header: where you are, the way back, and what this page is for. The same on every page.
 function topbar() {
   var b = $("bar"), back = function (words, fn) { var x = btn("bk", "", fn, "back"); x.setAttribute("aria-label", words); x.appendChild(icon("back")); b.classList.add("sub"); b.appendChild(x); }, mk = function (words, fn, key) { return btn("btn p", words, fn, key); }, t; b.textContent = ""; b.className = V.scrollTop > 4 ? "on" : "";
+  if (tab === "board" && job !== null) { var x2 = find(job); back("Back to the board", function () { job = null; draw(); up(); }); return add(b, el("h1", "", x2.title), btn("link q", "Task", function () { open({ s: "task", k: x2.k }); }, "taskof")); }
   if (tab === "projects" && proj !== null && P(proj)) { var p = P(proj); back("Back to all projects", function () { proj = null; draw(); up(); }); return add(b, el("h1", "", p.name), btn("link", "Edit", function () { open({ s: "proj", edit: p.id, name: p.name, goal: p.goal, target: p.target || "", people: p.people }); }, "edit")); }
   if (tab === "projects") return add(b, el("h1", "", "Projects"), mk("New project", function () { open({ s: "proj" }); }, "newp"));
   if (tab === "ava" && more) { back("Back to the chat", function () { setTab("ava"); }); return add(b, el("h1", "", "Behind the chat")); }
@@ -752,7 +852,8 @@ function topbar() {
 
 // ---- drawing
 function page() {
-  var m = $("root"), d = $("dock"), w = el("div"), n = S.asks.length + Math.max(S.cards.length, unread()), keepAt = tab === "ava" && !more && C.el && C.el.parentNode === m ? V.scrollTop : null; m.textContent = ""; $("wrap").className = "wrap" + (tab === "board" ? " wide" : ""); if (tab === "ava" && !more) { m.appendChild(chatView()); $("wrap").className = "wrap talk"; } else { (tab === "projects" ? projects : tab === "ava" ? ava : board)(m); } box(); topbar(); d.textContent = "";
+  if (job !== null && (tab !== "board" || !find(job) || !find(job).job)) job = null; var at = job !== null; $("act").hidden = !at; document.body.classList.toggle("injob", at);
+  var m = $("root"), d = $("dock"), w = el("div"), n = S.asks.length + Math.max(S.cards.length, unread()), keepAt = tab === "ava" && !more && C.el && C.el.parentNode === m ? V.scrollTop : null; m.textContent = ""; $("wrap").className = "wrap" + (tab === "board" && !at ? " wide" : ""); if (tab === "ava" && !more) { m.appendChild(chatView()); $("wrap").className = "wrap talk"; } else { if (at) jobPage(m, find(job)); else (tab === "projects" ? projects : tab === "ava" ? ava : board)(m); } box(); topbar(); d.textContent = "";
   [["board", "Board"], ["projects", "Projects"], ["ava", S.name]].forEach(function (q) { var b = add(btn("tab", "", function () { setTab(q[0]); }, "tab" + q[0]), el("span", "", q[1])); if (tab === q[0]) b.setAttribute("aria-current", "page"); if (q[0] === "ava" && n) { var u = el("u", "", n); u.setAttribute("aria-label", n + " need you"); b.appendChild(u); } w.appendChild(b); });
   d.appendChild(w); if (keepAt !== null) up(keepAt);
 }
@@ -775,7 +876,7 @@ function draw() {
   }
   document.body.classList.toggle("open", Boolean(sheet)); if (k) focusOn(k);
 }
-function setTab(t, m) { tab = t; more = Boolean(m); proj = null; filter = null; sheet = null; C.q = null; draw(); if (t === "ava" && !m) toEnd(); else up(); look(); }
+function setTab(t, m) { job = null; tab = t; more = Boolean(m); proj = null; filter = null; sheet = null; C.q = null; draw(); if (t === "ava" && !m) toEnd(); else up(); look(); }
 document.addEventListener("keydown", function (e) {
   var a = document.activeElement; if (e.key === "Escape" && sheet) shut();
   if (e.key === "n" && S && !sheet && !e.metaKey && !e.ctrlKey && !e.altKey && !/INPUT|TEXTAREA|SELECT/.test(a ? a.tagName : "")) { e.preventDefault(); open({ s: "add", text: "", p: (tab === "projects" && proj) || filter || 0 }); }

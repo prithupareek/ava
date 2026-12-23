@@ -398,6 +398,11 @@ for (const sql of [
   "CREATE TABLE IF NOT EXISTS push_devices (endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, at INTEGER NOT NULL)",
   // The chat as it was shown, so it can be shown somewhere other than Telegram (see chat.ts). Nothing the assistant reads.
   "CREATE TABLE IF NOT EXISTS chat_log (id INTEGER PRIMARY KEY AUTOINCREMENT, tg INTEGER NOT NULL, mine INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', marks TEXT, buttons TEXT, file_id TEXT, file_name TEXT, file_mime TEXT, seconds INTEGER, reply_to INTEGER, silent INTEGER NOT NULL DEFAULT 0, reaction TEXT NOT NULL DEFAULT '', via TEXT NOT NULL DEFAULT 'telegram', at INTEGER NOT NULL, edited INTEGER NOT NULL DEFAULT 0, rev INTEGER NOT NULL)",
+  // A task handed over: the whole record of the work on one to-do (see jobs.ts).
+  "CREATE TABLE IF NOT EXISTS jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INTEGER NOT NULL, status TEXT NOT NULL, doing TEXT NOT NULL DEFAULT '', steps TEXT, gives TEXT NOT NULL DEFAULT '', ask TEXT, found TEXT, thread TEXT, reports TEXT, result TEXT, tries INTEGER NOT NULL DEFAULT 0, retry_at INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, touched_at INTEGER NOT NULL)",
+  "CREATE INDEX IF NOT EXISTS jobs_item ON jobs (item_id)",
+  // Whether a to-do looks like one that could be handed over, judged once for its words.
+  "CREATE TABLE IF NOT EXISTS job_fit (item_id INTEGER PRIMARY KEY, print TEXT NOT NULL, fit INTEGER NOT NULL)",
   // An approval card's parts, so it can be laid out and not only printed (see chat.ts).
   "ALTER TABLE chat_log ADD COLUMN card TEXT",
   "CREATE INDEX IF NOT EXISTS chat_log_tg ON chat_log (tg)",

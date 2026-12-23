@@ -37,6 +37,7 @@ import { boardTools, setBoardAnswers, setBoardDrafts, setBoardSent } from "./boa
 import { scheduleTools } from "./tools/schedule";
 import { actionsInFlight, setDeferredHandler } from "./tools";
 import { skillTools, skillsBlock } from "./tools/skills";
+import { jobTools } from "./jobs";
 import { taskTools } from "./tools/tasks";
 import { Channel, OUTSIDE_TAGS, ToolDef, TurnContext, neutralize, riskOf, untrusted } from "./tools/types";
 
@@ -238,7 +239,7 @@ export function searchGuard(input: unknown, ctx: TurnContext): string | null {
 
 export async function mainTools(): Promise<ToolDef[]> {
   // Fixed order keeps the prompt cache prefix stable between requests.
-  return [...memoryTools, ...historyTools, ...skillTools, ...scheduleTools, ...watchTools, ...proactiveTools, ...taskTools, ...notesTools, ...todoTools, ...openTools, ...lifeTools, ...profileTools, ...documentTools, ...feedbackTools, ...callTools, ...infoTools, ...briefTools, ...macTools, ...mailTools, ...reachTools, ...whatsappTools, ...appleCalendarTools, ...replyTools, ...inviteTools, ...draftTools, ...boardTools, ...meetingTools, ...draftingTools, ...pdfTools, ...googleTools, ...(await connectorTools())];
+  return [...memoryTools, ...historyTools, ...skillTools, ...scheduleTools, ...watchTools, ...proactiveTools, ...taskTools, ...jobTools, ...notesTools, ...todoTools, ...openTools, ...lifeTools, ...profileTools, ...documentTools, ...feedbackTools, ...callTools, ...infoTools, ...briefTools, ...macTools, ...mailTools, ...reachTools, ...whatsappTools, ...appleCalendarTools, ...replyTools, ...inviteTools, ...draftTools, ...boardTools, ...meetingTools, ...draftingTools, ...pdfTools, ...googleTools, ...(await connectorTools())];
 }
 
 // ---- history ---------------------------------------------------------------
@@ -558,7 +559,7 @@ setBoardDrafts((w, said) =>
 setBoardSent((what) => noteToHistory(what, true));
 
 /** Tools of the assistant's own that only look something up; a silent run that used nothing else leaves no record. */
-const ONLY_LOOKS = /^(search|sent_pages|open_items|todo_view|needs_reply|whatsapp_|catch_up|agenda$|texts_recent|texts_search|texts_photos|contacts_lookup|mail_search|mail_read|mail_accounts|mac_calendar_events|mac_calendar_list|meeting_notes|list_view|list_background|list_personal|project_view|person_find|get_|find_tool|weather|time_in|convert_|where_they_are|files_|photos_find|whatsapp_file_read|claude_code_memory|pdf_form_fields|GMAIL_(FETCH|LIST|GET)|GOOGLECALENDAR_(EVENTS_LIST|FIND|GET|LIST)|gmail_search|gmail_read|calendar_list)/;
+const ONLY_LOOKS = /^(search|sent_pages|open_items|todo_view|needs_reply|whatsapp_|catch_up|agenda$|texts_recent|texts_search|texts_photos|contacts_lookup|mail_search|mail_read|mail_accounts|mac_calendar_events|mac_calendar_list|meeting_notes|list_view|list_background|job_view|list_personal|project_view|person_find|get_|find_tool|weather|time_in|convert_|where_they_are|files_|photos_find|whatsapp_file_read|claude_code_memory|pdf_form_fields|GMAIL_(FETCH|LIST|GET)|GOOGLECALENDAR_(EVENTS_LIST|FIND|GET|LIST)|gmail_search|gmail_read|calendar_list)/;
 const toolChanges = (name: string) => !ONLY_LOOKS.test(name);
 
 /** Add a fact to the conversation record without a model call, in order with everything else. */

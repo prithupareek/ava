@@ -81,6 +81,21 @@ Weather, exchange rates and the time in another timezone are answered from publi
 services (the US National Weather Service, Open-Meteo, wttr.in, Frankfurter) with no key and
 no browser. Only the place name or currency codes are sent.
 
+### Handing over a task
+
+Open a task on the board and press **Get a plan**, or say "take the hall task" in the chat. It
+answers with a short plan, what you would get, and a question if one matters. Nothing starts
+until you press **Start**.
+
+Work then goes on by itself, under "With" its name on the board: you can look in, add
+something, pause or stop. It reads your mail, calendar, notes and files itself and sends
+helpers to look things up on the web. If only you can decide something it asks and waits, for
+days if need be, and a restart does not lose its place. It rings only when it needs you or has
+finished. What comes back is something to use: options with a button, a message to send, or a
+page to read, change and share. Buying, booking and sending still ask on a card.
+
+Tasks it thinks it could mostly do are marked. It never starts one by itself.
+
 ### On a call
 
 - It waits until you have plainly finished before doing anything, and gives you longer
@@ -308,7 +323,8 @@ page of what the assistant knows (memories, people, projects), refreshed daily. 
 claude.ai project, or paste its link into a chat.
 
 **The assistant can read what Claude Code has saved** to its memory files on this Mac, if you
-set `CLAUDE_MEMORY=on` in `.env`.
+set `CLAUDE_MEMORY=on` in `.env`. With `FILE_FOLDERS` naming the folder your Claude projects are in, it
+can read those as well, in the chat and when it works on a task you handed over.
 
 To bring over what claude.ai itself remembers, as a one-time copy: in claude.ai ask "Write
 out everything you remember about me, as a list of facts", and paste the answer to the bot

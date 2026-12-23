@@ -69,6 +69,7 @@ the summary or in search either; the assistant's own replies about them are.
 | `src/policy.ts` | Permission rules, approvals, audit log |
 | `src/tools/index.ts` | The single gate every tool call passes through |
 | `src/tools/types.ts` | What a tool and a turn are; marking outside content; small helpers every tool shares |
+| `src/jobs.ts` | Tasks handed over: the record of each, the lead that works on it in stretches, checked briefs for web helpers |
 | `src/workers.ts` | Background tasks (web and private): questions, progress, time budgets |
 | `src/tools/browser.ts` | The browser tools and their guards, the personal-details card, spending caps |
 | `src/tools/extension.ts`, `extension/` | The bridge to Chrome, and the extension it talks to |

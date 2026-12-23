@@ -1,6 +1,7 @@
 import { formatTime, today } from "../config";
 import { all, get, kv, run, setKv } from "../db";
 import { refreshPage } from "../documents";
+import { jobBrief } from "../jobs";
 import { Waiting, needsReply } from "../needs-reply";
 import { isReplyTodo } from "../tie";
 import { notify } from "../notify";
@@ -247,6 +248,7 @@ export async function openList(now = Date.now(), o: { replies?: boolean | { rows
   const alertWords = (a: Record<string, any>) => (a.kind === "digest" ? `a round-up every ${a.every_minutes >= 7 * 24 * 60 ? "week" : "day"}` : `checked every ${a.every_minutes} min until ${formatTime(a.until)}`);
   const asked = all("SELECT id, text, asked_at, outside FROM questions WHERE answered_at IS NULL ORDER BY id LIMIT 30");
   const cards = pendingCards();
+  const handed = all("SELECT j.item_id FROM jobs j JOIN list_items l ON l.id = j.item_id AND l.done = 0 WHERE j.status != 'stopped' ORDER BY j.id").map((r) => ({ item: Number(r.item_id), b: jobBrief(Number(r.item_id))! }));
   const running = all("SELECT id, title, created_at FROM workers WHERE status = 'running' ORDER BY id");
   const own = routines.length + alerts.length + jobs.length;
   const section = (title: string, lines: string[]) => void (lines.length && parts.push(`${title}\n${lines.join("\n")}`));
@@ -268,6 +270,7 @@ export async function openList(now = Date.now(), o: { replies?: boolean | { rows
         waits.map((w) => `- wait:${w.id} | ${one(w.who, 60)} by ${place(w)}${w.about ? ` | about: ${one(w.about, 120)}` : ""} | ${w.no_nudge ? "they said to keep waiting and NOT to nudge or ask about it again" : w.quiet ? "no reply yet to what was sent" : "they asked to be told when this person writes"}, ${ago(w.created_at, now)}`),
       );
       section("Questions you have put on their board, not answered yet (when they answer one in conversation, settle it by its key with what they said)", asked.map((q) => `- question:${q.id} | asked ${ago(q.asked_at, now)} | ${one(q.text, 200)}`));
+      section("Of the to-dos above, handed over to you to work on (job_view has the whole of one)", handed.map((h) => `- item:${h.item} is job ${h.b.id} | ${h.b.st}${h.b.you ? ", and it is their turn: a plan to start, a question, or a result to look at" : ""}`));
       section("Background tasks still running", running.map((w) => `- task:${w.id} | ${one(w.title, 80)} | started ${ago(w.created_at, now)}`));
       section("Your own jobs: what you carry out or keep checking by yourself. NOT theirs to do: never read these out as open", [
         ...jobs.map((t) => `- reminder:${t.id} | once, ${formatTime(t.next_run)}${t.paused ? " (paused)" : ""} | ${one(t.name)}`),

@@ -22,6 +22,7 @@ import { startLog } from "./log";
 import { incident } from "./feedback";
 import { startHealth } from "./health";
 import { startWatches } from "./watch";
+import { startJobs } from "./jobs";
 import { recoverWorkers } from "./workers";
 import { seedSkills } from "./tools/skills";
 import { startProactive } from "./proactive";
@@ -104,6 +105,8 @@ startScheduler(deliver);
 setTimeout(() => void recoverEvents().catch((e) => console.error("[inbox] could not pick up after the restart:", (e as Error).message)), 20_000);
 console.log("[scheduler] running");
 recoverWorkers();
+// Tasks handed over go on where they were (see jobs.ts).
+startJobs();
 startWatches();
 startHealth();
 seedSkills();

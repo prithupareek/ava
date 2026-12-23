@@ -11,7 +11,7 @@ export type Channel = "telegram" | "voice" | "cli" | "scheduler" | "system";
  */
 export type Risk = "safe" | "read" | "write" | "redline";
 
-type AgentKind = "main" | "web-worker" | "private-worker" | "call";
+type AgentKind = "main" | "web-worker" | "private-worker" | "job" | "call";
 
 export interface TurnContext {
   channel: Channel;
@@ -70,6 +70,8 @@ export interface ToolDef {
   own?: boolean | ((input: any) => boolean);
   /** A reason this particular call must be asked for whatever else is true (it would carry their personal details out), or undefined. */
   asks?: (input: any, ctx: TurnContext) => string | undefined;
+  /** Writes only to the record of the very run that calls it (a job's plan, findings and result). Allowed to a run that may otherwise only look things up, and not listed as something done. */
+  ownRecord?: boolean;
   /** Output is written by outsiders. Defaults to true for "read" tools. */
   untrustedOutput?: boolean;
   /** The connected service this tool talks to (connector tools only). */

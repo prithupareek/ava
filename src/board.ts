@@ -9,6 +9,7 @@ import { onChat } from "./chat";
 import { config, today } from "./config";
 import { all, get, run } from "./db";
 import { ANSWERS, inviteTools } from "./invites";
+import { couldTake, jobAction, jobBrief, jobView } from "./jobs";
 import { Waiting, judgeReplies, needsReply, withNeed } from "./needs-reply";
 import { notify } from "./notify";
 import { phoneStatus, serveInside } from "./phone";
@@ -97,7 +98,7 @@ export function refreshReplies(now = Date.now()): Promise<unknown> {
 
 /** What the assistant did in the last day without asking, each in a sentence written from the record. Its keeping of this very list is left out: that shows on the board itself. */
 function doneUnasked(now: number): Array<{ t: string; s: string }> {
-  return all("SELECT at, tool, input FROM audit WHERE at > ? AND outcome IN ('safe: ran', 'ran, no card needed') AND tool NOT IN ('hang_up', 'call_me', 'note_progress', 'log_feedback', 'send_document', 'get_skill', 'write_draft', 'board', 'ask_later', 'todo_save', 'todo_view', 'list_add', 'list_update', 'settle_item', 'update_task', 'remind_me') ORDER BY id DESC LIMIT 25", now - DAY).map((r) => {
+  return all("SELECT at, tool, input FROM audit WHERE at > ? AND outcome IN ('safe: ran', 'ran, no card needed') AND tool NOT IN ('hang_up', 'call_me', 'note_progress', 'log_feedback', 'send_document', 'get_skill', 'write_draft', 'board', 'ask_later', 'todo_save', 'todo_view', 'list_add', 'list_update', 'settle_item', 'update_task', 'remind_me', 'job_new', 'job_start', 'job_say', 'job_stop') ORDER BY id DESC LIMIT 25", now - DAY).map((r) => {
     let input: unknown = {};
     try {
       input = JSON.parse(String(r.input));
@@ -124,7 +125,7 @@ export async function boardState(now = Date.now(), who = replies(now)) {
   const tasks = list.mine.filter((t) => t.lane).map((t) => {
     if (t.key.startsWith("list:")) {
       const name = t.key.slice(5);
-      return { k: t.key, list: true, title: `${name[0].toUpperCase()}${name.slice(1)} list`, due: t.due ?? null, why: "", p: 0, pin: false, fyi: false, notes: "", log: [], news: 0, rem: null, remDay: "", remTime: "", rt: "", steps: all("SELECT id, text, done FROM list_items WHERE list = ? AND done < 2 ORDER BY done, id LIMIT 200", name).map((i) => ({ i: Number(i.id), t: String(i.text), d: Boolean(i.done) })) };
+      return { k: t.key, list: true, job: null, can: false, title: `${name[0].toUpperCase()}${name.slice(1)} list`, due: t.due ?? null, why: "", p: 0, pin: false, fyi: false, notes: "", log: [], news: 0, rem: null, remDay: "", remTime: "", rt: "", steps: all("SELECT id, text, done FROM list_items WHERE list = ? AND done < 2 ORDER BY done, id LIMIT 200", name).map((i) => ({ i: Number(i.id), t: String(i.text), d: Boolean(i.done) })) };
     }
     const i = rows.get(t.key)!;
     const id = Number(i.id);
@@ -132,7 +133,7 @@ export async function boardState(now = Date.now(), who = replies(now)) {
     const told = log.find((l) => l.source && l.entry !== "Added");
     const r = t.comes ?? undefined;
     return {
-      k: t.key, r: t.reply && here(t.reply) ? said(t.reply, true) : null, title: t.text, due: t.due ?? null, why: t.why ?? "", p: Number(t.project?.id ?? 0), pin: Boolean(i.pulled) && t.lane === "today", fyi: Boolean(i.fyi), notes: String(i.notes ?? ""),
+      k: t.key, job: jobBrief(id), can: couldTake(id, String(i.text)), r: t.reply && here(t.reply) ? said(t.reply, true) : null, title: t.text, due: t.due ?? null, why: t.why ?? "", p: Number(t.project?.id ?? 0), pin: Boolean(i.pulled) && t.lane === "today", fyi: Boolean(i.fyi), notes: String(i.notes ?? ""),
       steps: stepsOf(id).map((s) => ({ i: s.id, t: s.text, d: s.done })),
       log: [...(t.reply ? [{ d: shortDay(t.reply.at), e: `${line(t.reply.who, 60)} wrote: ${line(plain(t.reply.preview), 200)}`, s: `by ${t.reply.where}, waiting for your reply` }] : []), ...log.map((l) => ({ d: shortDay(Number(l.at)), e: line(l.entry, 300), s: line(l.source, 80) }))],
       wrote: ((l) => (l ? shortDay(Number(l.at)) : ""))(log.find((l) => String(l.entry).startsWith("You wrote back"))),
@@ -607,7 +608,7 @@ export async function handleBoard(req: http.IncomingMessage, res: http.ServerRes
     try {
       const chat = await chatAction(a);
       if (chat) return json(chat);
-      const done = applyBoardAction(a);
+      const done = /^job_/.test(String(a.a)) ? jobAction(a) : applyBoardAction(a);
       audit({ label: "board" }, "board_action", { action: String(a.a ?? "").slice(0, 20), key: String(a.k ?? a.id ?? "").slice(0, 80) }, "applied, from the owner's board");
       changed();
       return json({ ...done, state: await boardState() });
@@ -636,6 +637,8 @@ export async function handleBoard(req: http.IncomingMessage, res: http.ServerRes
       return json({ error: e instanceof Refused || e instanceof ToolError ? e.message : "That conversation could not be read just now." });
     }
   }
+  // A task handed over, whole: its plan, what was found, what it asks, what came of it.
+  if (url.pathname === "/job") return json(jobView(Number(/^item:(\d+)$/.exec(String(url.searchParams.get("k") ?? ""))?.[1] ?? 0)) ?? { error: "That work is no longer there." });
   if (url.pathname === "/picture") {
     const jpeg = await pictureFor(String(url.searchParams.get("k") ?? "").slice(0, 230), String(url.searchParams.get("i") ?? "").slice(0, 200)).catch((e) => void console.warn(`[board] could not show a picture: ${(e as Error).message.slice(0, 120)}`));
     if (!jpeg) return deny(404, "Not found.");
