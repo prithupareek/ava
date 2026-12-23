@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { Bot, Context, InputFile, InlineKeyboard } from "grammy";
 import { fixNames } from "./names";
 import { loadSpeech, speechInstalled, transcribe } from "./speech";
+import { fileBytes, keepChat } from "./chat";
 import { newConversation, noteToHistory, runTurn } from "./agent";
 import { config, formatTime } from "./config";
 import { connectorReport, expectNewService } from "./connectors";
@@ -696,9 +697,9 @@ export function buildTelegram(bot: Bot, owner = config.telegramOwnerId) {
       void ctx.replyWithChatAction("typing").catch(() => {});
       try {
         const file = await ctx.getFile();
-        const res = await fetch(`https://api.telegram.org/file/bot${config.telegramToken}/${file.file_path}`);
-        if (!res.ok) throw new Error("could not download it");
-        const said = fixNames((await heard(Buffer.from(await res.arrayBuffer()))).trim());
+        const sound = await fileBytes(file.file_path);
+        if (!sound) throw new Error("could not download it");
+        const said = fixNames((await heard(sound)).trim());
         if (said.replace(/[^\p{L}\p{N}]/gu, "").length < 2) return void (await ctx.reply("I couldn't make out any words in that."));
         console.log(`[telegram] voice note, ${seconds} s`);
         // Someone else's voice note, passed on, is outside content like any forwarded message.
@@ -721,9 +722,9 @@ export function buildTelegram(bot: Bot, owner = config.telegramOwnerId) {
 
   bot.on("message:photo", async (ctx) => {
     const file = await ctx.getFile(); // largest size
-    const res = await fetch(`https://api.telegram.org/file/bot${config.telegramToken}/${file.file_path}`);
-    if (!res.ok) return void (await ctx.reply("I couldn't download that photo."));
-    const data = Buffer.from(await res.arrayBuffer()).toString("base64");
+    const picture = await fileBytes(file.file_path);
+    if (!picture) return void (await ctx.reply("I couldn't download that photo."));
+    const data = picture.toString("base64");
     handle(ctx, [
       { type: "image", source: { type: "base64", media_type: "image/jpeg", data } },
       { type: "text", text: captionOf(ctx.message, "(photo sent with no caption)") },
@@ -740,9 +741,8 @@ export function buildTelegram(bot: Bot, owner = config.telegramOwnerId) {
     if (!isPdf && !isText) return void (await ctx.reply("I can read PDFs and plain text files. Other file types aren't supported yet."));
     if ((doc.file_size ?? 0) > (isPdf ? 20_000_000 : 500_000)) return void (await ctx.reply("That file is too large for me to read here."));
     const file = await ctx.getFile();
-    const res = await fetch(`https://api.telegram.org/file/bot${config.telegramToken}/${file.file_path}`);
-    if (!res.ok) return void (await ctx.reply("I couldn't download that file."));
-    const bytes = Buffer.from(await res.arrayBuffer());
+    const bytes = await fileBytes(file.file_path);
+    if (!bytes) return void (await ctx.reply("I couldn't download that file."));
     const caption = captionOf(ctx.message, "(file sent with no message)");
     const keptCaption = forwarded(ctx.message) ? "(a forwarded file; its caption is not kept between turns)" : caption;
     const name = (doc.file_name ?? "file").replace(/[<>"]/g, "");
@@ -825,6 +825,8 @@ export function buildTelegram(bot: Bot, owner = config.telegramOwnerId) {
 
 export function startTelegram() {
   const bot = new Bot(config.telegramToken!);
+  // Written down as it passes, so the same chat can be shown in the owner's own app as well.
+  if (config.telegramOwnerId) keepChat(bot, config.telegramOwnerId);
   const telegram = buildTelegram(bot);
   // Telegram sends reactions only when asked for by name, and naming one kind means naming all
   // of them: these are the kinds of update the bot acts on.

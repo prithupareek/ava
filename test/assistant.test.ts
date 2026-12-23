@@ -8657,3 +8657,93 @@ test("calls: a line that cuts off at ten minutes says so a minute before, a call
   await live.close();
   await idle();
 });
+
+test("the chat in a second place: what passes through the bot is kept as it passes, and what the owner does elsewhere runs the same code", async () => {
+  const { Bot } = await import("grammy");
+  const tg = await import("../src/telegram");
+  const chat = await import("../src/chat");
+  const owner = 4242;
+  let n = 7000;
+  let down = false;
+  const made: Array<{ method: string; payload: any }> = [];
+  const bot = new Bot("1234:test", { botInfo: { id: 1, is_bot: true, first_name: "Ava", username: "ava_test_bot" } as any });
+  bot.api.config.use((async (_prev: unknown, method: string, payload: any) => {
+    made.push({ method, payload });
+    if (down) throw new Error("no internet");
+    const m = { message_id: ++n, date: 0, chat: { id: owner, type: "private" }, ...(method === "sendDocument" ? { document: { file_id: "tgdoc", file_name: "form.pdf", mime_type: "application/pdf" } } : {}) };
+    return { ok: true, result: /^send(Message|Photo|Document)$/.test(method) ? m : true };
+  }) as any);
+  const closers = new Set(policy.approvalClosers);
+  const watchers = new Set(policy.approvalWatchers);
+  chat.keepChat(bot, owner);
+  const front = tg.buildTelegram(bot, owner);
+  policy.setUndoer(undefined);
+  const heard: string[] = [];
+  const off = chat.onChat((e) => heard.push(e.type));
+  const last = () => chat.chatRows().at(-1)!;
+  try {
+    run("DELETE FROM chat_log");
+    // What the assistant says, and a later change to it: one row, which goes up in number when it changes.
+    await front.send("Your table is booked.", { silent: true });
+    const said = last();
+    assert.deepEqual([said.mine, said.kind, said.text, said.silent, said.via], [false, "text", "Your table is booked.", true, "telegram"]);
+    await front.sendReminder("Water the ferns", 999999);
+    assert.deepEqual(last().buttons.flat().map((b) => b.text), ["Done", "In an hour", "Tomorrow"]);
+    await bot.api.editMessageText(owner, said.tg, "Your table is booked for 7.");
+    assert.deepEqual(chat.chatRows({ since: last().rev }).map((r) => [r.id, r.text, r.edited]), [[said.id, "Your table is booked for 7.", true]]);
+    await front.sendFile(Buffer.from("x"), "form.pdf", "Filled in");
+    assert.deepEqual([last().kind, last().file!.name, last().text], ["file", "form.pdf", "Filled in"]);
+
+    // What they write in Telegram is on the record as theirs; what a stranger writes is not.
+    const from = (id: number) => ({ chat: { id, type: "private", first_name: "x" }, from: { id, is_bot: false, first_name: "x" }, date: 0 });
+    await bot.handleUpdate({ update_id: 1, message: { message_id: 41, ...from(owner), text: "/skills", entities: [{ type: "bot_command", offset: 0, length: 7 }] } } as any);
+    await bot.handleUpdate({ update_id: 2, message: { message_id: 42, ...from(5), text: "let me in" } } as any);
+    assert.deepEqual(chat.chatRows().filter((r) => r.mine).map((r) => [r.text, r.via]), [["/skills", "telegram"]]);
+
+    // Written elsewhere: once on the record, repeated in Telegram as theirs, and the command runs as it does there.
+    let before = made.length;
+    await chat.ownerSays({ kind: "text", text: "/forget nothing" });
+    const calls = made.slice(before).filter((c) => c.method === "sendMessage").map((c) => c.payload.text);
+    assert.deepEqual(calls, ["You, in the app: /forget nothing", "Usage: /forget id (see /memory for ids)"]);
+    assert.deepEqual(chat.chatRows().slice(-2).map((r) => [r.mine, r.via, r.text]), [[true, "web", "/forget nothing"], [false, "telegram", "Usage: /forget id (see /memory for ids)"]]);
+
+    // An ordinary message, with a picture: the assistant sees the picture, and answers in both places.
+    scripts.main = [text("A fine fern.")];
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+    const photo = await chat.ownerSays({ kind: "photo", bytes: jpeg, caption: "what is this?" });
+    await until(() => last().text === "A fine fern.", "the answer");
+    assert.ok(JSON.stringify(requests.at(-1)).includes(jpeg.toString("base64")), "the picture itself reached the model");
+    assert.deepEqual([...(await chat.chatFile(photo))!.bytes], [...jpeg]);
+    assert.ok(heard.includes("typing"));
+    await assert.rejects(chat.ownerSays({ kind: "photo", bytes: Buffer.from("<svg onload=alert(1)>") }), /not in a form/);
+
+    // An approval card is answered by the button that is on it, and by nothing else.
+    const asked = policy.requestApproval({ title: "Test card", headline: "Text Sam the address.", body: "", why: "", redline: true, ctx: mkctx() });
+    await until(() => /Text Sam the address/.test(last().text), "the card");
+    const card = last();
+    await assert.rejects(chat.ownerTaps(card.id, "ap:someother:approve"), /no longer there/);
+    await assert.rejects(chat.ownerTaps(photo, card.buttons[0][0].data!), /no longer there/);
+    assert.match(await chat.ownerTaps(card.id, card.buttons[0][0].data!), /Approved/);
+    assert.equal(await asked, "approve");
+    await until(() => chat.chatRows().find((r) => r.id === card.id)!.buttons.length === 0, "the buttons to go");
+    await assert.rejects(chat.ownerTaps(card.id, card.buttons[0][0].data!), /no longer there/);
+
+    // A thumbs-down is a miss, as it is in Telegram.
+    await chat.ownerReacts(chat.chatRows().find((r) => r.text === "A fine fern.")!.id, "👎");
+    assert.equal(last().text, "Noted, logged that as a miss.");
+    await chat.ownerSays({ kind: "location", latitude: 45.5, longitude: -122.6 });
+    assert.match(last().text, /I know where you are/);
+
+    // Telegram cannot be reached: what they said is still on the record and still handled.
+    down = true;
+    before = chat.chatRows().length;
+    await chat.ownerSays({ kind: "text", text: "/forget nothing" }).catch(() => {});
+    assert.deepEqual(chat.chatRows().slice(before).map((r) => [r.mine, r.text]), [[true, "/forget nothing"]]);
+  } finally {
+    off();
+    run("DELETE FROM chat_log");
+    policy.setApprover(scriptedOwner);
+    for (const fn of policy.approvalClosers) if (!closers.has(fn)) policy.approvalClosers.delete(fn);
+    for (const fn of policy.approvalWatchers) if (!watchers.has(fn)) policy.approvalWatchers.delete(fn);
+  }
+});

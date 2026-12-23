@@ -70,6 +70,9 @@ person's records. Conversations were tested through a stand-in for WhatsApp only
 
 ### Added
 
+- **The chat is kept on the Mac as it passes through Telegram**, for 180 days, readable only by
+  the owner's account, so that it can be shown and used in the owner's own web app next. What
+  is done there will run the same code as a message in Telegram. Nothing uses it yet.
 - **Calendar invitations.** Those not answered are on the list with who is waiting, and are
   answered yes, no or maybe on the invitation itself: on the board, or by saying so
   (`invite_answer`, which asks first). The answer is read back from the calendar before it is
