@@ -1,6 +1,7 @@
 import { detailsIn } from "../profile";
 import { formatTime } from "../config";
 import { answerWorker, cancelWorker, getWorker, listWorkers, setWorkerDelivery, startWorker, updateWorker, workerProgress, workerQuestion } from "../workers";
+import { SEPARATE, notTwice } from "../handed";
 import { listLogins, siteOf } from "../logins";
 import { startedAfterOutsideContent } from "./browser";
 import { callOwner } from "./calls";
@@ -88,6 +89,7 @@ export const taskTools: ToolDef[] = [
     description:
       "Start a task that runs in the background while you keep talking with the user. kind 'web' gets a real web browser plus search, for research, comparing options, checking prices or availability, and filling in forms on websites; it has no access to the user's accounts or your memory. kind 'private' works through the user's email, calendar, notes and connected services for long jobs; it cannot browse. The task sees only the brief, works on its own for several minutes, and keeps going until it has a real answer. Returns at once; the result arrives later in a <background_task_result> message.",
     risk: "safe",
+    pin: (i) => (notTwice(`${i?.title ?? ""}\n${i?.brief ?? ""}`, i?.separate), i),
     asks: (i) => (i?.kind === "web" ? carriesTheirDetails(`${i?.title ?? ""} ${i?.brief ?? ""}`) : undefined),
     describe: (i) => ({ text: `Start a ${i.kind === "web" ? "web task" : "task in your own mail and calendar"}: ${i.title}${i.follow_up_to ? ` (continuing task ${i.follow_up_to})` : ""}${i.deliver === "call" ? "\nI'll phone you with the result." : ""}`, details: `What it will be told:\n${i.brief}` }),
     input_schema: {
@@ -100,6 +102,7 @@ export const taskTools: ToolDef[] = [
         deliver: { type: "string", enum: ["text", "call"], description: "How the user hears the result. 'call' phones them; use only when they asked to be called. Default text." },
         thorough: { type: "boolean", description: "A research job: finding people to contact, scanning a field, a comparison that matters. It covers the ground properly, uses its time and writes an organised report. Leave false for quick look-ups and bookings." },
         minutes: { type: "integer", description: "How long it may take, when they said (\"spend half an hour on it\" is 30). 3 to 90. Default 30." },
+        ...SEPARATE,
       },
       required: ["kind", "title", "brief"],
     },

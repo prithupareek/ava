@@ -95,8 +95,10 @@ until you press **Start**.
 Work then goes on by itself, under "With" its name on the board: you can look in, add
 something, pause or stop. It reads your mail, calendar, notes and files itself and sends
 helpers to look things up on the web. If only you can decide something it asks and waits, for
-days if need be, and a restart does not lose its place. It rings only when it needs you or has
-finished. What comes back is something to use: options with a button, a message to send, or a
+days if need be, and a restart does not lose its place. Work that belongs to a later day waits
+for that day and looks again then, or sooner if the person you were waiting on answers. It rings
+only when it needs you or has finished. A task has one piece of work on it: what you say about
+it in the chat goes there. What comes back is something to use: options with a button, a message to send, or a
 page to read, change and share. Buying, booking and sending still ask on a card.
 
 Tasks it thinks it could mostly do are marked. It never starts one by itself.

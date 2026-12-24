@@ -59,7 +59,7 @@ const plan = { tool: "propose_plan", input: { steps: ["Read the notes", "Compare
 beforeEach(() => {
   for (const k of Object.keys(scripts)) scripts[k] = [];
   asked.length = told.length = 0;
-  for (const t of ["jobs", "job_fit", "list_items", "people", "messages"]) run(`DELETE FROM ${t}`);
+  for (const t of ["owed", "jobs", "job_fit", "list_items", "people", "messages"]) run(`DELETE FROM ${t}`);
 });
 
 test("a task handed over: a plan first, then work, a question that waits, and a result", async () => {
@@ -114,7 +114,8 @@ test("a task handed over: a plan first, then work, a question that waits, and a 
   jobs.sayToJob(id, "The 9th");
   await until(() => st(id) === "ready" && !jobs.jobsUnderWay(), "the result");
   assert.match(last("lead").words, /Larch Room seats forty[\s\S]*about \\"The Larch Room is free[\s\S]*Which\?\\"\): The 9th/);
-  assert.match(told.at(-1)!, /is ready\. Take the Larch Room\./);
+  assert.match(told.at(-1)!, /is ready\. Take the Larch Room\.\nThe choices are on your board\.$/);
+  assert.deepEqual(jobs.jobById(id)!.steps.map((x) => x.d), [true, false], "a step nobody did is not ticked");
   const done = jobs.jobView(item)!.result!;
   assert.deepEqual(done.options.map((o) => [o.t, o.b, o.does]), [["Larch Room", "Book this one", true], ["None", "Pick this", false]]);
   assert.match(JSON.stringify(done.page), /\["h",\["Halls"\]\]/);
@@ -210,6 +211,64 @@ test("a question's own words never count as the owner's: a name in it does not o
   scripts.check = [{ say: "SEND" }, { say: "Sure, I think" }];
   assert.equal(await jobs.briefProblem("Talks given by Morgan Ellery", "Find talks by Morgan Ellery"), undefined);
   assert.match((await jobs.briefProblem("Talks on soil", "Find talks"))!, /held it back/);
+});
+
+test("work that belongs to a later day waits for it, looks again, and goes on sooner when the answer comes; nothing else is set to work on it", async () => {
+  const { today, config } = await import("../src/config");
+  const { dayPlus, momentOn } = await import("../src/todo");
+  const { taskTools } = await import("../src/tools/tasks");
+  const { scheduleTools } = await import("../src/tools/schedule");
+  const { wrongWeekday } = await import("../src/text");
+  const waiting = await import("../src/waiting-on");
+  const item = createTodo("Check that the boiler invoice was paid");
+  const id = Number(run("INSERT INTO jobs (item_id, status, steps, gives, created_at, touched_at) VALUES (?, 'planned', ?, 'A follow-up', 0, 0)", item, JSON.stringify([{ t: "Wait for the office", d: false }, { t: "Check the thread", d: false }])).lastInsertRowid);
+  const day = dayPlus(today(), 12);
+  scripts.lead = [
+    { tool: "note", input: { step_done: 1 } },
+    { tool: "wait_until", input: { day: today(), why: "x" } },
+    { tool: "wait_until", input: { day, why: "Their office is closed. I will look for an answer that morning." } },
+    DONE,
+  ];
+  jobs.startJob(id);
+  await until(() => st(id) === "waiting" && !jobs.jobsUnderWay(), "it to wait");
+  assert.match(last("lead").results[1], /must be a day after today/);
+  assert.equal(jobs.jobById(id)!.retryAt, momentOn(day, "09:00"));
+  assert.match(told.at(-1)!, /boiler invoice was paid" is waiting until \w{3}, \w{3} \d+\. Their office is closed/);
+  assert.match(jobs.jobBrief(item)!.line, /^Waiting until /);
+  assert.deepEqual(jobs.jobById(id)!.steps.map((x) => x.d), [false, false]);
+  // Not before the day; a restart changes nothing.
+  jobs.jobsTick(momentOn(day, "08:59"));
+  assert.equal(st(id), "waiting");
+
+  // The main assistant cannot set up a second version, by the to-do's number or by its words, and is told where to go.
+  const main = (tools: any, name: string, input: any) => runTool(tools, name, input, { channel: "telegram", turn: 1, agent: "main", label: "test", tainted: false, unattended: false } as any);
+  const at = new Date(Date.now() + 9 * 24 * 3600_000).toISOString();
+  for (const [tools, name, input] of [
+    [scheduleTools, "schedule_task", { name: "Boiler invoice card", prompt: "See whether the boiler invoice was paid and send a note.", run_at: at }],
+    [scheduleTools, "schedule_task", { name: "Follow up", prompt: `For item:${item}, look again.`, run_at: at }],
+    [taskTools, "start_background_task", { kind: "web", title: "Boiler", brief: "Find out if the boiler invoice was paid" }],
+  ] as const) assert.match(String((await main(tools, name, input)).content), new RegExp(`NOT DONE: "Check that the boiler invoice was paid" is handed over, and job ${id}[\\s\\S]*job_say`));
+  assert.equal(all("SELECT id FROM tasks WHERE name IN ('Follow up', 'Boiler invoice card')").length, 0);
+  assert.ok(!(await main(scheduleTools, "schedule_task", { name: "Water the plants", prompt: "Say so.", run_at: at })).is_error);
+  assert.match(String((await main(jobs.jobTools, "job_view", { id })).content), /What happens now: it goes on by itself on [\s\S]*need do nothing/);
+
+  // The person answers before the day: it goes on at once, told to look again. A wrong weekday is sent back.
+  const dates = [0, 1].map((n) => new Date(`${dayPlus(today(), 20 + n)}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "short", day: "numeric" }));
+  const wrong = dates[0].replace(/^\w+/, dates[1].split(",")[0]);
+  scripts.lead = [{ tool: "deliver", input: { say: `Bo pays on ${wrong}.` } }, { tool: "deliver", input: { say: `Bo pays on ${dates[0]}.`, draft: { to: "Bo Lind <bo@work.test>", by: "email", words: "Thanks!" } } }, DONE];
+  const now = Date.now();
+  waiting.refreshOwed({ rows: [{ key: "email:B", where: "email", who: "Bo Lind", at: now - 1000, mine: true, preview: "Was it paid?", count: 1, known: true }], read: ["email"] }, now);
+  run("UPDATE owed SET asks = 1, item = ?", item);
+  waiting.refreshOwed({ rows: [], read: ["email"] }, now);
+  await until(() => st(id) === "ready", "it to go on");
+  assert.deepEqual(jobs.jobById(id)!.steps.map((x) => x.d), [true, false]);
+  assert.match(last("lead").words, /Bo Lind has answered\. Look again/);
+  assert.match(last("lead").results[0], /Not written down: \w{3} \d+, \d{4} is a \w+, not a \w+\./);
+  assert.match(told.at(-1)!, /The message to Bo Lind is on your board, to read and send from there\. Nothing goes out until you do\.$/);
+  assert.equal(wrongWeekday("Send it Monday, Jan 5 or Tue, Jan 5", "2026-12-23"), "Jan 5, 2027 is a Tuesday, not a Monday.");
+  assert.equal(wrongWeekday("Tues Jan 5, Wednesday, December 23rd and Thurs, Dec 24, 2026", "2026-12-23"), undefined);
+  assert.ok(config);
+  run("DELETE FROM tasks");
 });
 
 test("the program loads in the order it is started in, whichever part comes first", async () => {

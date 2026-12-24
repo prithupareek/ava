@@ -1,6 +1,7 @@
 import { config, formatTime, quietNow, today } from "./config";
 import { LastWord, Where, placeOf } from "./conversations";
 import { all, get, run } from "./db";
+import { handedOver } from "./handed";
 import { complete, limitedUntilNow } from "./llm";
 import { Conversation, conversationOf, draftOf, dropDraft, setDraft } from "./replies";
 import { plainWords } from "./tools/schedule";
@@ -72,9 +73,16 @@ export function refreshOwed(said: { rows: LastWord[]; read: string[] }, now = Da
       run("INSERT INTO owed (key, at, who, place, said, heard) VALUES (?, ?, ?, ?, ?, ?)", r.key, r.at, r.who.slice(0, 120), r.where, r.preview.slice(0, 700), heard);
     }
   }
+  const old = now - WAIT_DAYS * 24 * 3600_000;
+  const answered: Array<{ item: number; who: string }> = [];
   // Answered, or too long ago. What is in a place that was not read just now stays as it was.
   const open = new Set(mine.map((r) => r.key.toLowerCase()));
-  for (const o of all("SELECT key, at FROM owed WHERE open = 1")) if (!open.has(String(o.key).toLowerCase()) && (said.read.includes(placeOf(String(o.key))) || Number(o.at) < now - WAIT_DAYS * 24 * 3600_000)) run("UPDATE owed SET open = 0 WHERE key = ?", o.key);
+  for (const o of all("SELECT key, at, item, who FROM owed WHERE open = 1")) if (!open.has(String(o.key).toLowerCase()) && (said.read.includes(placeOf(String(o.key))) || Number(o.at) < old)) {
+    run("UPDATE owed SET open = 0 WHERE key = ?", o.key);
+    if (o.item && Number(o.at) >= old) answered.push({ item: Number(o.item), who: String(o.who) });
+  }
+  // Work that was waiting for this answer goes on.
+  if (answered.length) void import("./jobs").then((j) => answered.forEach((a) => j.answeredFor(a.item, a.who))).catch((e) => console.error("[waiting on] could not wake what was waiting:", (e as Error).message));
   run("DELETE FROM owed WHERE at < ?", now - 60 * 24 * 3600_000);
 }
 
@@ -124,7 +132,7 @@ export function nudgeDay(sent: string, about?: string): string | undefined {
 export function waitsNow(now = Date.now()): Wait[] {
   const day = today(now);
   const gone = new Map(all("SELECT key, MAX(at) AS at FROM settled WHERE key LIKE 'owed:%' GROUP BY lower(key)").map((s) => [String(s.key).toLowerCase(), Number(s.at)]));
-  const handed = new Set(all("SELECT item_id FROM jobs WHERE status != 'stopped'").map((j) => Number(j.item_id)));
+  const handed = handedOver();
   const waits = all("SELECT * FROM owed WHERE open = 1 AND asks = 1 AND (day IS NULL OR day >= ?) ORDER BY at", day)
     .filter((o) => !((gone.get(`owed:${o.key}`.toLowerCase()) ?? 0) >= Number(o.at)))
     .map((o): Wait => ({

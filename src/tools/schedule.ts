@@ -1,3 +1,4 @@
+import { SEPARATE, notTwice } from "../handed";
 import { Cron } from "croner";
 import { config, formatTime, today, voiceEnabled, NAGS_PER_DAY } from "../config";
 import { all, get, run } from "../db";
@@ -97,6 +98,8 @@ export const scheduleTools: ToolDef[] = [
     name: "schedule_task",
     description: `Schedule something for later: a reminder, a check-in, or a task you should carry out on your own (e.g. "every weekday at 8am summarize my calendar and unread email"). At the scheduled time you are woken up with the prompt and all your tools, and whatever you reply is sent to the user. Write the prompt as an instruction to your future self, with every detail needed, because that run will not see this conversation's wording. Give exactly one of run_at (one-off) or cron (recurring).`,
     risk: "safe",
+    // What is handed over is worked on in one place: a routine for the same thing is sent back before anyone is asked.
+    pin: (i) => (notTwice(`${i?.name ?? ""}\n${i?.prompt ?? ""}`, i?.separate), i),
     // Instructions the assistant will carry out by itself later: a standing change.
     standing: true,
     describe: (i) => `Schedule "${i.name}" (${i.cron ? `repeating: ${i.cron}` : `once at ${i.run_at}`}, delivered by ${i.deliver ?? "telegram"})\n\nInstructions it will run with:\n${i.prompt}`,
@@ -121,6 +124,7 @@ export const scheduleTools: ToolDef[] = [
         nag_minutes: { type: "integer", description: "For a one-off reminder they must not miss (\"keep reminding me until I do it\"): send it again every this many minutes until they press Done. It comes back up to six times in a day; if they still have not pressed Done it starts again the next morning, for up to three days." },
         call_retries: { type: "integer", description: "With deliver 'call': how many more times to ring if they do not pick up (0 to 6). Use for wake-up calls and anything they said to keep calling about. A call counts as answered once they key in their PIN." },
         retry_minutes: { type: "integer", description: "Minutes between those tries. Default 10." },
+        ...SEPARATE,
       },
       required: ["name", "prompt"],
     },

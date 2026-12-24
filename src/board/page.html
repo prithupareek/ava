@@ -437,10 +437,10 @@ function jobPage(m, x) {
     add(m, a, talk("Or say it your way", "Your answer", "Thanks, carrying on", "working"), doneSteps(true), found(), errands(d));
     foot.appendChild(two2(btn("btn", "Stop", stop), btn("btn", "Decide for me", function () { go("Leaving it to " + S.name, { a: "job_say", text: "Decide this for me, with your best judgement, and say what you chose." }, function () { x.job.st = "working"; x.job.you = false; }); }))); return;
   }
-  if (st === "working" || st === "paused" || st === "failed") {
-    if (st !== "working") m.appendChild(add(block(), tag2(st === "paused" ? "Paused" : "Stopped before the end"), d.doing ? el("p", "", d.doing) : null));
+  if (st === "working" || st === "paused" || st === "failed" || st === "waiting") {
+    if (st !== "working") m.appendChild(add(block(), tag2(st === "paused" ? "Paused" : st === "waiting" ? x.job.line : "Stopped before the end"), d.doing ? el("p", "", d.doing) : null));
     add(m, doneSteps(st === "working"), found(), talk("Tell " + S.name + " something", "Anything to take into account", "Passed on"), errands(d));
-    foot.appendChild(two2(btn("btn", "Stop", stop), st === "working" ? btn("btn", "Pause", function () { go("Paused", { a: "job_pause" }, function () { x.job.st = "paused"; x.job.line = "Paused"; }); }) : btn("btn p", st === "failed" ? "Try again" : "Carry on", function () { go("Under way again", { a: "job_start" }, function () { x.job.st = "working"; }); }))); return;
+    foot.appendChild(two2(btn("btn", "Stop", stop), st === "working" ? btn("btn", "Pause", function () { go("Paused", { a: "job_pause" }, function () { x.job.st = "paused"; x.job.line = "Paused"; }); }) : btn("btn" + (st === "waiting" ? "" : " p"), st === "failed" ? "Try again" : st === "waiting" ? "Go on now" : "Carry on", function () { go("Under way again", { a: "job_start" }, function () { x.job.st = "working"; }); }))); return;
   }
   var r = d.result; if (!r) return;
   m.appendChild(add(block(), tag2("Ready"), el("p", "", r.say)));

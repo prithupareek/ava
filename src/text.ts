@@ -220,3 +220,22 @@ export function spokenAction(name: string, input: unknown, title: string, also: 
   const { text, complete } = spokenActionParts(name, input, title, also);
   return complete ? text : `${text} ${SPOKEN_MORE}`;
 }
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+/**
+ * A day of the week written beside a date it does not fall on ("Monday, Jan 5" when that is a
+ * Tuesday), in a sentence saying what is right; nothing when every one is. A date with no year is
+ * the nearest one to today. Said back to whoever wrote it: which of the two is wrong is not guessed.
+ */
+export function wrongWeekday(text: string, today: string): string | undefined {
+  const now = Date.parse(`${today}T12:00:00Z`);
+  for (const m of text.matchAll(/\b(Sun|Mon|Tue|Wed|Thu|Fri|Sat)(?:s|r|rs|nes|ur)?(?:day)?\.?,?\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s+(20\d{2}))?/gi)) {
+    const month = MONTHS.indexOf(m[2].toLowerCase());
+    const years = m[4] ? [Number(m[4])] : [-1, 0, 1].map((n) => new Date(now).getUTCFullYear() + n);
+    const at = years.map((y) => Date.UTC(y, month, Number(m[3]), 12)).sort((a, b) => Math.abs(a - now) - Math.abs(b - now))[0];
+    const day = WEEKDAYS[new Date(at).getUTCDay()];
+    if (new Date(at).getUTCDate() === Number(m[3]) && !day.toLowerCase().startsWith(m[1].toLowerCase())) return `${m[2]} ${m[3]}, ${new Date(at).getUTCFullYear()} is a ${day}, not a ${WEEKDAYS.find((d) => d.toLowerCase().startsWith(m[1].toLowerCase()))}.`;
+  }
+  return undefined;
+}

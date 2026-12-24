@@ -134,6 +134,12 @@ group conversations by the ids used, and it does; no message was sent to a real 
 
 ### Fixed
 
+- **A task that is handed over is worked on in one place.** Asked in the chat about work that
+  belongs to a later day, the assistant scheduled a second version of it. The work can now wait
+  for a day by itself and look again then, the chat passes on what is said about it, and a
+  routine or a background task for the same thing is refused by code.
+- Steps of handed-over work are ticked when they are done, not all at the end; its messages say
+  where the result is and what happens next; a weekday that does not fit its date is sent back.
 - **A group text cannot be steered by a group's name.** It is tied to one conversation before the
   card. A name that is also the people of another group is asked about, a larger group is never
   taken for a smaller one, and nothing is sent if who is in it changed while the card waited.
