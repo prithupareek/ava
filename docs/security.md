@@ -97,6 +97,15 @@ assumes the model *can* be fooled and limits what a fooled model is able to do:
    as soon as it is posted, which would hand a link's contents to whoever runs that address
    before you tapped anything. Previews are switched off for every message, approval cards
    included.
+   The chat on the board does show what a link leads to, and your Mac asks the site for it, so it
+   goes by who chose the link. One you sent or shared is asked for. So is one in a web task's
+   report, when the report is written: that task knows nothing private and could have opened it
+   itself. Any other link the assistant writes is only an address until you press "Show preview".
+   A link that is itself a key (a sign-in, a confirmation) is never asked for, nor is anything on
+   this computer or your home network, at any step of a redirect. The request carries no cookies
+   and nothing about you, though the site sees your internet address, as when you open it. The
+   picture is made again on your Mac as a JPEG, no model reads any of it, and the site named on
+   the card is taken from the link and not from the page.
 9. **A card always shows where something is going.** Names learned from a service (a chat's
    name, an email's subject) are added beside an id, never put in its place, are never learned
    for an email address or phone number, and never from text that merely looks like data.

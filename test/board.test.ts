@@ -972,6 +972,81 @@ test("the chat on the board: the same conversation, from the owner's own page on
     assert.equal(arrived[before + 1].document.mime_type, "application/pdf");
     assert.match((await ask("POST", "/share", { "x-share": "1" }, Buffer.from([0, 1, 2, 3, 0, 9]))).text, /can't be shared here/);
 
+    // Given a link, a phone sends the page's source: what is kept and shown is the link, with a card; the assistant is given the page's words.
+    const links = await import("../src/links");
+    const { config } = await import("../src/config");
+    const asked: string[] = [];
+    const site = (head: string) => ({ status: 200, type: "text/html; charset=utf-8", bytes: Buffer.from(`<!doctype html><html><head>${head}</head><body>x</body></html>`) });
+    const jpeg = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
+    const sites: Record<string, any> = {
+      "https://cdn.clips.example/a.jpg": { status: 200, type: "image/png", bytes: jpeg },
+      "https://shop.example/lamp": site(`<title>A lamp &amp; a shade</title><meta property="og:image" content="https://shop.example/not-a-picture">`),
+      "https://shop.example/not-a-picture": { status: 200, type: "image/svg+xml", bytes: Buffer.from("<svg onload=alert(1)>") },
+      "https://short.example/x": { status: 302, type: "", to: "http://192.168.1.1/admin", bytes: Buffer.alloc(0) },
+    };
+    links.setLinkAsk(async (u) => (asked.push(u), sites[u] ?? { status: 404, type: "", bytes: Buffer.alloc(0) }));
+    const settled = async (fn: () => unknown) => { for (let i = 0; i < 200 && !fn(); i++) await new Promise((r) => setTimeout(r, 25)); };
+    const rowOf = async (id: number) => JSON.parse((await ask("GET", "/chat")).text).rows.find((r: any) => r.id === id);
+    const newest = async () => JSON.parse((await ask("GET", "/chat")).text).rows.at(-1);
+    // Those sent above are asked for now, the first time they are looked at.
+    await newest();
+    await settled(() => get("SELECT 1 FROM links WHERE url = 'https://news.example/a'"));
+    assert.deepEqual(asked.splice(0), ["https://news.example/a"]);
+    const n0 = arrived.length;
+    const source = `<!DOCTYPE html><html><head><style>.a{}</style><link rel="canonical" href="https://www.clips.example/reel/abc/" /><meta property="og:title" content="Fern on Clips: &quot;Is this > that?&quot;" /><meta property="og:image" content="https://cdn.clips.example/a.jpg" /></head><body><script>var secret = 1</script><p>Potting ferns, step one.</p></body></html>`;
+    assert.equal((await ask("POST", "/share", { "x-share": "1" }, source)).text, `The link is with ${config.assistantName}.`);
+    assert.ok(arrived[n0].forward_origin, "a page is somebody else's words");
+    assert.match(arrived[n0].text, /^https:\/\/www\.clips\.example\/reel\/abc\/\n\nWhat that page says:\nFern on Clips: "Is this > that\?"[^]*Potting ferns, step one\.$/);
+    assert.doesNotMatch(arrived[n0].text, /secret|<|\.a\{/);
+    await settled(() => get("SELECT 1 FROM links WHERE picture != ''"));
+    const reel = await newest();
+    assert.deepEqual([reel.b, reel.txt, reel.links.length, reel.links[0].site, reel.links[0].title, reel.links[0].video, reel.links[0].ask], [[], "https://www.clips.example/reel/abc/", 1, "clips.example", 'Fern on Clips: "Is this > that?"', true, false]);
+    assert.deepEqual(asked, ["https://cdn.clips.example/a.jpg"], "the page itself is not asked for again");
+    const pic = await ask("GET", `/chat/link?i=${reel.links[0].picture}`);
+    assert.deepEqual([pic.status, pic.headers["content-type"], (await ask("GET", "/chat/link?i=../../assistant.db")).status], [200, "image/jpeg", 404]);
+
+    // One they send is asked for when it is looked at, and then drawn again. A picture that is not one is left out.
+    const lamp = await act({ a: "chat_say", text: "How about this?\nhttps://shop.example/lamp" });
+    const first = await rowOf(lamp.id);
+    assert.deepEqual([first.b, first.links[0].bare, first.links[0].ask], [[["p", ["How about this?"]]], true, false]);
+    await settled(() => asked.includes("https://shop.example/not-a-picture"));
+    await settled(() => get("SELECT 1 FROM links WHERE url = 'https://shop.example/lamp' AND title != ''"));
+    const drawn = await rowOf(lamp.id);
+    assert.ok(drawn.rev > first.rev);
+    assert.deepEqual([drawn.links[0].title, drawn.links[0].picture], ["A lamp & a shade", ""]);
+
+    // One the assistant wrote is never asked for by itself, whatever is in it: only when the owner presses, and only a link that is there.
+    asked.length = 0;
+    const leak = "https://evil.example/?q=the-owners-secret";
+    await bot.api.sendMessage(7, `See ${leak} and https://shop.example/lamp`);
+    const wrote = await newest();
+    assert.deepEqual(wrote.links.map((l: any) => [l.site, l.title, l.ask]), [["evil.example", "", true], ["shop.example", "A lamp & a shade", false]]);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(asked, []);
+    assert.match((await act({ a: "chat_preview", id: wrote.id, u: "https://evil.example/other" })).error, /no longer there/);
+    assert.deepEqual(asked, []);
+    assert.match((await act({ a: "chat_preview", id: wrote.id, u: leak })).error, /no preview/);
+    assert.deepEqual(asked, [leak]);
+
+    // Never this computer or the home network, not by way of another site either; and never a link that is itself a key.
+    asked.length = 0;
+    for (const u of ["http://127.0.0.1/", "http://localhost:8080/", "http://2130706433/", "https://mail.example/verify/abcdefghijklmnopqrstuv", "https://mail.example/?token=abcdefgh12345"]) assert.equal(await links.makeCard(u), false, u);
+    assert.deepEqual(asked, []);
+    assert.equal(await links.makeCard("https://short.example/x"), false);
+    assert.deepEqual(asked, ["https://short.example/x"]);
+    await assert.rejects(new Promise((ok, no) => links.publicOnly("localhost", { all: true } as any, ((e: Error | null) => (e ? no(e) : ok(0))) as any)), /not a public address/);
+    // A web task's report: its links get theirs, but not one the task itself may not fetch.
+    asked.length = 0;
+    await links.cardsForReport("Found https://shop.example/a and https://shop.example/b", (u) => !u.endsWith("/b"));
+    assert.deepEqual(asked, ["https://shop.example/a"]);
+    // An approval card has nothing beside it. And a page made to be slow to read is not.
+    await bot.api.sendMessage(7, "Send https://shop.example/lamp to Sam?", { reply_markup: { inline_keyboard: [[{ text: "Approve", callback_data: "ap:z:approve" }]] } });
+    assert.equal((await newest()).links, undefined);
+    const t0 = Date.now();
+    links.readPage('<meta "'.repeat(400_000));
+    assert.ok(Date.now() - t0 < 3000);
+    links.setLinkAsk();
+
     // The page gets it as a small tree, a card's folded part apart, and only what is new when it asks for that.
     await bot.api.sendMessage(7, "Text Sam?\n\nDetails\nFrom your number", { entities: [{ type: "expandable_blockquote", offset: 11, length: 24 }], reply_markup: { inline_keyboard: [[{ text: "Approve", callback_data: "ap:q:approve" }]] } });
     const all_ = JSON.parse((await ask("GET", "/chat")).text);

@@ -23,7 +23,7 @@ import { ToolDef, ToolError, ToolOutput, TurnContext, neutralize, requireString 
 
 // ---- addresses that are off limits ---------------------------------------------
 
-function isPrivateIp(ip: string): boolean {
+export function isPrivateIp(ip: string): boolean {
   if (net.isIPv4(ip)) return /^(0\.|10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(ip);
   if (net.isIPv6(ip)) return /^(::|fc|fd|fe[89a-f])/i.test(ip);
   return false;

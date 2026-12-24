@@ -14,6 +14,13 @@ still ahead.
 
 ### Changed
 
+- **Links in the app's chat are shown as cards**, with the page's picture, its title and the site
+  the link really names. The Mac makes one for a link the owner sends and for those a web task
+  reports. For any other link the assistant writes, the card gives the address and a "Show
+  preview" button, and the site hears nothing until it is pressed (`docs/security.md`, item 8).
+- **A link shared from a phone arrives as the link.** The phone's Shortcut sends the source of the
+  page instead of its address, and all of that landed in the chat. Now the chat shows the link,
+  and the assistant is given the page's title, description and words.
 - **The board opens at once.** The phone keeps the page and what it last showed, draws that
   first, and then catches up with the Mac; it says so if that takes more than a moment, and what
   time the copy is from if the Mac cannot be reached. Before, every opening waited for the

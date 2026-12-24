@@ -138,6 +138,14 @@ html,body{height:100%;overflow:hidden;overscroll-behavior:none}
 .ok details{color:var(--mid);font-size:15px;font-weight:400}.ok summary{cursor:pointer;font-weight:500}.ok details .kvs{margin-top:10px}.ok .acts{display:grid;grid-template-columns:1fr 1fr}.ok .acts .btn{text-align:center;padding:12px 10px}.ok .acts .btn:nth-child(3){grid-column:1/-1;background:none;padding:4px;color:var(--mid);font-weight:500}
 .under2{color:var(--mid);font-size:13px;line-height:16px;padding:3px 4px 0}.re{font-size:14px;line-height:18px;color:var(--mid);border-left:2px solid var(--line);padding-left:8px;margin:0 4px 4px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bub.pic2{padding:0;background:none;overflow:hidden}.bub.pic2 img{display:block;max-width:100%;max-height:340px;border-radius:14px;min-width:60px;min-height:60px;background:#dcdcd7}.bub.pic2 .rich{padding:8px 4px 0;color:var(--ink)!important}
+/* What a link leads to: one with a picture is large, several are rows. */
+.lks{display:grid;gap:6px;width:min(300px,100%);min-width:0}.bub+.lks{margin-top:4px}.lk{background:var(--card);border-radius:14px;overflow:hidden;min-width:0;text-align:left}
+.lk a{display:block;color:var(--ink);text-decoration:none;min-width:0}.lk .ph{position:relative;display:block;background:#dcdcd7}.lk .ph img{display:block;width:100%;max-height:340px;min-height:90px;object-fit:cover}
+.lk .ph i{position:absolute;inset:0;margin:auto;width:52px;height:52px;border-radius:50%;background:rgba(23,23,22,.62);color:#fff;display:grid;place-items:center;font-size:22px}
+.lk b{font-weight:600;font-size:15px;line-height:20px;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}.lk .tx{display:block;padding:9px 13px 0}
+.lk .ft2{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 13px 9px;color:var(--mid);font-size:14px;line-height:18px}.lk .ft2 span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lk .ft2 button{flex:none;color:var(--ink);font-weight:600;padding:8px 0;margin:-6px 0}.lk .ft2 .dt{letter-spacing:1px;color:var(--mid);padding:8px 13px;margin:-6px -13px -6px 0}
+.lk.sm a{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0}.lk.sm .ph{width:76px;grid-column:2;grid-row:1}.lk.sm .ph img{position:absolute;inset:0;width:100%;height:100%;min-height:0;max-height:none}.lk.sm .tx{padding-bottom:9px;min-width:0}.lk.sm .ft2{padding-top:0;margin-top:-9px}.lk small{display:block;color:var(--mid);font-size:14px;line-height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.lk.sm .ph i{width:28px;height:28px;font-size:13px}
 .play{display:flex;align-items:center;gap:10px;font-weight:500}.play svg{font-size:18px}
 .tools{display:flex;gap:18px;padding:6px 4px 4px;color:var(--mid)}.tools button{padding:4px 0}
 .dots{align-self:flex-start;background:var(--card);border-radius:14px;padding:13px 14px;display:flex;gap:5px;margin-top:10px}.dots i{width:7px;height:7px;border-radius:50%;background:var(--lit);animation:dot 1.1s infinite}.dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}@keyframes dot{0%,60%,100%{opacity:.25}30%{opacity:1}}
@@ -585,7 +593,7 @@ function message(r, gap, last) {
 var drawn = {};
 function drawMessage(r, gap, last) {
   var w = el("div", "m" + (r.mine ? " me" : "") + (gap ? " gap" : "")), asks = r.btns.length > 0, b = el("div", "bub" + (asks ? " ask" : "")), words = r.b.length ? rich(el("div", "rich"), r.b, "") : null, src = "/chat/file?id=" + r.id;
-  if (r.re) { var to = C.rows.filter(function (x) { return x.tg === r.re; })[0]; if (to) w.appendChild(el("div", "re", plainOf(to.b).slice(0, 120))); }
+  if (r.re) { var to = C.rows.filter(function (x) { return x.tg === r.re; })[0]; if (to) w.appendChild(el("div", "re", (plainOf(to.b) || to.txt || "").slice(0, 120))); }
   if (r.file && r.kind === "photo") { b.className = "bub pic2"; var im = el("img"); im.alt = "Picture"; im.loading = "lazy"; im.src = src; add(b, add(btn("", "", function () { open({ s: "pic", src: src }); }), im), words); }
   else if (r.file && r.kind === "voice") add(b, player(r, src), words);
   else if (r.file) { var a = el("a", "", r.file.name); a.href = src; a.setAttribute("download", r.file.name); add(b, add(el("div", "rich"), a), words); }
@@ -596,10 +604,23 @@ function drawMessage(r, gap, last) {
     if (x.u) { if (/^https:/.test(x.u)) { var l = el("a", "btn", x.t); l.href = x.u; l.target = "_blank"; l.rel = "noopener noreferrer"; u.appendChild(l); } return; }
     u.appendChild(btn("btn" + (/:(approve|done)$/.test(x.d) ? " p" : ""), x.t, function (e) { if (!C.fresh) { toast(WAIT); return fresh2(); } [].forEach.call(u.children, function (c) { c.disabled = true; }); tell({ a: "chat_tap", id: r.id, d: x.d }).then(function (q) { if (q.error) { toast(q.error); fresh2(); } else if (q.said) toast(q.said); }).catch(function () { [].forEach.call(u.children, function (c) { c.disabled = false; }); toast("That did not reach your Mac."); }); }));
   }); return u; }, el("div", "acts")));
-  w.appendChild(b);
+  if (words || r.file || r.card || !r.links) w.appendChild(b); if (r.links) w.appendChild(linkCards(r));
   if (!asks && !r.card) b.addEventListener("click", function (e) { if (e.target.closest("a,button,details") || String(window.getSelection && window.getSelection())) return; C.open = C.open === r.id ? 0 : r.id; feed(); });
-  if (C.open === r.id) { var t = el("div", "tools"); add(t, btn("", "Reply", function () { C.re = r; C.open = 0; feed(); box(true); }), btn("", "Copy", function () { var x = plainOf(r.b); (navigator.clipboard ? navigator.clipboard.writeText(x) : Promise.reject()).then(function () { toast("Copied"); }, function () { toast("Hold the words to copy them"); }); C.open = 0; feed(); })); if (!r.mine && r.id > 0) ["\ud83d\udc4d", "\ud83d\udc4e"].forEach(function (m) { t.appendChild(btn("", m, function () { r.on = m; C.open = 0; feed(); tell({ a: "chat_react", id: r.id, e: m }).then(function (q) { if (q.error) toast(q.error); }); })); }); w.appendChild(t); }
+  if (C.open === r.id) { var t = el("div", "tools"); add(t, btn("", "Reply", function () { C.re = r; C.open = 0; feed(); box(true); }), btn("", "Copy", function () { var x = r.txt || plainOf(r.b); (navigator.clipboard ? navigator.clipboard.writeText(x) : Promise.reject()).then(function () { toast("Copied"); }, function () { toast("Hold the words to copy them"); }); C.open = 0; feed(); })); if (!r.mine && r.id > 0) ["\ud83d\udc4d", "\ud83d\udc4e"].forEach(function (m) { t.appendChild(btn("", m, function () { r.on = m; C.open = 0; feed(); tell({ a: "chat_react", id: r.id, e: m }).then(function (q) { if (q.error) toast(q.error); }); })); }); w.appendChild(t); }
   if (r.on) w.appendChild(el("div", "under2", r.on)); if (last || C.found) w.appendChild(el("div", "under2", (C.found ? dayName(r.day) + ", " : "") + r.at)); return w;
+}
+/** The links in a message, as cards. (Instagram draws the play mark into its own pictures.) The site beside each is the one the link really names. One nobody has asked for yet says only its address, until the owner wants to see it. */
+function linkCards(r) {
+  var one = r.links.length === 1, alone = !r.b.length;
+  return r.links.reduce(function (u, k, i) {
+    var a = el("a"), c = el("div", "lk" + (one ? "" : " sm")), f = el("div", "ft2"), path = k.url.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
+    if (!/^https?:/i.test(k.url)) return u; a.href = k.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+    if (k.picture) { var p = el("span", "ph"), im = el("img"); im.alt = ""; im.loading = "lazy"; im.onerror = function () { p.remove(); }; im.src = "/chat/link?i=" + k.picture; add(p, im); if (k.video && k.site !== "instagram.com") p.appendChild(add(el("i"), icon("play"))); a.appendChild(p); }
+    a.appendChild(add(el("span", "tx"), el("b", "", k.title || path))); if (one || k.ask) f.appendChild(el("span", "", k.site)); else a.lastChild.appendChild(el("small", "", k.site)); add(c, a, f.firstChild ? f : null);
+    if (k.ask) f.appendChild(btn("", "Show preview", function (e) { var q = e.currentTarget; q.disabled = true; q.textContent = "Loading"; tell({ a: "chat_preview", id: r.id, u: k.url }).then(function (z) { if (z.error) { toast(z.error); q.remove(); } else fresh2(); }).catch(function () { q.disabled = false; q.textContent = "Show preview"; toast("That did not reach your Mac."); }); }));
+    else if (alone && !i) { var d = btn("dt", "\u2022\u2022\u2022", function () { C.open = C.open === r.id ? 0 : r.id; feed(); }); d.setAttribute("aria-label", "Reply or copy"); f.appendChild(d); }
+    return add(u, c);
+  }, el("div", "lks"));
 }
 /** An approval card. Everything the printed one says is on it: the facts and the words come from the Mac as they are, and nothing here is made up or left out. */
 function okCard(r) {
@@ -623,7 +644,7 @@ function box(focus) {
   if (C.rec) { var time = el("b", "", secs(C.rec.n)); C.rec.show = time; add(w, add(el("div", "rec"), el("i"), time, el("span", "cap", "Recording"), el("span", "gap"), btn("btn", "Cancel", function () { stopRec(false); }), btn("btn p", "Send", function () { stopRec(true); }))); return size(); }
   if (C.menu) w.appendChild([["Photo", function () { pickFile("image/*"); }], ["Take a picture", function () { pickFile("image/*", true); }], ["File", function () { pickFile(".pdf,.txt,.md,.csv,.json,.log,application/pdf,text/*"); }], ["Where I am now", place]].reduce(function (u, q) { return add(u, btn("", q[0], function () { C.menu = false; q[1](); box(); })); }, el("div", "menu")));
   if (/^\/\w*$/.test(C.text)) { var hits = C.commands.filter(function (c) { return ("/" + c[0]).indexOf(C.text.toLowerCase()) === 0; }); if (hits.length) w.appendChild(hits.reduce(function (u, c) { return add(u, add(btn("", "", function () { C.text = "/" + c[0] + (/^(connect|bug|idea)$/.test(c[0]) ? " " : ""); if (/ $/.test(C.text)) box(true); else sendIt(); }), el("b", "", "/" + c[0]), el("small", "", c[1]))); }, el("div", "menu"))); }
-  if (C.re) w.appendChild(add(el("div", "att"), el("span", "", "Replying to: " + plainOf(C.re.b)), gone(function () { C.re = null; box(true); })));
+  if (C.re) w.appendChild(add(el("div", "att"), el("span", "", "Replying to: " + (plainOf(C.re.b) || C.re.txt || "")), gone(function () { C.re = null; box(true); })));
   if (C.att) { var a = el("div", "att"); if (C.att.url) { var im = el("img"); im.src = C.att.url; im.alt = ""; a.appendChild(im); } add(w, add(a, el("span", "", C.att.name), gone(function () { C.att = null; box(); }))); }
   var plus = btn("rnd", "", function () { C.menu = !C.menu; box(); }), t = el("textarea"), can = function () { return Boolean(C.text.trim() || C.att); }, go = el("button", "rnd"); plus.setAttribute("aria-label", "Add a photo, a file or your place"); plus.appendChild(icon(C.menu ? "x" : "plus")); go.type = "button";
   var face = function () { go.className = can() ? "rnd p" : "rnd"; go.textContent = ""; go.appendChild(icon(can() ? "up" : "mic")); go.setAttribute("aria-label", can() ? "Send" : "Record a voice note"); };

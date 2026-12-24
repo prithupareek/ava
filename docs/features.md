@@ -53,6 +53,8 @@ Everything here works by text in Telegram and, unless it says otherwise, on a ph
   In Shortcuts, make a new one with "Show in Share Sheet" on, and one action, "Get Contents of
   URL": your board's address followed by `/share`, method POST, a header `X-Share` with the value
   `1`, and as request body File, the Shortcut Input. Pictures, PDFs, links and text can be shared.
+- **Links are shown as cards** in the app's chat: the picture, the title and the site. Those the
+  assistant wrote by itself show only the address until you press "Show preview".
 - On WhatsApp it reads whole conversations by the person's name, finds messages by who wrote
   them, and names people only from your contacts: a number nobody has a name for is called an
   unknown number, never guessed at.

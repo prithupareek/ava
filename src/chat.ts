@@ -142,6 +142,10 @@ function change(tg: number, set: Record<string, string | number | null>) {
   const cols = Object.keys(set);
   if (run(`UPDATE chat_log SET ${cols.map((c) => `${c} = ?`).join(", ")}, rev = ? WHERE tg = ?`, ...cols.map((c) => set[c]), nextRev(), tg).changes) tell({ type: "changed" });
 }
+/** Something that is shown with a message has changed (what a link in it leads to), so a page draws it again. */
+export function showAgain(words: string) {
+  if (run("UPDATE chat_log SET rev = ? WHERE id > (SELECT MAX(id) - 500 FROM chat_log) AND instr(text, ?) > 0", nextRev(), words).changes) tell({ type: "changed" });
+}
 const buttonsOf = (markup: any) => (markup?.inline_keyboard?.length ? markup.inline_keyboard.map((row: any[]) => row.map((b) => ({ text: String(b.text), ...(b.callback_data ? { data: String(b.callback_data) } : {}), ...(b.url ? { url: String(b.url) } : {}) }))) : undefined);
 
 /** The parts of the approval card these buttons belong to. */
@@ -188,6 +192,7 @@ export function keepChat(b: Bot, owner: number) {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const old = Date.now() - KEEP_DAYS * DAY;
     run("DELETE FROM chat_log WHERE at < ?", old);
+    run("DELETE FROM links WHERE at < ?", old);
     for (const f of fs.readdirSync(dir)) if (fs.statSync(path.join(dir, f)).mtimeMs < old) fs.rmSync(path.join(dir, f), { force: true });
   });
 
@@ -245,7 +250,7 @@ export async function chatFile(id: number): Promise<{ bytes: Buffer; name: strin
 // ---- what the owner does somewhere other than Telegram ---------------------------------------------
 
 export type FromOwner =
-  | { kind: "text"; text: string; replyTo?: number; /** Passed on from another app: somebody else's words, not the owner's. */ passedOn?: boolean }
+  | { kind: "text"; text: string; replyTo?: number; /** Passed on from another app: somebody else's words, not the owner's. */ passedOn?: boolean; /** What the page shared says, for the assistant to read. The chat shows only the text. */ page?: string }
   | { kind: "photo"; bytes: Buffer; caption?: string }
   | { kind: "voice"; bytes: Buffer; mime: string; seconds: number }
   | { kind: "file"; bytes: Buffer; name: string; mime: string; caption?: string }
@@ -301,7 +306,8 @@ export async function ownerSays(m: FromOwner): Promise<number> {
     : { location: { latitude: m.latitude, longitude: m.longitude } };
   const row = keep({ tg, mine: true, via: "web", ...holds(body), ...(m.kind === "text" && m.replyTo ? { replyTo: m.replyTo } : {}) });
   madeHere.add(tg);
-  await b.handleUpdate({ update_id: 0, message: { message_id: tg, ...person(), ...body } } as any);
+  const read = m.kind === "text" && m.page ? { text: `${text}\n\nWhat that page says:\n${m.page}` } : {};
+  await b.handleUpdate({ update_id: 0, message: { message_id: tg, ...person(), ...body, ...read } } as any);
   return row;
 }
 

@@ -6,6 +6,7 @@ import path from "node:path";
 import { ChatRow, FromOwner, chatFile, chatRows, chatSearch, onChat, ownerReacts, ownerSays, ownerTaps } from "./chat";
 import { config, today } from "./config";
 import { kv, setKv } from "./db";
+import { cardFromPage, cardsUnder, isPage, isPicture, linkPicture, linksIn, makeCard, pageText, pageWords, readPage, withoutLinkLines } from "./links";
 import { push, pushDevices, pushKey, subscribe, unsubscribe } from "./push";
 import { Rich, fromText } from "./rich";
 import { toJpeg } from "./tools/mac";
@@ -35,8 +36,11 @@ function shape(r: ChatRow) {
     head: r.card.head, facts: r.card.facts, notes: r.card.notes, words: r.card.words ? fromText(r.card.words) : null, items: r.card.items.map((x) => ({ head: x.head.replace(/:$/, ""), words: x.words ? fromText(x.words) : null })), why: r.card.why,
     more: r.card.more.split("\n").filter((l) => l.trim()).map((l) => l.match(/^\s*([A-Z][^:\n]{0,28}): (.+)$/)?.slice(1, 3) ?? ["", l]), ended: ended.slice(0, 400), lead: above.length ? fromText(above.join("\n\n")) : null,
   } : null;
+  // What waits for an answer is shown exactly as it is, with nothing beside it.
+  const links = r.kind === "text" && !r.card && !r.buttons.length ? cardsUnder(main, r.mine) : [];
+  const said = links.length ? withoutLinkLines(main, links.map((l) => l.url)) : main;
   return {
-    id: r.id, mine: r.mine, kind: r.kind, card, b: fromText(main) as Rich[], more: fold ? fromText(r.text.slice(fold.offset, fold.offset + fold.length).replace(/^Details\n/, "")) : null,
+    id: r.id, mine: r.mine, kind: r.kind, card, b: fromText(said) as Rich[], ...(links.length ? { links, txt: main } : {}), more: fold ? fromText(r.text.slice(fold.offset, fold.offset + fold.length).replace(/^Details\n/, "")) : null,
     btns: r.buttons.map((row) => row.map((x) => ({ t: x.text, d: x.data ?? "", u: x.url ?? "" }))), file: r.file ? { name: r.file.name, secs: r.file.seconds ?? 0, pdf: r.file.mime === "application/pdf" } : null,
     re: r.replyTo ?? 0, tg: r.tg, on: r.reaction, at: label(r.at), day: today(r.at), rev: r.rev, quiet: r.silent,
   };
@@ -138,6 +142,11 @@ export async function chatGet(req: http.IncomingMessage, url: URL, res: http.Ser
     } else res.writeHead(200, { ...head, "Content-Length": f.bytes.length }).end(f.bytes);
     return true;
   }
+  if (url.pathname === "/chat/link") {
+    const jpeg = linkPicture(String(url.searchParams.get("i") ?? ""));
+    if (!jpeg) return res.writeHead(404, COMMON).end(), true;
+    return res.writeHead(200, { ...COMMON, "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=86400" }).end(jpeg), true;
+  }
   if (url.pathname === "/push/key") return json({ key: pushKey() }), true;
   return false;
 }
@@ -157,9 +166,7 @@ export async function chatUpload(url: URL, bytes: Buffer): Promise<{ id: number 
  * it is, is told from the thing itself. Words shared are somebody else's, and count as that.
  */
 export async function chatShare(bytes: Buffer): Promise<string> {
-  const head = bytes.subarray(0, 16);
-  const heic = /^ftyp(?:heic|heix|mif1|msf1|avif)/.test(head.subarray(4, 12).toString("latin1"));
-  if ((head[0] === 0xff && head[1] === 0xd8) || head.subarray(1, 4).toString() === "PNG" || heic || head.subarray(0, 4).toString() === "GIF8" || head.subarray(8, 12).toString() === "WEBP") {
+  if (isPicture(bytes)) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chat-share-"));
     try {
       fs.writeFileSync(path.join(dir, "p"), bytes, { mode: 0o600 });
@@ -169,7 +176,17 @@ export async function chatShare(bytes: Buffer): Promise<string> {
     }
     return "The picture is with";
   }
-  if (head.subarray(0, 5).toString() === "%PDF-") return await ownerSays({ kind: "file", bytes, name: "shared.pdf", mime: "application/pdf" }), "The PDF is with";
+  if (bytes.subarray(0, 5).toString() === "%PDF-") return await ownerSays({ kind: "file", bytes, name: "shared.pdf", mime: "application/pdf" }), "The PDF is with";
+  // Given a link, the phone fetches the page and sends its source. What was shared is the link.
+  if (isPage(bytes)) {
+    const html = pageText(bytes);
+    const page = readPage(html);
+    if (!page.url && !page.title) throw new ToolError("That page has no address in it. Copy its link and paste it in the chat.");
+    // The picture is fetched after: the phone is not kept waiting for it.
+    if (page.url) void cardFromPage(page.url, page).catch((e) => console.warn(`[chat] no card for a shared page: ${(e as Error).message.slice(0, 120)}`));
+    await ownerSays({ kind: "text", text: page.url || page.title, passedOn: true, page: pageWords(page, html) });
+    return "The link is with";
+  }
   const text = bytes.toString("utf8");
   if (!text.trim() || text.includes("\u0000") || text.includes("\ufffd")) throw new ToolError("That kind of thing can't be shared here: pictures, PDFs, links and text can.");
   await ownerSays({ kind: "text", text: text.slice(0, 20_000), passedOn: true });
@@ -186,6 +203,12 @@ export async function chatAction(a: Record<string, unknown>): Promise<Record<str
     case "chat_react":
       await ownerReacts(Number(a.id), String(a.e ?? ""));
       return {};
+    case "chat_preview": {
+      const url = String(a.u ?? "");
+      if (!chatRows({ before: Number(a.id) + 1, limit: 1 }).some((r) => r.id === Number(a.id) && linksIn(r.text).includes(url))) throw new ToolError("That link is no longer there.");
+      if (!(await makeCard(url))) throw new ToolError("That page has no preview to show.");
+      return {};
+    }
     case "chat_place":
       return { id: await ownerSays({ kind: "location", latitude: Number(a.lat), longitude: Number(a.lon) }) };
     case "chat_looking":

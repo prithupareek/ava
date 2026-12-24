@@ -3,6 +3,7 @@ import { reportToMain } from "./agent";
 import { config, formatTime } from "./config";
 import { connectorTools } from "./connectors";
 import { all, get, run } from "./db";
+import { cardsForReport } from "./links";
 import { describeError, loop } from "./llm";
 import { browserTools, carriesDetails, closeWorkerPage, detailsShared, endedOnNothing, inAccount, markUnclean, scrubFor } from "./tools/browser";
 import { googleTools } from "./tools/google";
@@ -322,6 +323,8 @@ async function work(id: number, kind: WorkerKind, title: string, brief: string, 
     });
     // The closing message is the report; what it wrote between steps is not.
     result = scrubFor(id, out.last);
+    // The links it found get their previews now, by the rule for what it may fetch itself, and before anything that knows private things has read the report.
+    if (kind === "web" && !inAccount(id) && !detailsShared(id)) void cardsForReport(result, (url) => !carriesDetails({ url })).catch(() => {});
     // A task whose last page was blank, never loaded or an error, and whose report does not say it got there, has not finished.
     const nothing = kind === "web" ? endedOnNothing(id) : undefined;
     if (nothing && !saysFinished(result)) {
