@@ -8803,6 +8803,8 @@ test("a morning plan that could not be written is sent once the model answers ag
   setNotifier(async (t) => void told.push(t));
   for (const k of ["plan_morning", "plan_morning_done", "plan_morning_done_failed"]) run("DELETE FROM kv WHERE key = ?", k);
   try {
+    // Everything here happens on the day's own clock, whatever the time is where the test runs.
+    modelWorked(noon - 60_000);
     scripts.main = [() => { throw new Error("signed out"); }];
     await pro.proactiveTick(noon);
     await idle();
@@ -8812,7 +8814,7 @@ test("a morning plan that could not be written is sent once the model answers ag
     await pro.proactiveTick(noon + 60_000);
     assert.deepEqual([requests.length, told.length], [asked, lines]);
     // It answers again: the plan goes out, once.
-    modelWorked();
+    modelWorked(noon + 2 * 60_000);
     scripts.main = [text("Today: the dentist at 3.")];
     await pro.proactiveTick(noon + 5 * 60_000);
     await idle();

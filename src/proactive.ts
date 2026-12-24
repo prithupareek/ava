@@ -323,7 +323,7 @@ async function dayPlan(now: number) {
     const failed = Number(kv(`${key}_failed`) || 0);
     return !failed || modelWorkedSince(failed) || now - failed >= 45 * MIN;
   };
-  const failed = (key: string) => () => (setKv(key, ""), setKv(`${key}_failed`, String(Date.now())));
+  const failed = (key: string) => () => (setKv(key, ""), setKv(`${key}_failed`, String(now)));
   if (due(morning, "plan_morning_done")) {
     setKv("plan_morning_done", day);
     setKv("plan_morning_done_failed", "");
