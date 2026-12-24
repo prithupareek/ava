@@ -411,6 +411,10 @@ for (const sql of [
   "ALTER TABLE chat_log ADD COLUMN card TEXT",
   "CREATE INDEX IF NOT EXISTS chat_log_tg ON chat_log (tg)",
   "CREATE INDEX IF NOT EXISTS chat_log_rev ON chat_log (rev)",
+  // The clock a one-off was set by, the moment it stood at then, and the zone it has been asked about in (see zone.ts).
+  "ALTER TABLE tasks ADD COLUMN zone TEXT",
+  "ALTER TABLE tasks ADD COLUMN zone_run INTEGER",
+  "ALTER TABLE tasks ADD COLUMN zone_asked TEXT",
   // What a link in the chat leads to (see links.ts). An empty title: the site was asked and gave nothing to show.
   "CREATE TABLE IF NOT EXISTS links (url TEXT PRIMARY KEY, title TEXT NOT NULL, picture TEXT NOT NULL, video INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL)",
   // A reply being written on the board, one for each conversation, kept until it is sent or thrown away.

@@ -22,6 +22,11 @@ import { logFeedback } from "./feedback";
 import { TODO_LISTS, createTodo, nextInProject } from "./todo";
 
 console.log = (...a: unknown[]) => console.error(...a);
+// The clock the owner is on, as the assistant last wrote it down (see zone.ts).
+{
+  const zone = get("SELECT value FROM kv WHERE key = 'zone'")?.value;
+  if (zone) config.timezone = String(zone);
+}
 
 const text = (v: unknown) => String(v ?? "").trim();
 // Written out here, not imported: the assistant's own modules do things when loaded (start

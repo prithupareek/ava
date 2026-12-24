@@ -6,7 +6,8 @@ import { fixNames } from "./names";
 import { loadSpeech, speechInstalled, transcribe } from "./speech";
 import { bringEarlier, fileBytes, keepChat } from "./chat";
 import { newConversation, noteToHistory, runTurn } from "./agent";
-import { config, formatTime } from "./config";
+import { answerZone } from "./zone";
+import { config, formatTime, quietNow } from "./config";
 import { connectorReport, expectNewService } from "./connectors";
 import { composioEnabled, startConnect } from "./connectors/composio";
 import { all, get, run, setKv } from "./db";
@@ -191,6 +192,11 @@ export function buildTelegram(bot: Bot, owner = config.telegramOwnerId) {
     for (const part of parts.slice(0, -1)) await bot.api.sendMessage(owner, part);
     const keyboard = new InlineKeyboard().text("Done", `rm:${taskId}:done`).text("In an hour", `rm:${taskId}:hour`).text("Tomorrow", `rm:${taskId}:tomorrow`);
     await bot.api.sendMessage(owner, parts.at(-1)!, { reply_markup: keyboard });
+  };
+
+  /** Whether reminders set by another clock are moved to this one (see zone.ts). */
+  const askZone = async (text: string, id: number) => {
+    if (owner) await bot.api.sendMessage(owner, plainText(text), { disable_notification: quietNow(), reply_markup: new InlineKeyboard().text("Move", `tz:${id}:move`).text("Leave", `tz:${id}:leave`) });
   };
 
   // Only the owner may talk to the assistant, press its buttons or leave a reaction. Everyone
@@ -426,6 +432,15 @@ export function buildTelegram(bot: Bot, owner = config.telegramOwnerId) {
     const others = what === "drop" && rows.length > 0;
     await ctx.editMessageReplyMarkup({ reply_markup: others ? { inline_keyboard: rows } : undefined }).catch(() => {});
     await ctx.reply(label, { reply_parameters: { message_id: ctx.callbackQuery.message!.message_id }, disable_notification: true }).catch(() => {});
+  });
+
+  bot.callbackQuery(/^tz:(\d+):(move|leave)$/, async (ctx) => {
+    const [, id, what] = ctx.match as RegExpMatchArray;
+    const label = answerZone(Number(id), what === "move");
+    await ctx.answerCallbackQuery({ text: label });
+    await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+    await ctx.reply(label, { reply_parameters: { message_id: ctx.callbackQuery.message!.message_id }, disable_notification: true }).catch(() => {});
+    noteToHistory(`You asked whether reminders set by another clock should move to the time zone they are in now. Their answer: ${label}`);
   });
 
   // ---- commands, handled by code and never by the model ----
@@ -840,7 +855,7 @@ export function buildTelegram(bot: Bot, owner = config.telegramOwnerId) {
     if (state !== "running") progressMessages.delete(taskId);
   };
 
-  return { send, sendReminder, announceReminder, sendPhoto, sendFile, showProgress, markCard, stop: () => bot.stop() };
+  return { send, askZone, sendReminder, announceReminder, sendPhoto, sendFile, showProgress, markCard, stop: () => bot.stop() };
 }
 
 export function startTelegram() {

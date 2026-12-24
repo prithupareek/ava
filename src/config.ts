@@ -25,6 +25,7 @@ export const config = {
   ownerName: env("OWNER_NAME"),
   /** What to call them in conversation. */
   ownerFirstName: env("OWNER_NAME")?.split(/\s+/)[0],
+  /** The clock everything goes by. The settings say what it is at home; it follows the owner's phone (see zone.ts). */
   timezone: env("TIMEZONE") ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
 
   // Each job gets the model that suits it. Everything runs on the Claude subscription, so the

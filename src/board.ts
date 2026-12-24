@@ -21,6 +21,7 @@ import { Conversation, conversationOf, draftOf, dropDraft, gistOf, makeGist, set
 import { fromText } from "./rich";
 import { isReplyTodo } from "./tie";
 import { TODO, activeProjects, addStep, adoptReminder, changeTodo, createProject, createTodo, finishProject, isDay, joinTodos, keep, logOf, momentOn, reopenTodo, restore, stepsOf } from "./todo";
+import { phoneIsIn, zoneNow } from "./zone";
 import { runForOwner } from "./tools";
 import { answeredIn, looseReminders, openList, settle, wordsOfReminder } from "./tools/open";
 import { plainWords } from "./tools/schedule";
@@ -172,7 +173,7 @@ export async function boardState(now = Date.now(), who = replies(now)) {
   });
   const day = today(now);
   return {
-    name: config.assistantName, page: pageNow().v, day, tasks,
+    name: config.assistantName, page: pageNow().v, day, zone: zoneNow(), tasks,
     replies: [...list.mine.filter((t) => !t.lane && t.reply && here(t.reply)).map((t) => ({ ...said(t.reply!, true), ...(t.key.startsWith("item:") ? { task: t.key, due: t.due ?? null, title: t.text } : {}) })), ...list.quiet.filter(here).map((w) => said(w, false))],
     hold: config.undoSeconds,
     cards: pendingCards().map((c) => ({ t: line(c.line, 200), at: moment(c.at, now) })),
@@ -501,6 +502,10 @@ export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): 
     }
     case "drop_question":
       if (!run("UPDATE questions SET answered_at = ?, answer = '(dismissed on the board)' WHERE id = ? AND answered_at IS NULL", now, Number(a.id) || 0).changes) no("That question is no longer open.");
+      return {};
+    case "zone":
+      // Said by the page itself, on a phone, when it is somewhere else than the last time.
+      phoneIsIn(a.z, now);
       return {};
     case "keep_mail": {
       const was = mailKeptOpen();

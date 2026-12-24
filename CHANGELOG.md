@@ -14,6 +14,11 @@ still ahead.
 
 ### Changed
 
+- **Times follow the owner's phone.** `TIMEZONE` is now only home. When the board is opened on a
+  phone in another time zone, the board, the chat, quiet hours, the morning plan and everything
+  that repeats go by that one, and the board says so. Reminders that come with a due day move
+  along. A reminder set for a certain time stays at its moment, and the assistant asks once, with
+  two buttons, whether those of the coming week should move to the same time of day.
 - **Links in the app's chat are shown as cards**, with the page's picture, its title and the site
   the link really names. The Mac makes one for a link the owner sends and for those a web task
   reports. For any other link the assistant writes, the card gives the address and a "Show

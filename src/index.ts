@@ -22,6 +22,7 @@ import { startLog } from "./log";
 import { incident } from "./feedback";
 import { startHealth } from "./health";
 import { startWatches } from "./watch";
+import { loadZone, setZoneAsker, zoneTick } from "./zone";
 import { startJobs } from "./jobs";
 import { recoverWorkers } from "./workers";
 import { seedSkills } from "./tools/skills";
@@ -32,6 +33,7 @@ import { startGranola } from "./granola";
 import { notify } from "./notify";
 import { busyFile, startBusyFile } from "./busy";
 
+loadZone();
 startLog();
 
 // The release this is, as package.json has it: said at start-up, so a log always shows which code was running.
@@ -66,6 +68,7 @@ if (telegram) {
   setProgressSink(telegram.showProgress);
   setCardMarker(telegram.markCard);
   setReminderAnnouncer(telegram.announceReminder);
+  setZoneAsker(telegram.askZone);
 }
 else console.log("[telegram] off: set TELEGRAM_BOT_TOKEN in .env. Without it there is no way to approve actions, so anything needing approval is refused.");
 
@@ -124,6 +127,8 @@ if (process.platform === "darwin" && config.macApps.includes("calendar") && !cal
 setTimeout(() => void accountsTick().catch((e) => console.error("[accounts]", (e as Error).message)), 20_000).unref();
 setInterval(() => void accountsTick().catch((e) => console.error("[accounts]", (e as Error).message)), 5 * 60_000).unref();
 // Who is waiting on the owner is read every so often in the daytime, so the board has it ready (see board.ts).
+// Their phone may be in another time zone (see zone.ts).
+setInterval(() => void zoneTick().catch((e) => console.error("[zone]", (e as Error).message)), 60_000).unref();
 setInterval(() => void boardTick().catch(() => {}), 60_000).unref();
 // See keepPromptWarm: one tiny request when nearly an hour has passed in the daytime with nothing asked.
 if (config.keepWarmMinutes) setInterval(() => void keepPromptWarm().catch(() => {}), 60_000).unref();

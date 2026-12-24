@@ -29,11 +29,11 @@ export const dayPlus = (day: string, n: number) => new Date(Date.parse(`${day}T1
 /** Whole days from one day to another. */
 export const daysTo = (day: string, from: string) => Math.round((Date.parse(`${day}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / DAY);
 
-/** The moment it is a given time on a given day where the owner is. */
-export function momentOn(day: string, time: string): number {
+/** The moment it is a given time on a given day where the owner is, or in another zone. */
+export function momentOn(day: string, time: string, timeZone = config.timezone): number {
   const wanted = Date.parse(`${day}T${time}:00Z`);
   const shown = (ms: number) => {
-    const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: config.timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(ms).map((x) => [x.type, x.value]));
+    const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(ms).map((x) => [x.type, x.value]));
     return Date.parse(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:00Z`);
   };
   let at = wanted - (shown(wanted) - wanted);
@@ -41,7 +41,7 @@ export function momentOn(day: string, time: string): number {
   return at;
 }
 /** The time of day a moment falls on, where the owner is: "09:00". */
-export const timeOf = (ms: number) => new Intl.DateTimeFormat("en-GB", { timeZone: config.timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(ms);
+export const timeOf = (ms: number, timeZone = config.timezone) => new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(ms);
 
 export type Lane = "today" | "week" | "soon" | "low";
 export const LANES: Array<{ id: Lane; name: string }> = [

@@ -294,7 +294,12 @@ function sawIt(x) { if (x.news) { seen[x.k] = x.news; try { localStorage.setItem
 function banner(words) { var b = $("banner"); b.textContent = ""; b.hidden = !words; if (words) add(b, el("span", "", words), btn("", "Try again", load)); }
 var WAIT = "One moment, catching up with your Mac.", OFF = "Your Mac can't be reached. Check that Tailscale is on, and that the Mac is awake.";
 function off_() { banner(OFF + (caught || !S ? "" : " This is how things stood " + keptAt + ".")); }
-function take(state) { S = state; if (!caught) { caught = true; clearTimeout(slow); if (waiting) { waiting = false; $("say").textContent = ""; } } banner(""); if (!typing()) draw(); else stale = true; keep(); renew(); }
+/** Times follow this phone. The Mac is told when the phone is in another zone than it last heard; a computer or a tablet left at home says nothing. */
+var ZONE = "", zoneSaid = ""; try { ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) {}
+function sayZone() { try { ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || ZONE; } catch (e) {} if (!ZONE || !S.zone || S.zone.heard === ZONE || zoneSaid === ZONE || document.hidden || !/iPhone|Android.+Mobile/.test(navigator.userAgent)) return; zoneSaid = ZONE; change("", null, { a: "zone", z: ZONE }); }
+/** The chat's times are written by the Mac: by a new clock they are all asked for again. */
+function newClock(was) { if (!was || !S.zone || (was.zone && was.zone.name === S.zone.name)) return; C.rows = []; C.by = {}; C.rev = 0; drawn = {}; if (was.zone) toast("Times are now in " + S.zone.name + "."); fresh2(); }
+function take(state) { var was = S; S = state; newClock(was); setTimeout(sayZone); if (!caught) { caught = true; clearTimeout(slow); if (waiting) { waiting = false; $("say").textContent = ""; } } banner(""); if (!typing()) draw(); else stale = true; keep(); renew(); }
 // What was last shown is kept on this device and drawn at once, before the Mac has been reached. It is what they saw, not how
 // things are: until the Mac has answered once, no card and no invitation can be answered from it.
 var PAGE = "__PAGE__", OLD = 14 * DAY, caught = false, keptAt = "", waiting = false, slow = 0, renewing = false;
@@ -328,7 +333,7 @@ function change(words, fn, act, after) {
   }).catch(function () { doing--; off_(); toast("That did not reach your Mac, so it was not saved."); });
 }
 function live() { if (!window.EventSource) return; var es = new EventSource("/events"); es.onmessage = function () { if (!doing) load(); }; es.addEventListener("chat", function (e) { if (e.data === "typing") showTyping(); else fresh2(); }); es.onopen = function () { if (S) { load(); fresh2(); } }; }
-document.addEventListener("visibilitychange", function () { if (!document.hidden) { load(); fresh2(); look(); } });
+document.addEventListener("visibilitychange", function () { if (!document.hidden) { zoneSaid = ""; load(); fresh2(); look(); } });
 window.addEventListener("pageshow", function (e) { if (e.persisted) load(); });
 /** A field being typed in is never rebuilt under the person typing. */
 function typing() { var a = document.activeElement; return a && /^(TEXTAREA|INPUT)$/.test(a.tagName); }
@@ -370,7 +375,7 @@ function lh(t, n) { return add(el("div", "lh"), el("h2", "", t), n != null ? el(
 function readout() {
   var w = el("header", "read"), late = slipped().length, n = el("div", "nums"), go = function (id) { return function () { var e = $(id); if (e) V.scrollTo({ top: e.getBoundingClientRect().top - V.getBoundingClientRect().top + V.scrollTop - 4, behavior: "smooth" }); }; };
   var need = S.replies.filter(function (r) { return r.need; }).length, one = function (c, v, t, id) { n.appendChild(add(btn(c, "", go(id), "n" + t), el("b", "", v), el("small", "", t))); };
-  w.appendChild(el("h1", "", fmt(S.day, { weekday: "long", month: "long", day: "numeric" })));
+  w.appendChild(el("h1", "", fmt(S.day, { weekday: "long", month: "long", day: "numeric" }))); if (S.zone && S.zone.away) w.appendChild(el("p", "cap", "Times are in " + S.zone.name));
   if (late) one("hot", late, "late", "l-today"); else one(inLane("today", 1).length ? "hot" : "", inLane("today", 1).length, "today", "l-today");
   one("", need, "waiting", "l-people"); one("", inLane("week", 1).length, "this week", "l-week"); one("", inLane("soon", 1).length + inLane("low", 1).length, "later", "l-soon"); w.appendChild(n);
   // One cell is one task: what each of the next 14 days carries, with anything late on today.
@@ -539,6 +544,7 @@ function ava(m) {
     n.type = "text"; n.placeholder = "Your answer"; n.enterKeyHint = "send"; n.setAttribute("aria-label", "Answer: " + q.t); n.onkeydown = function (e) { if (e.key === "Enter") go(); }; d.style.marginTop = "8px";
     return add(el("div"), add(el("div", "sp"), el("div", "", q.t), btn("link q", "Drop", function () { change("Dropped", null, { a: "drop_question", id: q.id }); })), add(d, n, btn("btn p", "Send", go)));
   })), "Nothing. Questions that can wait are put here.");
+  if (S.zone) lines(m, "The clock", [two(S.zone.name, S.zone.away ? "From your phone. Home is " + S.zone.home + "." : "It follows this app on your phone when you travel.")], "");
   lines(m, "Runs by itself", S.doing.map(function (w) { return two(w.t, w.s, w.k ? stop(w, "Stopped") : null); }), "Nothing beyond the morning plan and the evening summary.");
   if (!broken) sees();
   if (S.did.length) lines(m, "Done without asking, last 24 hours", S.did.map(function (w) { return two(w.t, w.s); }), "");
@@ -602,7 +608,7 @@ function drawMessage(r, gap, last) {
   if (r.card) { b = okCard(r); w.classList.add("wide"); }
   if (asks) b.appendChild(r.btns.reduce(function (u, row) { row.forEach(function (x) {
     if (x.u) { if (/^https:/.test(x.u)) { var l = el("a", "btn", x.t); l.href = x.u; l.target = "_blank"; l.rel = "noopener noreferrer"; u.appendChild(l); } return; }
-    u.appendChild(btn("btn" + (/:(approve|done)$/.test(x.d) ? " p" : ""), x.t, function (e) { if (!C.fresh) { toast(WAIT); return fresh2(); } [].forEach.call(u.children, function (c) { c.disabled = true; }); tell({ a: "chat_tap", id: r.id, d: x.d }).then(function (q) { if (q.error) { toast(q.error); fresh2(); } else if (q.said) toast(q.said); }).catch(function () { [].forEach.call(u.children, function (c) { c.disabled = false; }); toast("That did not reach your Mac."); }); }));
+    u.appendChild(btn("btn" + (/:(approve|done|move)$/.test(x.d) ? " p" : ""), x.t, function (e) { if (!C.fresh) { toast(WAIT); return fresh2(); } [].forEach.call(u.children, function (c) { c.disabled = true; }); tell({ a: "chat_tap", id: r.id, d: x.d }).then(function (q) { if (q.error) { toast(q.error); fresh2(); } else if (q.said) toast(q.said); }).catch(function () { [].forEach.call(u.children, function (c) { c.disabled = false; }); toast("That did not reach your Mac."); }); }));
   }); return u; }, el("div", "acts")));
   if (words || r.file || r.card || !r.links) w.appendChild(b); if (r.links) w.appendChild(linkCards(r));
   if (!asks && !r.card) b.addEventListener("click", function (e) { if (e.target.closest("a,button,details") || String(window.getSelection && window.getSelection())) return; C.open = C.open === r.id ? 0 : r.id; feed(); });

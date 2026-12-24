@@ -95,6 +95,7 @@ the summary or in search either; the assistant's own replies about them are.
 | `src/rich.ts` | What somebody wrote, with its formatting, as a small safe tree: no markup of theirs reaches a page |
 | `src/tie.ts` | Ties a to-do that is really an answer owed to its conversation |
 | `src/board-chat.ts`, `src/push.ts` | The chat on the board, and notifications sealed for one device |
+| `src/zone.ts` | Which time zone the owner is in, from their phone, and what moves with it |
 | `src/links.ts` | What a link in the chat leads to: which may be asked for, and the card made of it |
 | `src/chat.ts` | The chat as it passes through the bot, kept on the Mac, and the way in for a second place to use it from |
 | `src/invites.ts` | Calendar invitations: finding the unanswered ones, and answering one |
