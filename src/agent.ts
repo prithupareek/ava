@@ -312,6 +312,8 @@ interface TurnOptions {
   onText?: (delta: string) => void;
   /** Called with the name of each tool as it is used. */
   onTool?: (name: string) => void;
+  /** Called when a tool has answered. */
+  onToolEnd?: (name: string) => void;
   signal?: AbortSignal;
   /** On a call: resolves when the caller has finished talking (see TurnContext.settled). */
   settled?: () => Promise<void>;
@@ -783,6 +785,7 @@ async function turn(opts: TurnOptions): Promise<string> {
       onToolEnd: (name, how) => {
         const c = calls.find((x) => x.name === name && x.how === "started");
         if (c) c.how = how;
+        opts.onToolEnd?.(name);
       },
       warm: live,
       closingOnly: true,

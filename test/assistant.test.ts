@@ -5545,6 +5545,36 @@ async function fakeTelegram(owner = 4242) {
   };
 }
 
+test("what it is doing shows in the chat while an answer is on its way, from the tool's name alone, and stops when the answer is out", async () => {
+  const { doingFor } = await import("../src/doing");
+  const { onChat } = await import("../src/chat");
+  for (const [tool, orb, words] of [
+    ["web_search", "searching", "Searching the web"], ["GMAIL_FETCH_EMAILS", "searching", "Looking through your email"], ["GMAIL_REPLY_TO_THREAD", "composing", "Writing a message"], ["GMAIL_LIST_DRAFTS", "searching", "Looking through your email"], ["GMAIL_MOVE_TO_TRASH", "working", "Sorting your email"],
+    ["mcp_whatsapp_list_messages", "searching", "Looking through WhatsApp"], ["mcp_whatsapp_send_message", "composing", "Writing a message"], ["texts_recent", "searching", "Looking through your texts"], ["agenda", "searching", "Checking your calendar"], ["GOOGLECALENDAR_BATCH_EVENTS", "shaping", "Working on your calendar"],
+    ["catch_up", "weaving", "Going over everything"], ["start_background_task", "connecting", "Setting it going"], ["job_view", "connecting", "Checking on a task"], ["list_add", "shaping", "Updating your list"], ["list_view", "weaving", "Going over your list"], ["watch_for_reply", "shaping", "Setting that up"], ["SOMETHING_NOBODY_KNOWS", "working", "Working on it"],
+  ]) assert.deepEqual(doingFor(tool), { orb, words }, tool);
+  // The page has a drawing for each of them.
+  const { ORBS } = await import("node:vm").then((vm) => { const box: any = {}; vm.createContext(box); vm.runInContext(fs.readFileSync("src/board/orbs.js", "utf8"), box); return box; });
+  assert.deepEqual([...ORBS.states].sort(), ["breathing", "composing", "connecting", "listening", "searching", "shaping", "solving", "weaving", "working"]);
+  for (const s of ORBS.states) { const p = ORBS.preset(s, 64); assert.ok(ORBS.frames[p.mode](64, 3, p.opts).dots.length > 10, s); }
+
+  const t = await fakeTelegram();
+  const shown: string[] = [];
+  const stop = onChat((e) => void shown.push(e.type === "typing" ? (e.doing?.words ?? "") : e.type));
+  try {
+    await idle();
+    scripts.main = [call("search_notes", { query: "the ferns, which are private" }), text("They are by the window.")];
+    await t.say("where are the ferns?");
+    await until(() => shown.includes("idle"), "the end of the answer");
+    const order = shown.filter((s, i) => s !== shown[i - 1]);
+    assert.deepEqual(order, ["Thinking", "Looking through your notes", "Working it out", "idle"]);
+    assert.ok(!shown.join().includes("ferns"));
+  } finally {
+    stop();
+    t.close();
+  }
+});
+
 test("a link shared from another app: which one it was is remembered, what its page says is not", async () => {
   const { sharedLink } = await import("../src/telegram");
   assert.equal(sharedLink("https://clips.example/watch?v=a_b-1"), "https://clips.example/watch?v=a_b-1");

@@ -14,6 +14,11 @@ still ahead.
 
 ### Changed
 
+- **The app's chat shows what the assistant is doing** while an answer is on its way: one of nine
+  small dotted animations and a few words, such as "Looking through your email" or "Writing a
+  message". Both come from the name of the tool in use, never from what it reads. The drawings
+  are the engine of [thinking-orbs](https://github.com/Jakubantalik/Libraries.dev) by Jakub
+  Antalik (MIT), kept in `src/board/orbs.js`.
 - **Times follow the owner's phone.** `TIMEZONE` is now only home. When the board is opened on a
   phone in another time zone, the board, the chat, quiet hours, the morning plan and everything
   that repeats go by that one, and the board says so. Reminders that come with a due day move

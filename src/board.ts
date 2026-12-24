@@ -531,7 +531,7 @@ const changed = () => {
 };
 // The chat's own news goes by its own name, so the board is not read again for every message.
 onChat((e) => {
-  for (const l of listeners) l.write(`event: chat\ndata: ${e.type}\n\n`);
+  for (const l of listeners) l.write(`event: chat\ndata: ${e.type === "typing" && e.doing ? `typing ${e.doing.orb} ${e.doing.words}` : e.type}\n\n`);
 });
 let mark = "";
 let watching: NodeJS.Timeout | undefined;
@@ -572,9 +572,10 @@ let made: { at: number; v: string; html: string; small: Buffer; script: string }
  */
 function pageNow() {
   const file = path.join(here, "page.html");
-  const at = fs.statSync(file).mtimeMs;
+  const orbs = path.join(here, "orbs.js");
+  const at = fs.statSync(file).mtimeMs + fs.statSync(orbs).mtimeMs;
   if (made?.at === at) return made;
-  const raw = fs.readFileSync(file, "utf8").replaceAll("__NAME__", config.assistantName.replace(/[<>&"]/g, ""));
+  const raw = fs.readFileSync(file, "utf8").replaceAll("__NAME__", config.assistantName.replace(/[<>&"]/g, "")).replace("/*__ORBS__*/", () => fs.readFileSync(orbs, "utf8"));
   const v = crypto.createHash("sha256").update(raw).digest("hex").slice(0, 12);
   const html = raw.replace("__PAGE__", v);
   const script = crypto.createHash("sha256").update(html.slice(html.indexOf("<script>") + 8, html.lastIndexOf("</script>"))).digest("base64");

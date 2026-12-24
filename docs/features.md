@@ -53,6 +53,8 @@ Everything here works by text in Telegram and, unless it says otherwise, on a ph
   In Shortcuts, make a new one with "Show in Share Sheet" on, and one action, "Get Contents of
   URL": your board's address followed by `/share`, method POST, a header `X-Share` with the value
   `1`, and as request body File, the Shortcut Input. Pictures, PDFs, links and text can be shared.
+- **You can see what it is doing.** While an answer is on its way, the app's chat shows a small
+  animation and a few words for each step: thinking, looking through your email, writing a message.
 - **It keeps your time when you travel.** Opening the board on your phone tells it which time zone
   you are in, and everything that goes by a clock follows. A reminder you set for a certain time
   is not moved until you say so: it asks. A computer or a tablet left at home changes nothing, and

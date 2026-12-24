@@ -4,6 +4,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { Bot } from "grammy";
 import { config } from "./config";
 import { all, get, kv, run, setKv } from "./db";
+import type { Doing } from "./doing";
 import { CardView, cardView } from "./policy";
 import { ToolError } from "./tools/types";
 
@@ -50,7 +51,7 @@ const KEEP_DAYS = 180;
 const dir = path.join(config.dataDir, "chat");
 const WEB = "web:";
 
-type Event = { type: "changed" } | { type: "typing" };
+type Event = { type: "changed" } | { type: "typing"; doing?: Doing } | { type: "idle" };
 const listeners = new Set<(e: Event) => void>();
 export const onChat = (fn: (e: Event) => void) => (listeners.add(fn), () => void listeners.delete(fn));
 const tell = (e: Event) => {
@@ -63,6 +64,13 @@ const tell = (e: Event) => {
   }
 };
 const nextRev = () => Number(get("SELECT COALESCE(MAX(rev), 0) + 1 AS n FROM chat_log")!.n);
+
+/** What it is doing for the owner just now. It goes with every sign that an answer is on its way, and none means that it is not. */
+let current: Doing | undefined;
+export function showDoing(d?: Doing) {
+  current = d;
+  tell(d ? { type: "typing", doing: d } : { type: "idle" });
+}
 
 const parse = <T,>(v: unknown, none: T): T => {
   try {
@@ -213,7 +221,7 @@ export function keepChat(b: Bot, owner: number) {
       else if (method === "editMessageText") change(Number(p.message_id), { text: String(p.text), marks: p.entities ? JSON.stringify(p.entities) : null, buttons: buttonsOf(p.reply_markup) ? JSON.stringify(buttonsOf(p.reply_markup)) : null, edited: 1 });
       else if (method === "editMessageReplyMarkup") change(Number(p.message_id), { buttons: buttonsOf(p.reply_markup) ? JSON.stringify(buttonsOf(p.reply_markup)) : null });
       else if (method === "setMessageReaction") change(Number(p.message_id), { reaction: String(p.reaction?.[0]?.emoji ?? "") });
-      else if (method === "sendChatAction") tell({ type: "typing" });
+      else if (method === "sendChatAction") tell({ type: "typing", ...(current ? { doing: current } : {}) });
     });
     return out;
   });

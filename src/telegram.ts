@@ -4,9 +4,10 @@ import { spawn } from "node:child_process";
 import { Bot, Context, InputFile, InlineKeyboard } from "grammy";
 import { fixNames } from "./names";
 import { loadSpeech, speechInstalled, transcribe } from "./speech";
-import { bringEarlier, fileBytes, keepChat } from "./chat";
+import { bringEarlier, fileBytes, keepChat, showDoing } from "./chat";
 import { newConversation, noteToHistory, runTurn } from "./agent";
 import { answerZone } from "./zone";
+import { LISTENING, SOLVING, THINKING, doingFor } from "./doing";
 import { config, formatTime, quietNow } from "./config";
 import { connectorReport, expectNewService } from "./connectors";
 import { composioEnabled, startConnect } from "./connectors/composio";
@@ -646,13 +647,14 @@ export function buildTelegram(bot: Bot, owner = config.telegramOwnerId) {
     if (mine) droppable = mine;
     const settled = () => void (droppable === mine && (droppable = undefined));
     void (async () => {
+      showDoing(THINKING);
       await ctx.replyWithChatAction("typing").catch(() => {});
       const typing = setInterval(() => void ctx.replyWithChatAction("typing").catch(() => {}), 4500);
       const used: string[] = [];
       try {
         // Once a tool has been called the turn has done something, and it runs to its end.
-        const onTool = (name: string) => (settled(), void (used.includes(name) || used.push(name)));
-        let reply = await runTurn({ channel: "telegram", content, tainted, storeAs, onTool, ...(mine ? { signal: mine.stop.signal, interrupted: () => null } : {}) });
+        const onTool = (name: string) => (settled(), showDoing(doingFor(name)), void (used.includes(name) || used.push(name)));
+        let reply = await runTurn({ channel: "telegram", content, tainted, storeAs, onTool, onToolEnd: () => showDoing(SOLVING), ...(mine ? { signal: mine.stop.signal, interrupted: () => null } : {}) });
         settled();
         if (config.showToolActivity && used.length) reply += `\n\n(used: ${used.join(", ")})`;
         // A bare "got it" is a thumbs-up on their message, not one more message to read.
@@ -667,6 +669,7 @@ export function buildTelegram(bot: Bot, owner = config.telegramOwnerId) {
         settled();
         clearInterval(typing);
         answering--;
+        if (!answering) showDoing();
         if (!answering && held) {
           clearTimeout(held.timer);
           held.timer = setTimeout(flush, config.messageGapMs);
@@ -729,19 +732,21 @@ export function buildTelegram(bot: Bot, owner = config.telegramOwnerId) {
     if (seconds > 300) return void (await ctx.reply("That one's over five minutes. Send it in shorter pieces, or call me."));
     // Not awaited by the update loop: listening takes a moment, and a button press must not wait behind it.
     void (async () => {
+      showDoing(LISTENING);
       void ctx.replyWithChatAction("typing").catch(() => {});
       try {
         const file = await ctx.getFile();
         const sound = await fileBytes(file.file_path);
         if (!sound) throw new Error("could not download it");
         const said = fixNames((await heard(sound)).trim());
-        if (said.replace(/[^\p{L}\p{N}]/gu, "").length < 2) return void (await ctx.reply("I couldn't make out any words in that."));
+        if (said.replace(/[^\p{L}\p{N}]/gu, "").length < 2) return void (showDoing(), await ctx.reply("I couldn't make out any words in that."));
         console.log(`[telegram] voice note, ${seconds} s`);
         // Someone else's voice note, passed on, is outside content like any forwarded message.
         if (ctx.message.forward_origin) return handle(ctx, `The user forwarded you a voice note. This is what it says:\n<forwarded_message>\n${neutralize(said)}\n</forwarded_message>`, true, "[The user forwarded a voice note here. Its words are not kept between turns.]");
         handle(ctx, `[Sent as a voice note and turned into text by speech recognition, so read through any mishearings.]\n${said}`);
       } catch (e) {
         console.error("[telegram] voice note failed:", e);
+        showDoing();
         await ctx.reply(`I couldn't listen to that (${firstLine(e, 120)}).`);
       }
     })();
