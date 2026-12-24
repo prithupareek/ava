@@ -14,6 +14,11 @@ still ahead.
 
 ### Changed
 
+- **The board opens at once.** The phone keeps the page and what it last showed, draws that
+  first, and then catches up with the Mac; it says so if that takes more than a moment, and what
+  time the copy is from if the Mac cannot be reached. Before, every opening waited for the
+  private network, the whole page and the records, one after the other. What is sent is also
+  about a third of the size. No card or invitation can be answered from the kept copy.
 - **Approval cards are laid out.** In the app a card shows what will happen, the facts about it,
   and the exact words on their own ground, with everything else folded underneath. It is taken
   apart by code from the same card Telegram prints, and holds everything that one says.

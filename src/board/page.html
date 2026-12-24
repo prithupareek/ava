@@ -234,7 +234,7 @@ textarea.f{min-height:72px;resize:none;display:block}::placeholder{color:#71726d
 <nav class="dock" id="dock" aria-label="Pages"></nav>
 <div id="over"></div><div id="say" role="status" aria-live="polite"></div>
 </div>
-<script nonce="__NONCE__">
+<script>
 // Everything shown comes from /state, which the assistant's Mac builds from its records. Whatever
 // is done here is sent to /do, applied there by code, and answered with how things then stand.
 // Every value is put on the page as text, never as markup.
@@ -284,9 +284,31 @@ function sawIt(x) { if (x.news) { seen[x.k] = x.news; try { localStorage.setItem
 
 // ---- talking to the Mac
 function banner(words) { var b = $("banner"); b.textContent = ""; b.hidden = !words; if (words) add(b, el("span", "", words), btn("", "Try again", load)); }
-var OFF = "Your Mac can't be reached. Check that Tailscale is on, and that the Mac is awake.";
-function take(state) { S = state; banner(""); if (!typing()) draw(); else stale = true; }
-function load() { return fetch("/state", { cache: "no-store" }).then(function (r) { if (!r.ok) throw r; return r.json(); }).then(function (s) { if (!doing) take(s); }).catch(function () { banner(OFF); if (!S) $("root").textContent = ""; }); }
+var WAIT = "One moment, catching up with your Mac.", OFF = "Your Mac can't be reached. Check that Tailscale is on, and that the Mac is awake.";
+function off_() { banner(OFF + (caught || !S ? "" : " This is how things stood " + keptAt + ".")); }
+function take(state) { S = state; if (!caught) { caught = true; clearTimeout(slow); if (waiting) { waiting = false; $("say").textContent = ""; } } banner(""); if (!typing()) draw(); else stale = true; keep(); renew(); }
+// What was last shown is kept on this device and drawn at once, before the Mac has been reached. It is what they saw, not how
+// things are: until the Mac has answered once, no card and no invitation can be answered from it.
+var PAGE = "__PAGE__", OLD = 14 * DAY, caught = false, keptAt = "", waiting = false, slow = 0, renewing = false;
+function keep() { try { localStorage.setItem("kept", JSON.stringify({ at: Date.now(), s: S, rows: C.rows.slice(-60), commands: C.commands, end: C.end && C.rows.length <= 60 })); } catch (e) {} }
+function forget() { try { localStorage.removeItem("kept"); } catch (e) {} if (window.caches) caches.delete("page").catch(function () {}); }
+function recall() {
+  try {
+    var k = JSON.parse(localStorage.getItem("kept") || "null"); if (!k) return; if (!k.s || !(Date.now() - k.at < OLD)) return forget();
+    var d = new Date(k.at), then = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }); keptAt = (iso(d) === iso(new Date()) ? "at " : d.toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" }) + ", ") + then;
+    S = k.s; C.commands = k.commands || []; C.end = k.end; takeRows(k.rows || []); draw();
+    slow = setTimeout(function () { if (!caught && $("banner").hidden) { waiting = true; toast("Catching up. This is from " + keptAt.replace(/^at /, "") + ".", null, 60); } }, 1500);
+  } catch (e) { S = null; C.rows = []; C.by = {}; C.rev = 0; $("root").textContent = ""; }
+}
+/** The Mac has a newer page than this one: it is fetched and kept, and shown at once if nothing is being done here, otherwise the next time. */
+function renew() {
+  if (!S.page || S.page === PAGE || renewing || !window.caches || !navigator.serviceWorker || !navigator.serviceWorker.controller) return; renewing = true;
+  fetch("/", { cache: "no-store" }).then(function (r) { if (!r.ok) throw r; return caches.open("page").then(function (c) { return c.put("/", r); }); }).then(function () {
+    var again = ""; try { again = sessionStorage.getItem("renewed"); sessionStorage.setItem("renewed", S.page); } catch (e) { again = S.page; }
+    if (again !== S.page && tab === "board" && !job && !sheet && !typing() && !doing) location.reload();
+  }).catch(function () { renewing = false; });
+}
+function load() { return fetch("/state", { cache: "no-store" }).then(function (r) { if (!r.ok) throw r; return r.json(); }).then(function (s) { if (!doing) take(s); }).catch(function (r) { if (r && r.status === 403) { forget(); S = null; $("root").textContent = ""; } off_(); if (!S) $("root").textContent = ""; }); }
 // A change shows at once, and is then put right by what the Mac answers.
 function change(words, fn, act, after) {
   if (fn) fn(); draw(); doing++;
@@ -295,7 +317,7 @@ function change(words, fn, act, after) {
     if (a.state && !doing) take(a.state);
     if (words) toast(words, a.undo ? function () { change("Undone", null, { a: "undo", token: a.undo }); } : null, a.hold);
     if (after) after(a);
-  }).catch(function () { doing--; banner(OFF); toast("That did not reach your Mac, so it was not saved."); });
+  }).catch(function () { doing--; off_(); toast("That did not reach your Mac, so it was not saved."); });
 }
 function live() { if (!window.EventSource) return; var es = new EventSource("/events"); es.onmessage = function () { if (!doing) load(); }; es.addEventListener("chat", function (e) { if (e.data === "typing") showTyping(); else fresh2(); }); es.onopen = function () { if (S) { load(); fresh2(); } }; }
 document.addEventListener("visibilitychange", function () { if (!document.hidden) { load(); fresh2(); look(); } });
@@ -526,9 +548,9 @@ var asking = false, askAgain = false;
 function fresh2() {
   if (asking) { askAgain = true; return; } asking = true;
   getChat(C.rows.length ? "?since=" + C.rev : "").then(function (a) {
-    if (!C.rows.length) { C.commands = a.commands; C.end = a.rows.length < 60; if (!C.seen && a.rows.length) C.seen = a.rows[a.rows.length - 1].id; }
+    C.commands = a.commands; C.fresh = true; if (!C.rows.length) { C.end = a.rows.length < 60; if (!C.seen && a.rows.length) C.seen = a.rows[a.rows.length - 1].id; }
     var low = atEnd(), had = C.rows.length, last = had ? C.rows[had - 1].id : 0; takeRows(a.rows); if (C.rows.some(function (r) { return r.id > last && !r.mine; })) hideTyping();
-    if (a.rows.length) { feed(); if (low || !had) toEnd(); if (S && !typing()) draw(); else if (S) stale = true; } mark();
+    if (a.rows.length) { feed(); if (low || !had) toEnd(); if (S && !typing()) draw(); else if (S) stale = true; if (caught) keep(); } mark();
   }).catch(function () {}).then(function () { asking = false; if (askAgain) { askAgain = false; fresh2(); } });
 }
 function mark() { if (tab === "ava" && !more && !document.hidden && C.rows.length) { C.seen = Math.max(C.seen, C.rows[C.rows.length - 1].id); try { localStorage.setItem("read", C.seen); } catch (e) {} } }
@@ -572,7 +594,7 @@ function drawMessage(r, gap, last) {
   if (r.card) { b = okCard(r); w.classList.add("wide"); }
   if (asks) b.appendChild(r.btns.reduce(function (u, row) { row.forEach(function (x) {
     if (x.u) { if (/^https:/.test(x.u)) { var l = el("a", "btn", x.t); l.href = x.u; l.target = "_blank"; l.rel = "noopener noreferrer"; u.appendChild(l); } return; }
-    u.appendChild(btn("btn" + (/:(approve|done)$/.test(x.d) ? " p" : ""), x.t, function (e) { [].forEach.call(u.children, function (c) { c.disabled = true; }); tell({ a: "chat_tap", id: r.id, d: x.d }).then(function (q) { if (q.error) { toast(q.error); fresh2(); } else if (q.said) toast(q.said); }).catch(function () { [].forEach.call(u.children, function (c) { c.disabled = false; }); toast("That did not reach your Mac."); }); }));
+    u.appendChild(btn("btn" + (/:(approve|done)$/.test(x.d) ? " p" : ""), x.t, function (e) { if (!C.fresh) { toast(WAIT); return fresh2(); } [].forEach.call(u.children, function (c) { c.disabled = true; }); tell({ a: "chat_tap", id: r.id, d: x.d }).then(function (q) { if (q.error) { toast(q.error); fresh2(); } else if (q.said) toast(q.said); }).catch(function () { [].forEach.call(u.children, function (c) { c.disabled = false; }); toast("That did not reach your Mac."); }); }));
   }); return u; }, el("div", "acts")));
   w.appendChild(b);
   if (!asks && !r.card) b.addEventListener("click", function (e) { if (e.target.closest("a,button,details") || String(window.getSelection && window.getSelection())) return; C.open = C.open === r.id ? 0 : r.id; feed(); });
@@ -797,7 +819,7 @@ function writeSheet(sh, c, r) {
     add(el("div", "row"), btn("btn", d.text ? "Draft it again" : "Draft it for me", function () { var had = ta.value.trim(); clearTimeout(mine.t); delete typed[r.k]; change(had ? "Writing another" : "", function () { r.draft = { st: "writing" }; }, { a: "reply_draft", k: r.k }); }), btn("btn", "Throw away", function () { sheet = null; delete typed[r.k]; change("Draft thrown away", function () { r.draft = null; }, { a: "reply_drop", k: r.k }); })), before); H[1].disabled = !can();
 }
 function inviteSheet(c, r, ft) {
-  var i = r.inv, s = sheet, go = function (how, w) { return function () { sheet = null; change(w + (S.hold ? ", going out in " + S.hold + " seconds" : ""), off(r), { a: "invite", k: r.k, how: how, from: s.from }); }; };
+  var i = r.inv, s = sheet, go = function (how, w) { return function () { if (!caught) return toast(WAIT); sheet = null; change(w + (S.hold ? ", going out in " + S.hold + " seconds" : ""), off(r), { a: "invite", k: r.k, how: how, from: s.from }); }; };
   c.appendChild(head(i.title, "Invitation from " + r.who)); if (r.draft && r.draft.note) c.appendChild(el("p", "", r.draft.note));
   var f = add(el("div", "facts"), kv("When", el("span", "v w", i.when))); if (i.repeats) f.appendChild(kv("Repeats", el("span", "v", "Your answer covers every date"))); if (i.place) f.appendChild(kv("Where", el("span", "v w", i.place))); f.appendChild(kv("Invited", el("span", "v", some(i.guests, "person", "people")))); c.appendChild(f);
   c.appendChild(add(el("div", "row"), btn("btn", "Later", function () { open({ s: "later", k: r.k }); }), btn("btn", "Leave it unanswered", function () { sheet = null; change("Off the board, not answered", off(r), { a: "reply_none", k: r.k }); })));
@@ -895,7 +917,7 @@ document.addEventListener("keydown", function (e) {
   if (e.key === "n" && S && !sheet && !e.metaKey && !e.ctrlKey && !e.altKey && !/INPUT|TEXTAREA|SELECT/.test(a ? a.tagName : "")) { e.preventDefault(); open({ s: "add", text: "", p: (tab === "projects" && proj) || filter || 0 }); }
   if (e.key === "Tab" && sheet) { var q = $("over").querySelectorAll(".sheet button:not(:disabled),.sheet input,.sheet select,.sheet textarea"); if (!q.length) return; if (e.shiftKey && (a === q[0] || (a && a.className.indexOf("sheet") === 0))) { e.preventDefault(); q[q.length - 1].focus(); } else if (!e.shiftKey && a === q[q.length - 1]) { e.preventDefault(); q[0].focus(); } }
 });
-load().then(function () { fresh2(); if (tab === "ava") toEnd(); live(); });
+recall(); fresh2(); load().then(function () { if (tab === "ava") toEnd(); live(); });
 })();
 </script>
 </body>

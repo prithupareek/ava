@@ -130,6 +130,12 @@ assumes the model *can* be fooled and limits what a fooled model is able to do:
    you say so. What goes out is the text on your screen, to the people on your screen, after
    the same few seconds in which any send can be taken back, and it is recorded like any other
    approval. Every other approval is its card in the chat, which the board now has as well.
+   So that it opens at once, your phone or browser keeps the page itself and a copy of what the
+   board and the newest 60 messages of the chat last showed. The copy is on that device only, is
+   not used after 14 days, and is removed when the Mac next refuses that device. A card or an
+   invitation cannot be answered from it: that waits until the Mac has been reached. If you lose
+   a phone, remove it from Tailscale and erase it, since the copy can be read on an unlocked phone
+   until then.
 14. **The chat on the board is the same chat.** What you write, record or press there is handed to
    the code that handles Telegram's messages, in the same shape, so the same rules hold: a photo
    or a file is outside content, a card is answered only by a button that is on it, a command

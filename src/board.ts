@@ -3,6 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 import { accountsSeen, keepMailOpen, mailKeptOpen, mailStopped } from "./accounts";
 import { chatAction, chatGet, chatSettings, chatShare, chatUpload, startRinging } from "./board-chat";
 import { onChat } from "./chat";
@@ -171,7 +172,7 @@ export async function boardState(now = Date.now(), who = replies(now)) {
   });
   const day = today(now);
   return {
-    name: config.assistantName, day, tasks,
+    name: config.assistantName, page: pageNow().v, day, tasks,
     replies: [...list.mine.filter((t) => !t.lane && t.reply && here(t.reply)).map((t) => ({ ...said(t.reply!, true), ...(t.key.startsWith("item:") ? { task: t.key, due: t.due ?? null, title: t.text } : {}) })), ...list.quiet.filter(here).map((w) => said(w, false))],
     hold: config.undoSeconds,
     cards: pendingCards().map((c) => ({ t: line(c.line, 200), at: moment(c.at, now) })),
@@ -558,6 +559,28 @@ export async function boardTick(now = Date.now()): Promise<void> {
 const TYPES: Record<string, string> = { ".woff2": "font/woff2", ".png": "image/png" };
 const COMMON = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin", "X-Frame-Options": "DENY" };
 
+let made: { at: number; v: string; html: string; small: Buffer; script: string } | undefined;
+/**
+ * The page as it is sent, made once for each version of it. `v` names the version: the phone keeps
+ * its own copy and asks for a new one only when this has changed. The one script on it is allowed
+ * by its fingerprint, which a kept copy carries as well.
+ */
+function pageNow() {
+  const file = path.join(here, "page.html");
+  const at = fs.statSync(file).mtimeMs;
+  if (made?.at === at) return made;
+  const raw = fs.readFileSync(file, "utf8").replaceAll("__NAME__", config.assistantName.replace(/[<>&"]/g, ""));
+  const v = crypto.createHash("sha256").update(raw).digest("hex").slice(0, 12);
+  const html = raw.replace("__PAGE__", v);
+  const script = crypto.createHash("sha256").update(html.slice(html.indexOf("<script>") + 8, html.lastIndexOf("</script>"))).digest("base64");
+  return (made = { at, v, html, small: zlib.gzipSync(html, { level: 9 }), script });
+}
+/** Text, made small on the way: the phone may be a continent from this Mac, and every extra trip is felt. */
+function sendText(req: http.IncomingMessage, res: http.ServerResponse, headers: Record<string, string>, text: string, small?: Buffer) {
+  const zip = /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? "")) && text.length > 1000;
+  res.writeHead(200, { ...COMMON, ...headers, Vary: "Accept-Encoding", ...(zip ? { "Content-Encoding": "gzip" } : {}) }).end(zip ? (small ?? zlib.gzipSync(text)) : text);
+}
+
 /** What is sent as it is (a picture, a recording, a file), up to what the chat takes. */
 function bytesOf(req: http.IncomingMessage, max: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -594,7 +617,7 @@ export async function handleBoard(req: http.IncomingMessage, res: http.ServerRes
   if ("problem" in status || !from || from !== status.login) return deny(403, "Not allowed.");
   const base = (await boardUrl())!;
   const url = new URL(req.url ?? "/", base);
-  const json = (v: unknown) => void res.writeHead(200, { ...COMMON, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }).end(JSON.stringify(v));
+  const json = (v: unknown) => sendText(req, res, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }, JSON.stringify(v));
 
   if (req.method === "POST" && url.pathname === "/share") {
     // From a Shortcut, never from a browser: a web page always says where it is from, and cannot add this header without asking first, which is refused.
@@ -644,13 +667,15 @@ export async function handleBoard(req: http.IncomingMessage, res: http.ServerRes
   }
   if (req.method !== "GET") return deny(405, "Not allowed.");
   if (url.pathname === "/") {
-    const nonce = crypto.randomBytes(16).toString("base64");
-    const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; media-src 'self' blob:; worker-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
-    return void res.writeHead(200, { ...COMMON, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": csp }).end(fs.readFileSync(path.join(here, "page.html"), "utf8").replace("__NONCE__", nonce).replaceAll("__NAME__", config.assistantName.replace(/[<>&"]/g, "")));
+    const page = pageNow();
+    const csp = `default-src 'none'; script-src 'sha256-${page.script}'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; media-src 'self' blob:; worker-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+    const tag = `"${page.v}"`;
+    if (req.headers["if-none-match"] === tag) return void res.writeHead(304, { ...COMMON, ETag: tag, "Cache-Control": "no-store" }).end();
+    return sendText(req, res, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", ETag: tag, "Content-Security-Policy": csp }, page.html, page.small);
   }
   if (url.pathname === "/state") return json(await boardState());
   if (await chatGet(req, url, res, json)) return;
-  // What runs on the phone when a notification arrives and the app is not open.
+  // What runs on the phone beside the page: it opens the kept copy, and shows a notification when the app is not open.
   if (url.pathname === "/sw.js") return void res.writeHead(200, { ...COMMON, "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache", "Content-Security-Policy": "default-src 'none'; connect-src 'self'" }).end(fs.readFileSync(path.join(here, "sw.js"), "utf8"));
   if (url.pathname === "/thread") {
     try {

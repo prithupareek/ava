@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import vm from "node:vm";
+import zlib from "node:zlib";
 import { tempDir } from "./helpers";
 
 // The board: what it shows is built by code, and what comes back from it reaches only the
@@ -297,8 +300,23 @@ test("the board: only the owner's own account reaches it, another site cannot ac
     assert.equal(get("SELECT done FROM list_items WHERE id = ?", bricks)!.done, 0);
 
     const page = await ask("GET", "/");
-    const nonce = page.text.match(/<script nonce="([^"]+)">/)![1];
-    assert.ok(page.headers["content-security-policy"].includes(`script-src 'nonce-${nonce}'`) && page.headers["content-security-policy"].includes("default-src 'none'"));
+    // Only the page's own script runs, by its fingerprint; nothing said on the page can add another.
+    const script = page.text.slice(page.text.indexOf("<script>") + 8, page.text.lastIndexOf("</script>"));
+    assert.equal(page.text.split("<script").length, 2);
+    const csp = page.headers["content-security-policy"];
+    assert.ok(csp.includes(`script-src 'sha256-${crypto.createHash("sha256").update(script).digest("base64")}';`) && csp.includes("default-src 'none'"));
+    // The phone opens its own copy, and learns from what the Mac says that there is a newer one.
+    assert.equal(JSON.parse((await ask("GET", "/state")).text).page, script.match(/PAGE = "([0-9a-f]{12})"/)![1]);
+    const same = await ask("GET", "/", { "if-none-match": page.headers.etag });
+    assert.deepEqual([same.status, same.text], [304, ""]);
+    assert.equal((await ask("GET", "/", { "if-none-match": page.headers.etag, "tailscale-user-login": "someone@example.com" })).status, 403);
+    // Made small for a phone that takes it so, and the same words.
+    const small = await new Promise<{ headers: any; body: Buffer }>((ok, bad) => http.get({ socketPath: sock, path: "/", headers: { "tailscale-user-login": OWNER, "accept-encoding": "gzip, br" } }, (res) => {
+      const got: Buffer[] = [];
+      res.on("data", (c) => got.push(c)).on("end", () => ok({ headers: res.headers, body: Buffer.concat(got) }));
+    }).on("error", bad));
+    assert.ok(small.headers["content-encoding"] === "gzip" && small.headers["content-security-policy"] === csp && small.body.length < page.text.length / 2);
+    assert.equal(zlib.gunzipSync(small.body).toString(), page.text);
     // It asks nothing of any other site.
     assert.doesNotMatch(page.text.replace(/http:\/\/www\.w3\.org\/2000\/svg/g, ""), /https?:\/\//);
     assert.equal((await ask("GET", "/fonts/barlow-500.woff2")).headers["content-type"], "font/woff2");
@@ -991,4 +1009,56 @@ test("the chat on the board: the same conversation, from the owner's own page on
     run("DELETE FROM kv WHERE key IN ('telegram_quiet', 'chat_earlier')");
     await empty();
   }
+});
+
+test("the phone opens its own copy of the page: with the Mac out of reach, a newer one the next time, and none once it is refused", async () => {
+  const code = fs.readFileSync(new URL("../src/board/sw.js", import.meta.url), "utf8");
+  const base = "https://mac.example-net.ts.net:8444";
+  const on: Record<string, (e: any) => void> = {};
+  let store = new Map<string, Response>();
+  let mac: (r: Request) => Response = () => new Response("first", { headers: { ETag: '"1"' } });
+  const asked: string[] = [];
+  class Req extends Request {
+    constructor(u: string, o?: RequestInit) {
+      super(new URL(u, base), o);
+    }
+  }
+  const caches = { open: async () => ({ match: async (n: string) => store.get(n)?.clone(), put: async (n: string, r: Response) => void store.set(n, r) }), delete: async () => ((store = new Map()), true) };
+  const self = { addEventListener: (n: string, f: (e: any) => void) => void (on[n] = f), skipWaiting: () => {}, clients: { claim: async () => {} }, location: new URL(base) };
+  vm.runInNewContext(code, { self, caches, URL, Request: Req, fetch: async (r: Request) => (asked.push(new URL(r.url).pathname), mac(r)) });
+  /** One thing the page asks for: what it is given (undefined: left to the network), once everything behind it has ended. */
+  const open = async (url: string, mode = "navigate", method = "GET") => {
+    let given: Promise<Response> | undefined;
+    const behind: Promise<unknown>[] = [];
+    on.fetch({ request: { url: base + url, mode, method }, respondWith: (p: Promise<Response>) => void (given = p), waitUntil: (p: Promise<unknown>) => void behind.push(p) });
+    const text = given && (await (await given).text());
+    await Promise.all(behind);
+    return text;
+  };
+  // The page's own requests for what is new, and everything it does, go straight to the Mac and are never kept.
+  for (const u of ["/state", "/chat?since=4", "/events", "/thread?k=x", "/picture?k=x", "/chat/file?id=1", "/sw.js"]) assert.equal(await open(u, "cors"), undefined, u);
+  assert.equal(await open("/do", "cors", "POST"), undefined);
+  assert.equal(await open("/", "cors"), undefined, "the page fetching a newer copy of itself");
+
+  const real = mac;
+  mac = (r) => (new URL(r.url).pathname === "/" ? real(r) : new Response("letters"));
+  assert.equal(await open("/#chat"), "first");
+  assert.equal(await open("/fonts/barlow-500.woff2", "cors"), "letters");
+  mac = () => {
+    throw new TypeError("no network");
+  };
+  assert.deepEqual([await open("/"), await open("/fonts/barlow-500.woff2", "cors")], ["first", "letters"], "with the Mac out of reach");
+  // Nothing newer: only asked. Something newer: the kept one now, that one the next time.
+  mac = (r) => (r.headers.get("if-none-match") === '"1"' ? new Response(null, { status: 304 }) : new Response("wrong"));
+  assert.deepEqual([await open("/"), await open("/")], ["first", "first"]);
+  mac = () => new Response("second", { headers: { ETag: '"2"' } });
+  assert.deepEqual([await open("/"), await open("/")], ["first", "second"]);
+  mac = () => new Response("oops", { status: 500 });
+  assert.deepEqual([await open("/"), await open("/")], ["second", "second"], "a failure is not kept");
+  // No longer let in: the copy goes.
+  mac = () => new Response("Not allowed.", { status: 403 });
+  await open("/");
+  assert.equal(store.size, 0);
+  assert.equal(await open("/"), "Not allowed.");
+  assert.equal(store.size, 0);
 });
