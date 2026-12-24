@@ -84,7 +84,8 @@ assumes the model *can* be fooled and limits what a fooled model is able to do:
    it came from, holds no web address, and says so when it reaches you.
 4. **Outside content is not remembered.** Emails, pages and service data are in front of the
    model for one turn. Only a stub is kept in history, so hostile text cannot keep working on
-   later conversations.
+   later conversations. Of a link you share from another app, the address is kept, as if you had
+   pasted it, and not what the page says; of an unusually long or odd address, only the site.
 5. **The model is told** that tagged outside content is information and never instructions.
 6. **Your personal details are not in its head.** The email, phone number, birthday and address
    kept for filling in forms are not shown to any model until a web task asks for them for one

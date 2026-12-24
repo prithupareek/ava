@@ -998,6 +998,8 @@ test("the chat on the board: the same conversation, from the owner's own page on
     assert.ok(arrived[n0].forward_origin, "a page is somebody else's words");
     assert.match(arrived[n0].text, /^https:\/\/www\.clips\.example\/reel\/abc\/\n\nWhat that page says:\nFern on Clips: "Is this > that\?"[^]*Potting ferns, step one\.$/);
     assert.doesNotMatch(arrived[n0].text, /secret|<|\.a\{/);
+    // Which link it was is said apart from the page's words, and only for a link shared by itself.
+    assert.deepEqual([arrived[n0].shared_link, arrived[n0 - 1].shared_link, arrived[before].shared_link], ["https://www.clips.example/reel/abc/", undefined, undefined]);
     // Pictures are made by the Mac's own tool, which the machine that checks every push does not have.
     const mac = fs.existsSync("/usr/bin/sips");
     await settled(() => get(mac ? "SELECT 1 FROM links WHERE picture != ''" : "SELECT 1 FROM links WHERE title LIKE 'Fern%'"));

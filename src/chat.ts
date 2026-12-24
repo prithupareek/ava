@@ -306,8 +306,10 @@ export async function ownerSays(m: FromOwner): Promise<number> {
     : { location: { latitude: m.latitude, longitude: m.longitude } };
   const row = keep({ tg, mine: true, via: "web", ...holds(body), ...(m.kind === "text" && m.replyTo ? { replyTo: m.replyTo } : {}) });
   madeHere.add(tg);
+  // A link shared by itself is the owner's own choice, like one they paste, and is said apart from what its page says.
+  const link = m.kind === "text" && m.passedOn && /^https?:\/\/\S+$/i.test(text) ? { shared_link: text } : {};
   const read = m.kind === "text" && m.page ? { text: `${text}\n\nWhat that page says:\n${m.page}` } : {};
-  await b.handleUpdate({ update_id: 0, message: { message_id: tg, ...person(), ...body, ...read } } as any);
+  await b.handleUpdate({ update_id: 0, message: { message_id: tg, ...person(), ...body, ...read, ...link } } as any);
   return row;
 }
 

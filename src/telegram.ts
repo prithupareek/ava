@@ -112,6 +112,15 @@ export function noLinkPreviews(bot: Bot) {
   });
 }
 
+/** A shared link as it is kept: the whole of a plain address, and only the site of one long or odd enough to have words hidden in it. */
+export function sharedLink(link: string): string {
+  try {
+    return link.length <= 200 && /^https?:\/\/[\w./?=&~@+:-]+$/i.test(link) ? link : `a page on ${new URL(link).hostname.slice(0, 100)}`;
+  } catch {
+    return "a page";
+  }
+}
+
 const forwarded = (m: { forward_origin?: unknown }) => Boolean(m.forward_origin);
 /**
  * The words that came with a photo or a file. On something forwarded they were written by
@@ -665,6 +674,12 @@ export function buildTelegram(bot: Bot, owner = config.telegramOwnerId) {
     // A forwarded message is someone else's writing: outside content, and not kept in history.
     if (ctx.message.forward_origin) {
       flush();
+      // A link they shared from another app (see ownerSays). Which link it was is kept, as if they had pasted it; what its page says is not.
+      const link = (ctx.message as { shared_link?: string }).shared_link;
+      if (link) {
+        const which = sharedLink(link);
+        return handle(ctx, `The user shared a link with you from another app: ${which}\nIt came through, and they see it in the chat as a card. This is what came with it:\n<forwarded_message>\n${neutralize(ctx.message.text)}\n</forwarded_message>`, true, `[The user shared a link here from another app, and it came through: ${which}. They see it in the chat as a card. What its page says is not kept between turns.]`);
+      }
       return handle(ctx, `The user forwarded you this message:\n<forwarded_message>\n${neutralize(ctx.message.text)}\n</forwarded_message>`, true, "[The user forwarded a message here. Its text is not kept between turns.]");
     }
     // A reply to one message says which it is to: "yes, that one" means nothing without it.
