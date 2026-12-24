@@ -120,6 +120,9 @@ test("WhatsApp: who is waiting on the owner, what is new, and searching by who w
   assert.ok(!who.includes("Lee Marsh"), "a chat the owner answered last is not waiting");
   const group = waiting.find((u) => u.group)!;
   assert.match(group.preview, /can you also book the table/);
+  // And the other way round: Lee was written to last. Dana answered under her other id, so nobody waits on her.
+  const mine = wa.waUnreplied(14, now);
+  assert.ok(mine.some((u) => u.who === "Lee Marsh") && !mine.some((u) => u.who === "Dana Okafor"));
 
   // What is new comes conversation by conversation, with what came just before.
   const fresh = wa.waSince(now - 250 * 60_000);

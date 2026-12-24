@@ -1,39 +1,21 @@
 import { formatTime } from "./config";
-import { all, kv, run, setKv } from "./db";
-import { connectorTools } from "./connectors";
+import { LastWord, lastWords } from "./conversations";
+import { all, run } from "./db";
 import { Invite, invitesWaiting } from "./invites";
 import { complete } from "./llm";
 import { tieTodos } from "./tie";
-import { macWaiting, sentToMany } from "./mac-mail";
-import { lookUp } from "./tools";
-import { mailQueryInput, mailTool } from "./tools/brief";
-import { googleTools } from "./tools/google";
-import { on, textsUnanswered } from "./tools/mac";
 import { ToolDef, neutralize } from "./tools/types";
-import { waUnanswered, whatsappOn } from "./whatsapp";
+import { WAIT_DAYS, refreshOwed } from "./waiting-on";
 
 /**
  * Who is waiting on the owner: every conversation, by text, WhatsApp or email, where the last
- * word is not theirs, and every invitation they have not answered. Worked out by code from the messages themselves each time it is asked
+ * word is not theirs (see conversations.ts), and every invitation they have not answered. Worked out by code from the messages themselves each time it is asked
  * for, so it never depends on what the assistant happened to read earlier or remembers.
  * What other people wrote is outside content, here as anywhere.
  */
-export interface Waiting {
-  /** "texts:<chat>", "whatsapp:<key>", "email:<thread id>" or "invite:<event id>". */
-  key: string;
-  where: "text" | "WhatsApp" | "email" | "calendar";
-  who: string;
-  at: number;
-  preview: string;
-  count: number;
-  /** Someone in their contacts, or a mail thread they have written in before. */
-  known: boolean;
+export interface Waiting extends Omit<LastWord, "mine"> {
   /** Whether it seems to need an answer. Judged from the words; never a reason to hide it, only to say it is less pressing. */
   need?: boolean;
-  /** More of what a mail says than the preview shows, for judging it. */
-  gist?: string;
-  /** All a mail says, as the inbox gave it: shown when its thread cannot be read just then. */
-  full?: string;
   /** Here because an open to-do says an answer is owed, wherever the conversation is filed. */
   tied?: boolean;
   /** For an invitation: what it is to. */
@@ -71,102 +53,14 @@ export async function judgeReplies(rows: Waiting[], now = Date.now()): Promise<b
   return true;
 }
 
-const AUTOMATED = /no-?reply|do-?not-?reply|notification|mailer|newsletter|digest|receipts?|billing|invoice|alerts?@|updates?@|news@|info@|hello@|team@|support@|marketing|bounce|calendar-notification|@.*\.(?:substack|mailchimp|sendgrid)\./i;
-
-interface Mail {
-  thread: string;
-  from: string;
-  subject: string;
-  at: number;
-  preview: string;
-  gist: string;
-  full: string;
-}
-/** Mail the calendar sends about somebody's answer, or about an invitation the calendar itself already shows. */
-const CALENDAR_MAIL = /^\s*(?:accepted|declined|tentative(?:ly accepted)?|cancell?ed(?: event)?|(?:updated )?invitation(?: from [^:]+)?)\s*:/i;
-function mailsIn(json: unknown, out: Mail[] = [], depth = 0): Mail[] {
-  if (!json || typeof json !== "object" || depth > 5) return out;
-  if (Array.isArray(json)) {
-    for (const x of json) mailsIn(x, out, depth + 1);
-    return out;
-  }
-  const o = json as Record<string, any>;
-  if (typeof o.subject === "string" && (o.sender || o.from || o.to)) {
-    const when = o.messageTimestamp || o.internalDate || o.date;
-    const at = when ? (Number.isFinite(Number(when)) ? Number(when) : Date.parse(String(when))) : 0;
-    out.push({ thread: String(o.threadId ?? o.thread_id ?? o.messageId ?? o.id ?? ""), from: String(o.sender ?? o.from ?? ""), subject: o.subject, at: Number.isNaN(at) ? 0 : at, preview: String(o.preview?.body ?? o.snippet ?? o.messageText ?? "").replace(/\s+/g, " ").slice(0, 100), gist: String(o.messageText || o.preview?.body || o.snippet || "").replace(/\s+/g, " ").slice(0, 600), full: String(o.messageText ?? "").slice(0, 20_000) });
-    return out;
-  }
-  for (const v of Object.values(o)) mailsIn(v, out, depth + 1);
-  return out;
-}
-const parse = (text: string): Mail[] => {
-  const start = text.indexOf("{");
-  if (start < 0) return [];
-  try {
-    return mailsIn(JSON.parse(text.slice(start, text.lastIndexOf("}") + 1)));
-  } catch {
-    return [];
-  }
-};
-
-let mailCache: { at: number; days: number; rows: Waiting[] } | undefined;
-/** Mail threads from a person, in the inbox, that the owner has not written back in since the newest message arrived. */
-async function mailWaiting(days: number, now: number): Promise<Waiting[]> {
-  if (mailCache && mailCache.days === days && now - mailCache.at < 5 * 60_000) return mailCache.rows;
-  const tool = mailTool([...googleTools, ...(await connectorTools())]);
-  if (!tool) return [];
-  const inbox = parse(await lookUp(tool, mailQueryInput(tool, `in:inbox -category:promotions -category:social -category:updates -category:forums newer_than:${days}d`, 60), "needs a reply"));
-  const sent = parse(await lookUp(tool, mailQueryInput(tool, `in:sent newer_than:${days}d`, 80), "needs a reply"));
-  const answered = new Map<string, number>();
-  // Which address this service is signed in to, so the same account in the Mac's Mail app is not read a second time.
-  const own = sent[0]?.from.match(/[^\s<>"]+@[^\s<>"]+/)?.[0]?.toLowerCase();
-  if (own && kv("connected_mail") !== own) setKv("connected_mail", own);
-  for (const m of sent) if (m.thread) answered.set(m.thread, Math.max(answered.get(m.thread) ?? 0, m.at));
-  const newest = new Map<string, Mail & { count: number }>();
-  for (const m of inbox) {
-    if (!m.thread || AUTOMATED.test(m.from) || CALENDAR_MAIL.test(m.subject)) continue;
-    const had = newest.get(m.thread);
-    if (!had || m.at > had.at) newest.set(m.thread, { ...m, count: (had?.count ?? 0) + 1 });
-    else had.count++;
-  }
-  const rows: Waiting[] = [];
-  for (const m of newest.values()) {
-    const mine = answered.get(m.thread);
-    if (mine !== undefined && mine >= m.at) continue;
-    rows.push({ key: `email:${m.thread}`, where: "email", who: m.from.replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "").trim() || m.from, at: m.at, preview: `${m.subject}${m.preview ? `: ${m.preview}` : ""}`.slice(0, 140), count: m.count, known: mine !== undefined, gist: `${m.subject}: ${m.gist}`, full: m.full });
-  }
-  mailCache = { at: now, days, rows };
-  return rows;
-}
-
-/** The same for every other account signed in on this Mac, from the Mail app's own index. */
-async function macMailWaiting(days: number, now: number): Promise<Waiting[]> {
-  const rows = macWaiting(days, now).filter((m) => !AUTOMATED.test(m.from) && !CALENDAR_MAIL.test(m.subject));
-  const many = await sentToMany(rows.filter((m) => !m.wroteIn).map((m) => m.id));
-  return rows
-    .filter((m) => !many.has(m.id))
-    .map((m) => ({ key: `email:mac-${m.conversation ? `c${m.conversation}-${m.account.id.slice(0, 8)}` : `m${m.id}`}`, where: "email" as const, who: m.from.replace(/\s*<[^>]*>\s*$/, "").trim() || m.from, at: m.at, preview: `${m.subject}${m.preview ? `: ${m.preview}` : ""}`.slice(0, 140), count: m.count, known: m.wroteIn, gist: `${m.subject}: ${m.preview}` }));
-}
-
 /** Everyone waiting on the owner, people they know first, then newest first. A place that cannot be read just now is left out and named in `missed`. */
 export async function needsReply(days = 14, now = Date.now()): Promise<{ rows: Waiting[]; missed: string[] }> {
-  const rows: Waiting[] = [];
-  const missed: string[] = [];
-  const attempt = async (name: string, fn: () => Waiting[] | Promise<Waiting[]>) => {
-    try {
-      rows.push(...(await fn()));
-    } catch (e) {
-      console.warn(`[needs a reply] could not read ${name}: ${(e as Error).message.slice(0, 120)}`);
-      missed.push(name);
-    }
-  };
-  if (on("messages")) await attempt("texts", () => textsUnanswered(days, now).map((t) => ({ key: `texts:${t.chat}`, where: "text" as const, who: t.who, at: t.at, preview: t.preview, count: t.count, known: t.known })));
-  if (whatsappOn()) await attempt("WhatsApp", () => waUnanswered(days, now).map((u) => ({ key: `whatsapp:${u.key}`, where: "WhatsApp" as const, who: u.who, at: u.at, preview: u.preview, count: u.count, known: !/^an unknown number|^someone not in your contacts|not in your contacts\)/.test(u.who) })));
-  // Mail and the calendar are asked for over the internet, which fails now and then: what was read a little while ago is better than nobody.
-  await attempt("email", () => mailWaiting(days, now).catch((e) => (mailCache && now - mailCache.at < 2 * 3600_000 ? mailCache.rows : Promise.reject(e))));
-  if (on("mail")) await attempt("the Mail app", () => macMailWaiting(days, now));
-  await attempt("the calendar", async () => (await invitesWaiting(now)) ?? []);
+  // One reading serves both: who is waiting on them, and who they are waiting on.
+  const said = await lastWords(Math.max(days, WAIT_DAYS), now);
+  refreshOwed(said, now);
+  const rows: Waiting[] = said.rows.filter((w) => !w.mine && w.at >= now - days * 24 * 3600_000);
+  const missed = [...said.missed];
+  await invitesWaiting(now).then((i) => rows.push(...(i ?? [])), (e) => (console.warn(`[needs a reply] could not read the calendar: ${(e as Error).message.slice(0, 120)}`), missed.push("the calendar")));
   // A conversation they ticked as needing no answer stays off the list until something newer arrives in it.
   // Keys are compared without regard to case: the assistant gives them back in lower case.
   const dismissed = new Map<string, number>();

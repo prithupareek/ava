@@ -1,4 +1,5 @@
 import { notify } from "./notify";
+import { waitLine, waitsNow } from "./waiting-on";
 import { modelWorkedSince } from "./health";
 import { plainWords } from "./tools/schedule";
 import { followedAccounts } from "./mac-mail";
@@ -124,7 +125,7 @@ async function openNow(): Promise<string> {
   const now = Date.now();
   const { mine } = await openList(now, { replies: false });
   const things = mine.slice(0, 70).map((t) => `- ${t.key} | ${dueWords(t, now)}${t.project ? ` | project: ${neutralize(t.project.name)}` : ""}${t.comes !== undefined ? ` | reminder ${formatTime(t.comes)}` : t.reminded !== undefined ? ` | reminded ${formatTime(t.reminded)}, not done` : ""} | ${neutralize(t.text.slice(0, 200))}`);
-  const waiting = all("SELECT id, who, where_ AS place, about, quiet FROM watches WHERE enabled = 1 ORDER BY id DESC LIMIT 15").map((w) => `- wait:${w.id} | waiting to hear from ${neutralize(String(w.who))} (${w.place}${w.quiet ? "" : "; they are told by the watch itself when this arrives"})${w.about ? `: ${neutralize(String(w.about))}` : ""}`);
+  const waiting = waitsNow(now).slice(0, 25).map((w) => waitLine(w, now));
   return [...things, ...waiting].join("\n") || "(nothing is open)";
 }
 

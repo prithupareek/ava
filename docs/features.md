@@ -20,6 +20,11 @@ Everything here works by text in Telegram and, unless it says otherwise, on a ph
 - **Nothing leaves the list by itself.** Not when a date passes, not when a reminder goes off,
   not when the last step is ticked: it asks. One thing is on the list once, and what happens on
   it (someone wrote back, a date was agreed) is added to it with where that was seen.
+- **Who you are waiting on.** Texts, WhatsApps and emails where you had the last word and need
+  something back, whoever sent them: you on your phone, or the assistant. Each says what you
+  asked for and how long ago, and is gone when they answer. A task it is a step of says so.
+  After three working days (holidays do not count, and not long before a day you named) it
+  offers a follow-up, drafted for you to send. "Stop waiting on Ada" takes one off.
 - **Who is waiting on you.** People who seem to need an answer are on the list, from texts,
   WhatsApp and email, and so are calendar invitations you have not answered. A thank-you or a
   bare link is counted, not listed; so is mail from someone new until it is judged to want an

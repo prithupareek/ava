@@ -403,6 +403,10 @@ for (const sql of [
   "CREATE INDEX IF NOT EXISTS jobs_item ON jobs (item_id)",
   // Whether a to-do looks like one that could be handed over, judged once for its words.
   "CREATE TABLE IF NOT EXISTS job_fit (item_id INTEGER PRIMARY KEY, print TEXT NOT NULL, fit INTEGER NOT NULL)",
+  // What the owner wrote last in a conversation, and whether it asks for something: who they are waiting on (see waiting-on.ts).
+  "CREATE TABLE IF NOT EXISTS owed (key TEXT PRIMARY KEY, at INTEGER NOT NULL, who TEXT NOT NULL, place TEXT NOT NULL, said TEXT NOT NULL, asks INTEGER, what TEXT NOT NULL DEFAULT '', day TEXT, item INTEGER, heard TEXT NOT NULL DEFAULT '', hush INTEGER NOT NULL DEFAULT 0, offered INTEGER NOT NULL DEFAULT 0, open INTEGER NOT NULL DEFAULT 1)",
+  // Waits the program once began by itself after sending something. The table above has them now; a watch is only what they asked for.
+  "UPDATE watches SET enabled = 0 WHERE quiet = 1",
   // An approval card's parts, so it can be laid out and not only printed (see chat.ts).
   "ALTER TABLE chat_log ADD COLUMN card TEXT",
   "CREATE INDEX IF NOT EXISTS chat_log_tg ON chat_log (tg)",

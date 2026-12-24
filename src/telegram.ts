@@ -26,6 +26,7 @@ import { answerReminder } from "./scheduler";
 import { keepPdf } from "./tools/pdf";
 import { saveLocation } from "./tools/reach";
 import { firstLine, neutralize } from "./tools/types";
+import { waitWords, waitsNow } from "./waiting-on";
 import { listWorkers } from "./workers";
 
 const TELEGRAM_MAX = 4096;
@@ -432,11 +433,11 @@ export function buildTelegram(bot: Bot, owner = config.telegramOwnerId) {
 
   bot.command("tasks", async (ctx) => {
     const workers = listWorkers().map((w) => `[${w.id}] ${w.title} | ${w.status}${w.status === "running" && w.activity ? ` | ${w.activity}` : ""}`);
-    const watching = all("SELECT id, who, where_ AS place, until FROM watches WHERE enabled = 1 ORDER BY id").map((w) => `[${w.id}] ${w.who} by ${w.place === "texts" ? "text" : w.place}, until ${formatTime(w.until)}`);
+    const watching = waitsNow().map((w) => waitWords(w));
     const scheduled = all("SELECT id, name, cron, next_run FROM tasks WHERE enabled = 1 ORDER BY next_run").map(
       (t) => `[${t.id}] ${t.name} | ${t.cron ? `repeats (${t.cron})` : "once"} | next ${formatTime(t.next_run)}`,
     );
-    await ctx.reply(`Background tasks:\n${workers.join("\n") || "none"}\n\nScheduled:\n${scheduled.join("\n") || "none"}\n\nWatching for a reply from:\n${watching.join("\n") || "nobody"}`);
+    await ctx.reply(`Background tasks:\n${workers.join("\n") || "none"}\n\nScheduled:\n${scheduled.join("\n") || "none"}\n\nWaiting to hear from:\n${watching.join("\n") || "nobody"}`);
   });
 
   // What it has stored about you, readable and deletable without going through the model.

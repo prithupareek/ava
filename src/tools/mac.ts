@@ -372,6 +372,23 @@ export function textsUnanswered(days = 14, now = Date.now()): Array<{ who: strin
   return out.sort((a, b) => b.at - a.at);
 }
 
+/** Conversations where the owner had the last word: who it was to, and all they wrote since the other side last did. A thumbs-up from the other side is an answer. */
+export function textsUnreplied(days = 14, now = Date.now()): Array<{ who: string; chat: string; group: boolean; at: number; said: string; count: number }> {
+  if (!on("messages")) return [];
+  const byChat = new Map<string, Text[]>();
+  for (const t of readTexts("AND m.date > ?", [toAppleNs(now - days * 86_400_000)], 2500, true)) byChat.set(t.chat, [...(byChat.get(t.chat) ?? []), t]);
+  const out: ReturnType<typeof textsUnreplied> = [];
+  for (const [chat, all] of byChat) {
+    // A reaction of the owner's own is not something to be answered.
+    const list = all.filter((t) => !(t.fromMe && t.reaction));
+    if (!list[0]?.fromMe || (!list[0].group && isOwner(chat)) || /^\+?\d{3,6}$/.test(chat.replace(/[\s()-]/g, ""))) continue;
+    const theirs = list.findIndex((t) => !t.fromMe);
+    const run = (theirs < 0 ? list : list.slice(0, theirs)).slice(0, 4).reverse();
+    out.push({ who: list[0].group ? `the group "${chat}"` : chat, chat, group: list[0].group, at: list[0].at, said: run.map((t) => t.text.replace(/\s+/g, " ").slice(0, 400)).join(" / ").slice(-700), count: run.length });
+  }
+  return out.sort((a, b) => b.at - a.at);
+}
+
 /** The pictures and files sent with these messages, as Messages keeps them. */
 function sentWith(ids: number[]): Map<number, Array<{ id: string; file: string; name: string; picture: boolean }>> {
   const out = new Map<number, Array<{ id: string; file: string; name: string; picture: boolean }>>();

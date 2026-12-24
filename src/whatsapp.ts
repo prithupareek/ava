@@ -356,6 +356,19 @@ export function waUnanswered(days = 14, now = Date.now()): Unanswered[] {
   return out.sort((a, b) => b.at - a.at);
 }
 
+/** Conversations where the owner had the last word, and what they wrote since the other side last did. */
+export function waUnreplied(days = 14, now = Date.now()): Array<{ key: string; who: string; group: boolean; at: number; said: string; count: number }> {
+  const since = now - days * 24 * 3600_000;
+  const own = config.ownerPhone?.replace(/\D/g, "");
+  return [...(load()?.chats.values() ?? [])].flatMap((c) => {
+    const last = c.messages.at(-1);
+    if (!last?.mine || last.at < since || (own && !c.group && c.jids.some((j) => j.startsWith(`${own}@`)))) return [];
+    const run = c.messages.slice(c.messages.findLastIndex((m) => !m.mine) + 1).filter((m) => m.at >= since).slice(-4);
+    const said = run.map((m) => short((m.text || (m.media ? `[${m.media}]` : "")).replace(/\s+/g, " "), 400)).filter(Boolean).join(" / ");
+    return said ? [{ key: c.key, who: c.group ? `the group "${c.name}"` : c.name, group: c.group, at: last.at, said: said.slice(-700), count: run.length }] : [];
+  }).sort((a, b) => b.at - a.at);
+}
+
 /** What someone has written since a time, in whichever of their ids it arrived under. For a wait on a reply. */
 export function waRepliesSince(address: string, since: number): { who: string; lines: string[] } | undefined {
   const ix = load();

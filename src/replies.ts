@@ -64,7 +64,7 @@ const nameIn = (from: string) => from.replace(/\s*<[^>]*>\s*$/, "").replace(/^"|
 /** What they wrote this time, without the earlier mail quoted under it. */
 export function withoutQuoted(text: string): string {
   const lines = text.replace(/\r/g, "").split("\n");
-  const cut = lines.findIndex((l, i) => /^\s*>/.test(l) || /^\s*-{2,}\s*(original|forwarded) message/i.test(l) || (/^\s*On\b.{8,}/.test(l) && /\bwrote:\s*$/.test(`${l} ${lines[i + 1] ?? ""}`.trim())) || (/^\s*From:\s/.test(l) && /^\s*(Sent|Date|To):\s/.test(lines[i + 1] ?? "")));
+  const cut = lines.findIndex((l, i) => /^\s*>/.test(l) || /^\s*-{2,}\s*(original|forwarded) message/i.test(l) || (/^\s*On\b.{8,}/.test(l) && [l, `${l} ${lines[i + 1] ?? ""}`].some((x) => /\bwrote:\s*$/.test(x.trim()))) || (/^\s*From:\s/.test(l) && /^\s*(Sent|Date|To):\s/.test(lines[i + 1] ?? "")));
   const own = (cut > 0 ? lines.slice(0, cut) : lines).join("\n").trim();
   return (own || text.trim()).replace(/\n{3,}/g, "\n\n");
 }
@@ -163,11 +163,15 @@ export function mailThread(text: string, own: string[] = config.ownerEmails, fet
   for (const m of list) if ((m.labelIds ?? []).includes("SENT")) addresses(m.sender ?? m.from).forEach((a) => me.add(a));
   const mine = (m: any) => (m.labelIds ?? []).includes("SENT") || addresses(m.sender ?? m.from).some((a) => me.has(a));
   const sorted = list.filter((m) => !(m.labelIds ?? []).some((l: string) => l === "DRAFT" || (l === "TRASH" && !binned))).sort((a, b) => time(a) - time(b));
-  const last = sorted.filter((m) => !mine(m)).at(-1);
+  const theirs = sorted.filter((m) => !mine(m)).at(-1);
+  // Nobody else has written in it yet: a follow-up goes to whoever the owner wrote to.
+  const last = theirs ?? sorted.at(-1);
   if (!last) throw new ToolError("There is nobody to answer in that thread.");
-  for (const a of addresses(header(last, "delivered-to"))) me.add(a);
-  const from = String(last.sender ?? last.from);
-  const address = addresses(header(last, "reply-to")).find((a) => !me.has(a)) ?? addresses(from)[0];
+  if (theirs) for (const a of addresses(header(last, "delivered-to"))) me.add(a);
+  const written = (header(last, "to") || String(last.to ?? "")).match(/(?:"[^"]*"|[^,"])+/g)?.map((t) => t.trim()).find((t) => addresses(t).some((a) => !me.has(a)));
+  if (!theirs && !written) throw new ToolError("There is nobody to answer in that thread.");
+  const from = theirs ? String(last.sender ?? last.from) : written!;
+  const address = (theirs && addresses(header(last, "reply-to")).find((a) => !me.has(a))) || addresses(from)[0];
   if (!address) throw new ToolError("The address to answer could not be read.");
   const others = [...new Set([...addresses(from), ...addresses(header(last, "to") || last.to), ...addresses(header(last, "cc"))])].filter((a) => a !== address && !me.has(a)).slice(0, 30);
   const name = nameIn(from);
@@ -314,7 +318,7 @@ export const draftTools: ToolDef[] = [
   {
     name: "reply_draft",
     description:
-      "Put the draft of a reply on their board, in the conversation they pressed \"Draft reply\" on. Only for that: when an <asked_on_their_board> message asks for one, with the key it gives. It is shown to them to read, change and send themselves; it sends nothing. A reply they ask for in the chat or on a call is put up to be sent as usual, not here.",
+      "Put the draft of a reply on their board, in the conversation they pressed \"Draft reply\" on. Only for that, or when a <waiting_on> message asks for a follow-up; with the key it gives. It is shown to them to read, change and send themselves; it sends nothing. A reply they ask for in the chat or on a call is put up to be sent as usual, not here.",
     risk: "safe",
     input_schema: {
       type: "object",

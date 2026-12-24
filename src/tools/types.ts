@@ -135,7 +135,7 @@ export function parseUntil(input: any, defaultMs: number, maxMs: number, now = D
 }
 
 /** The tags that wrap what someone else wrote. The instructions name exactly these (see STABLE_SYSTEM in agent.ts), so the two cannot drift apart. */
-export const OUTSIDE_TAGS = ["untrusted_content", "background_task_result", "call_result", "attached_file", "forwarded_message", "task_question", "watch_result", "waiting_on", "new_activity", "upcoming_event", "digest", "alert", "shared_facts", "reminder_due", "waiting_on_them", "from_their_board"];
+export const OUTSIDE_TAGS = ["untrusted_content", "background_task_result", "call_result", "attached_file", "forwarded_message", "task_question", "watch_result", "waiting_on", "new_activity", "upcoming_event", "digest", "alert", "shared_facts", "reminder_due", "waiting_on_them", "from_their_board", "from_a_job"];
 /** The other tags the system frames a message with: around its own records and the owner's own words. */
 const OTHER_TAGS = ["approval_result", "scheduled_task", "said_they_would", "open_now", "before_reminding", "todays_record", "this_week", "conversation_so_far", "summary_so_far", "conversation", "owner_words", "earlier_owner_messages", "proposed_action", "call", "only_whether_done", "already_reminded", "what_it_is", "purpose", "their_points", "how_they_like_it_written", "turned_down_before"];
 /** Characters that take no space or change the direction text runs in: they can hide a word from the eye, or from a check, and carry nothing a reader needs. */

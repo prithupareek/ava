@@ -29,8 +29,6 @@ import { notify } from "./notify";
 
 export type Where = "texts" | "email" | "whatsapp";
 const EVERY_MS: Record<Where, number> = { texts: 60_000, email: 3 * 60_000, whatsapp: 3 * 60_000 };
-/** Nobody is waiting on these minute by minute. */
-const QUIET_EVERY_MS = 30 * 60_000;
 const DEFAULT_DAYS = 3;
 const MAX_DAYS = 30;
 
@@ -102,25 +100,10 @@ export async function checkWatches(now = Date.now()): Promise<void> {
           return "";
         }
       };
-      if (now >= w.until && w.quiet) {
-        // They sent something that asked for an answer, and none has come.
-        run("UPDATE watches SET enabled = 0 WHERE id = ?", w.id);
-        if (await lastLook()) {
-          run("UPDATE watches SET hits = hits + 1 WHERE id = ?", w.id);
-          continue;
-        }
-        // They said to keep waiting and not to be asked again: it ends without a word.
-        if (w.no_nudge) continue;
-        const days = Math.max(1, Math.round((now - w.created_at) / (24 * 3600_000)));
-        await reportToMain(
-          `<waiting_on id="${w.id}" who="${neutralize(w.who)}" where="${w.where}" days="${days}">\n${neutralize(w.about ?? "")}\n</waiting_on>\nThey sent this to ${w.who} ${days} day${days === 1 ? "" : "s"} ago and nothing has come back. This wait is already over and off the list: do not settle or close it. First check that they have not dealt with it some other way since (the thread, their calendar, what was settled); if they have, reply with exactly NOTHING_TO_REPORT. Otherwise tell them in one short line, and ask if they want you to nudge. Do not draft or send anything yet.`,
-          `[No reply had come from ${w.who} after ${days} day(s) and you told them.]`,
-          true,
-        ).catch((e) => console.error("[watch] could not report:", e));
-        continue;
-      }
       if (now >= w.until && !(await lastLook())) {
         run("UPDATE watches SET enabled = 0 WHERE id = ?", w.id);
+        // They said to keep waiting and not to be asked again: it ends without a word.
+        if (w.no_nudge) continue;
         await reportToMain(
           `<watch_result id="${w.id}" outcome="ended">\nNothing arrived from ${neutralize(w.who)} by ${w.where === "texts" ? "text" : w.where} before the watch ran out.\n</watch_result>\nThe watch they asked for has ended without a reply. Tell them in one short line, and offer nothing else.`,
           `[The watch for ${w.who} ended with no reply and you told them.]`,
@@ -129,7 +112,7 @@ export async function checkWatches(now = Date.now()): Promise<void> {
         ).catch((e) => console.error("[watch] could not report:", e));
         continue;
       }
-      if (now - (w.checked_at ?? 0) < (w.quiet ? QUIET_EVERY_MS : EVERY_MS[w.where as Where])) continue;
+      if (now - (w.checked_at ?? 0) < EVERY_MS[w.where as Where]) continue;
       run("UPDATE watches SET checked_at = ? WHERE id = ?", now, w.id);
       let found = "";
       try {
@@ -141,19 +124,12 @@ export async function checkWatches(now = Date.now()): Promise<void> {
         run("UPDATE watches SET failures = ? WHERE id = ?", failures, w.id);
         if (failures >= 10) {
           run("UPDATE watches SET enabled = 0 WHERE id = ?", w.id);
-          // A wait the assistant began by itself ends quietly; only a watch they asked for is worth a word.
-          if (w.quiet) continue;
           incident("watch failed", `${w.who} (${w.where}): ${(e as Error).message}`);
           await reportToMain(`<watch_result id="${w.id}" outcome="failed">\nI could not keep checking ${w.where} for ${neutralize(w.who)}: ${neutralize((e as Error).message)}\n</watch_result>\nTell them the watch stopped and why, in one short line.`, `[The watch for ${w.who} stopped working and you told them.]`, true).catch(() => {});
         }
         continue;
       }
       if (!found) continue;
-      // Waiting on someone and they answered: that is the end of it, and the owner will see the reply themselves.
-      if (w.quiet) {
-        run("UPDATE watches SET enabled = 0, hits = hits + 1 WHERE id = ?", w.id);
-        continue;
-      }
       console.log(`[watch] something from ${w.who} (${w.where})`);
       // From now on only what comes after this counts, and unless asked to keep going, that is it.
       run("UPDATE watches SET since = ?, enabled = ?, hits = hits + 1 WHERE id = ?", now, w.keep ? 1 : 0, w.id);
@@ -207,51 +183,23 @@ export const watchTools: ToolDef[] = [
   },
 ];
 
-const ASKS = /\?|\b(let me know|can you|could you|would you|are you|will you|do you|when (?:are|can|would|is)|what time|available|free (?:on|at|to|for)|rsvp|thoughts|get back to me|confirm)\b/i;
-const WAIT_DAYS: Record<Where, number> = { texts: 2, whatsapp: 2, email: 3 };
-
 /**
- * Something was just sent to a person on the owner's behalf. If it asked for an answer, start
- * waiting on it quietly: nothing is said when the reply comes (they will see it themselves),
- * and they are told only if a few days pass with none.
+ * Something was just sent to a person on the owner's behalf: a to-do set about that very
+ * conversation is done. (That an answer is now being waited on needs nothing here: it is read
+ * from the conversation itself, whoever wrote in it. See waiting-on.ts.)
  */
 export function sentTo(tool: string, input: unknown): void {
   try {
     const i = (input && typeof input === "object" ? input : {}) as Record<string, any>;
-    // A to-do set about this very conversation is done now that the reply has gone.
-    try {
-      const thread = [i.thread_id, i.threadId].find((v) => typeof v === "string" && v.trim());
-      const jid = [i.recipient, i.chat_jid, i.jid].find((v) => typeof v === "string" && /@/.test(v));
-      // A WhatsApp conversation is keyed on the list by the person behind the address, not by the address a send names.
-      const chat = jid && /whatsapp/i.test(tool) ? waChatFor(String(jid).trim())?.key : undefined;
-      const keys = [thread && /gmail|e?mail/i.test(tool) ? `email:${String(thread).trim()}` : "", jid && /whatsapp/i.test(tool) ? `whatsapp:${String(jid).trim()}` : "", chat ? `whatsapp:${chat}` : ""].filter(Boolean);
-      const closed = keys.length ? answeredIn(keys) : [];
-      if (closed.length) void notify(`Closed on your list, since your reply went out: ${closed.join("; ")}.\nIf that's wrong, tell me and I'll put it back.`, { quiet: true }).catch(() => {});
-    } catch (e) {
-      console.error("[list] could not close what the reply answers:", (e as Error).message);
-    }
-    const words = [i.text, i.message, i.message_body, i.body].find((v) => typeof v === "string" && v.trim()) as string | undefined;
-    // Mail sent from the Mac's own Mail app is answered there, where this cannot look: no wait is begun
-    // for it, since one that can never see the reply would end in a wrong "no answer yet".
-    if (tool === "mail_send") return;
-    if (!words || !ASKS.test(words)) return;
-    const where: Where | undefined = tool === "texts_send" ? "texts" : /whatsapp.*send_message/i.test(tool) ? "whatsapp" : /gmail|e?mail/i.test(tool) && /send|reply/i.test(tool) ? "email" : undefined;
-    const to = [i.to, i.recipient_email, i.recipient, i.to_email].find((v) => typeof v === "string" && v.trim()) as string | undefined;
-    if (!where || !to) return;
-    // For mail, everyone it went to: the first address and anyone else on it. Only plain addresses, from the send the owner approved.
-    const others = where === "email" ? ["extra_recipients", "cc", "to"].flatMap((k) => (Array.isArray(i[k]) ? i[k] : typeof i[k] === "string" ? String(i[k]).split(",") : [])).map((a: unknown) => String(a).replace(/^.*<([^>]+)>.*$/, "$1").trim()).filter((a) => plainAddress(a)) : [];
-    const everyone = where === "email" ? [...new Set([to.trim(), ...others])].filter(plainAddress).slice(0, 8).join(",") || to : to;
-    const now = Date.now();
-    // One wait per person and place: the newest thing sent is what is being waited on.
-    run("UPDATE watches SET enabled = 0 WHERE enabled = 1 AND quiet = 1 AND where_ = ? AND (lower(who) = lower(?) OR lower(address) = lower(?))", where, to, to);
-    // A WhatsApp group is known to the service by a long id: that is kept for looking, and people are shown a name.
-    // Who a WhatsApp id is comes from the assistant's own index of the store, by code, never from a name the model supplied.
-    const who = /@(g\.us|s\.whatsapp\.net|lid)$/i.test(to) || /^\d{9,}$/.test(to) ? (where === "whatsapp" ? waWho(to) : undefined) ?? (/@g\.us$/i.test(to) ? "the group chat" : "them") : to;
-    const r = run("INSERT INTO watches (who, where_, address, about, since, until, keep, enabled, created_at, quiet) VALUES (?, ?, ?, ?, ?, ?, 0, 1, ?, 1)", who, where, where === "texts" ? null : everyone, words.replace(/\s+/g, " ").slice(0, 200), now, now + WAIT_DAYS[where] * 24 * 3600_000, now);
-    // A lasting thing that code began on its own: it leaves a line, so it can be traced to the send that caused it.
-    audit({ label: "watch" }, "wait_for_reply", { id: Number(r.lastInsertRowid), where, days: WAIT_DAYS[where], after: tool }, "started by code after an approved send");
+    const thread = [i.thread_id, i.threadId].find((v) => typeof v === "string" && v.trim());
+    const jid = [i.recipient, i.chat_jid, i.jid].find((v) => typeof v === "string" && /@/.test(v));
+    // A WhatsApp conversation is keyed on the list by the person behind the address, not by the address a send names.
+    const chat = jid && /whatsapp/i.test(tool) ? waChatFor(String(jid).trim())?.key : undefined;
+    const keys = [thread && /gmail|e?mail/i.test(tool) ? `email:${String(thread).trim()}` : "", jid && /whatsapp/i.test(tool) ? `whatsapp:${String(jid).trim()}` : "", chat ? `whatsapp:${chat}` : ""].filter(Boolean);
+    const closed = keys.length ? answeredIn(keys) : [];
+    if (closed.length) void notify(`Closed on your list, since your reply went out: ${closed.join("; ")}.\nIf that's wrong, tell me and I'll put it back.`, { quiet: true }).catch(() => {});
   } catch (e) {
-    console.error("[watch] could not start waiting on a reply:", (e as Error).message);
+    console.error("[list] could not close what the reply answers:", (e as Error).message);
   }
 }
 

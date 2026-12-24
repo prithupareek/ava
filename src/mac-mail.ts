@@ -35,8 +35,10 @@ export interface MacThread {
 }
 
 const hasLabels = (db: ReturnType<typeof openReadOnly>) => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'labels'").get());
-/** Conversations in an inbox where the last word is not the owner's. */
-export function macWaiting(days: number, now = Date.now(), accounts = followedAccounts()): MacThread[] {
+const one = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim();
+const subjectOf = (r: any) => one(`${one(r.prefix)} ${one(r.subject)}`) || "(no subject)";
+/** Every conversation in these accounts, its messages newest first, each marked with whether it is the owner's. `pick` is given them while the index is open. */
+function threadsIn<T>(days: number, now: number, accounts: MailAccount[], pick: (list: any[], account: MailAccount, db: ReturnType<typeof openReadOnly>) => T | undefined): T[] {
   if (!accounts.length) return [];
   const db = openReadOnly(indexFile());
   try {
@@ -59,21 +61,38 @@ export function macWaiting(days: number, now = Date.now(), accounts = followedAc
       const key = Number(r.conversation) ? `${account}|${r.conversation}` : `${account}|m${r.id}`;
       threads.set(key, [...(threads.get(key) ?? []), { ...r, account, mine: own.has(String(r.address ?? "").toLowerCase()) || /\/[^/]*Sent[^/]*$/i.test(String(r.url)) }]);
     }
-    const out: MacThread[] = [];
-    for (const list of threads.values()) {
-      if (list[0].mine) continue;
-      const since = list.findIndex((r) => r.mine);
-      const theirs = (since < 0 ? list : list.slice(0, since)).filter((r) => r.inbox);
-      const r = theirs[0];
-      if (!r) continue;
-      const one = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim();
-      out.push({ account: accounts.find((a) => a.id === r.account)!, conversation: Number(r.conversation), id: Number(r.id), at: Number(r.at) * 1000, from: [one(r.name), one(r.address) && `<${one(r.address)}>`].filter(Boolean).join(" ") || "unknown", subject: one(`${one(r.prefix)} ${one(r.subject)}`) || "(no subject)", preview: one(r.summary).slice(0, 600), count: theirs.length, wroteIn: since >= 0 });
-    }
-    return out;
+    return [...threads.values()].flatMap((list) => pick(list, accounts.find((a) => a.id === list[0].account)!, db) ?? []);
   } finally {
     db.close();
   }
 }
+
+/** Conversations in an inbox where the last word is not the owner's. */
+export const macWaiting = (days: number, now = Date.now(), accounts = followedAccounts()): MacThread[] =>
+  threadsIn(days, now, accounts, (list, account) => {
+    if (list[0].mine) return undefined;
+    const since = list.findIndex((r) => r.mine);
+    const theirs = (since < 0 ? list : list.slice(0, since)).filter((r) => r.inbox);
+    const r = theirs[0];
+    return r && { account: account, conversation: Number(r.conversation), id: Number(r.id), at: Number(r.at) * 1000, from: [one(r.name), one(r.address) && `<${one(r.address)}>`].filter(Boolean).join(" ") || "unknown", subject: subjectOf(r), preview: one(r.summary).slice(0, 600), count: theirs.length, wroteIn: since >= 0 };
+  });
+
+/** Conversations where the owner had the last word, and who that went to. */
+export const macUnreplied = (days: number, now = Date.now(), accounts = followedAccounts()): Array<{ account: MailAccount; conversation: number; id: number; at: number; to: string[]; subject: string; preview: string }> =>
+  threadsIn(days, now, accounts, (list, account, db) => {
+    const r = list[0];
+    if (!r.mine) return undefined;
+    const own = new Set(accounts.map((a) => a.address.toLowerCase()));
+    let to: string[] = [];
+    try {
+      to = (db.prepare("SELECT a.address AS address, a.comment AS name FROM recipients r JOIN addresses a ON a.ROWID = r.address WHERE r.message = ? ORDER BY r.type, r.position").all(BigInt(r.id)) as any[]).filter((p) => p.address && !own.has(String(p.address).toLowerCase())).map((p) => [one(p.name), `<${one(p.address)}>`].filter(Boolean).join(" "));
+    } catch {
+      // An index that does not say who a mail went to: the other side of the conversation is who wrote in it.
+    }
+    const other = list.find((x) => !x.mine);
+    if (!to.length && other) to = [[one(other.name), `<${one(other.address)}>`].filter(Boolean).join(" ")];
+    return to.length ? { account, conversation: Number(r.conversation), id: Number(r.id), at: Number(r.at) * 1000, to, subject: subjectOf(r), preview: one(r.summary).slice(0, 500) } : undefined;
+  });
 
 /** What a conversation's key on the list stands for now: its account, and the newest message in it that is not the owner's. */
 export function macConversation(key: string): { account: MailAccount; id: number } {

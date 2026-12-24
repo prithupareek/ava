@@ -92,6 +92,10 @@ person's records. Conversations were tested through a stand-in for WhatsApp only
 
 ### Added
 
+- **Who you are waiting on** is read from the conversations themselves, so it holds for what you
+  typed on your own phone. It is on the board, on the list, on a call, and in the plans, each
+  with what you asked for, and a follow-up is offered with a draft after three working days.
+  It takes the place of the waits the assistant began only for what it had sent itself.
 - **A task can be handed over.** It makes a plan, and once you press Start it works until there
   is something to use: options, a message, or a page. The work is a record on the task: it
   survives a restart, can wait days for an answer, and can be changed while it runs. The part

@@ -1,4 +1,5 @@
 import { nextInProject } from "./todo";
+import { waitWords, waitsNow } from "./waiting-on";
 import { createHash } from "node:crypto";
 import { config, formatTime, today } from "./config";
 import { all, get, kv, setKv } from "./db";
@@ -31,8 +32,7 @@ export async function homeBody(now = Date.now()): Promise<string> {
   }
 
   const waiting = [
-    ...all("SELECT who, where_ AS place, about, created_at FROM watches WHERE enabled = 1 AND quiet = 1").map((w) => `No reply yet from ${w.who} to what you sent ${formatTime(w.created_at)}`),
-    ...all("SELECT who, where_ AS place, until FROM watches WHERE enabled = 1 AND quiet = 0").map((w) => `Watching for ${w.who} (${w.place === "texts" ? "text" : w.place})`),
+    ...waitsNow().map((w) => waitWords(w)),
     ...all("SELECT kind, what FROM alerts WHERE enabled = 1").map((a) => `${a.kind === "digest" ? "Round-up" : "Alert"}: ${a.what}`),
     ...all("SELECT title FROM workers WHERE status = 'running'").map((w) => `Working on: ${w.title}`),
   ];

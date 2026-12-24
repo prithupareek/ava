@@ -1,4 +1,5 @@
 import { followedAccounts } from "../mac-mail";
+import { waitWords, waitsNow } from "../waiting-on";
 import { leftOut } from "../calendars";
 import { nextInProject } from "../todo";
 import { needsReplyText } from "../needs-reply";
@@ -264,12 +265,11 @@ export const briefTools: ToolDef[] = [
         section("Who is waiting on them", async () => (await needsReplyText(14, 10, now)).text),
         section("Due and under way", () => {
           const due = all("SELECT name, next_run FROM tasks WHERE enabled = 1 AND next_run IS NOT NULL AND next_run < ? ORDER BY next_run", now + DAY).map((t) => `reminder ${formatTime(t.next_run)}: ${t.name}`);
-          const watching = all("SELECT who, where_ AS place FROM watches WHERE enabled = 1 AND quiet = 0").map((w) => `watching for ${w.who} (${w.place})`);
-          const waiting = all("SELECT who, where_ AS place, about, created_at FROM watches WHERE enabled = 1 AND quiet = 1").map((w) => `no reply yet from ${w.who} (${w.place}) to what you sent ${formatTime(w.created_at)}${w.about ? `: "${w.about}"` : ""}`);
+          const waiting = waitsNow(now).map((w) => waitWords(w));
           const running = all("SELECT title FROM workers WHERE status = 'running'").map((w) => `background task running: ${w.title}`);
           const open = all("SELECT list, COUNT(*) AS n FROM list_items WHERE done = 0 AND list NOT IN (SELECT name FROM lists WHERE relevant_until IS NOT NULL AND relevant_until < ?) GROUP BY list", now).map((l) => `list "${l.list}": ${l.n} open`);
           const projects = all("SELECT id, name FROM projects WHERE status = 'active'").filter((p) => nextInProject(Number(p.id))).map((p) => `project "${p.name}", next: ${nextInProject(Number(p.id))}`);
-          return [...birthdaysSoon(now), ...due, ...waiting, ...projects, ...watching, ...running, ...open].join("\n");
+          return [...birthdaysSoon(now), ...due, ...waiting, ...projects, ...running, ...open].join("\n");
         }),
       ]);
       // Only a catch-up they asked for moves the mark: the morning plan and the evening summary must not use up what they have not been told.

@@ -11,6 +11,7 @@ import { LANES, Lane, REMINDER_DAY, TODO_LISTS, listName, activeProjects, daysTo
 import { ago } from "./notes";
 import { firedOneOff, plainWords } from "./schedule";
 import { ToolDef, ToolError, neutralize, requireString } from "./types";
+import { waitLine, waitsNow } from "../waiting-on";
 
 /**
  * The list: everything that is theirs to do, as one list built by code, and the one way anything
@@ -241,8 +242,7 @@ export async function openList(now = Date.now(), o: { replies?: boolean | { rows
       .join("\n"),
   );
 
-  const waits = all("SELECT id, who, where_ AS place, about, quiet, no_nudge, created_at FROM watches WHERE enabled = 1 ORDER BY id LIMIT 30");
-  const place = (w: Record<string, any>) => (w.place === "texts" ? "text" : one(w.place, 20));
+  const waits = waitsNow(now).slice(0, 40);
   const routines = all("SELECT id, name, cron, next_run, paused, outside FROM tasks WHERE enabled = 1 AND cron IS NOT NULL ORDER BY id LIMIT 40");
   const alerts = all("SELECT id, kind, what, every_minutes, until, outside FROM alerts WHERE enabled = 1 ORDER BY id LIMIT 40");
   const alertWords = (a: Record<string, any>) => (a.kind === "digest" ? `a round-up every ${a.every_minutes >= 7 * 24 * 60 ? "week" : "day"}` : `checked every ${a.every_minutes} min until ${formatTime(a.until)}`);
@@ -261,13 +261,13 @@ export async function openList(now = Date.now(), o: { replies?: boolean | { rows
     );
     if (o.short) {
       // On a call the list itself is what is said; the rest is a line each, and asked for by name when wanted.
-      if (waits.length) parts.push(`They are waiting to hear from ${waits.length} ${waits.length === 1 ? "person" : "people"}: ${waits.slice(0, 6).map((w) => `${one(w.who, 40)} (wait:${w.id})`).join(", ")}. Not theirs to do.`);
+      if (waits.length) parts.push(`They are waiting to hear from ${waits.length} ${waits.length === 1 ? "person" : "people"}: ${waits.slice(0, 6).map((w) => `${one(w.who, 40)}${w.what ? ` about ${one(w.what, 60)}` : ""} (${one(w.key, 120)})`).join(", ")}. Not theirs to do.`);
       if (asked.length) parts.push(`${asked.length} question${asked.length === 1 ? "" : "s"} of yours ${asked.length === 1 ? "is" : "are"} on their board, not answered.`);
       if (own) parts.push(`You have ${own} job${own === 1 ? "" : "s"} of your own running (routines, checks). They are not theirs to do: never read them out as open. open_items with all: true lists them.`);
     } else {
       section(
-        "Waiting on others: people they are waiting to hear from. Not theirs to do",
-        waits.map((w) => `- wait:${w.id} | ${one(w.who, 60)} by ${place(w)}${w.about ? ` | about: ${one(w.about, 120)}` : ""} | ${w.no_nudge ? "they said to keep waiting and NOT to nudge or ask about it again" : w.quiet ? "no reply yet to what was sent" : "they asked to be told when this person writes"}, ${ago(w.created_at, now)}`),
+        "Waiting on others: people they wrote to last and have had no answer from, longest first. Not theirs to do; when they ask who has not got back to them, this is the answer",
+        waits.map((w) => waitLine(w, now)),
       );
       section("Questions you have put on their board, not answered yet (when they answer one in conversation, settle it by its key with what they said)", asked.map((q) => `- question:${q.id} | asked ${ago(q.asked_at, now)} | ${one(q.text, 200)}`));
       section("Of the to-dos above, handed over to you to work on (job_view has the whole of one)", handed.map((h) => `- item:${h.item} is job ${h.b.id} | ${h.b.st}${h.b.you ? ", and it is their turn: a plan to start, a question, or a result to look at" : ""}`));
@@ -277,13 +277,13 @@ export async function openList(now = Date.now(), o: { replies?: boolean | { rows
         ...routines.map((t) => `- routine:${t.id} | ${one(t.name)} | repeats (${t.cron})${t.paused ? ", paused" : `, next ${formatTime(t.next_run)}`}`),
         ...alerts.map((a) => `- alert:${a.id} | ${alertWords(a)} | ${one(a.what, 140)}`),
       ]);
-      const settled = all("SELECT key, note, status, at, outside FROM settled WHERE at > ? AND (key IS NULL OR key NOT LIKE 'reply:%') ORDER BY id DESC LIMIT 25", now - 7 * DAY);
+      const settled = all("SELECT key, note, status, at, outside FROM settled WHERE at > ? AND (key IS NULL OR (key NOT LIKE 'reply:%' AND key NOT LIKE 'owed:%')) ORDER BY id DESC LIMIT 25", now - 7 * DAY);
       section("Closed in the last 7 days. Not open: do not raise these again", settled.map((s) => `- ${String(s.status).replace("_", " ")}, ${today(s.at)}: ${one(s.note, 160)}${s.key ? ` (${one(s.key, 60)})` : ""}`));
       storedOutside = [...routines, ...alerts, ...settled].some((r) => r.outside);
     }
   }
 
-  return { text: parts.join("\n\n"), outside: outside || storedOutside || mine.some((t) => t.reply) || asked.some((q) => q.outside), mine, quiet, jobs, missed };
+  return { text: parts.join("\n\n"), outside: outside || storedOutside || mine.some((t) => t.reply) || waits.some((w) => w.key.startsWith("owed:")) || asked.some((q) => q.outside), mine, quiet, jobs, missed };
 }
 
 /**
@@ -366,6 +366,8 @@ function rowName(key: string): string {
       ? get("SELECT name AS n FROM tasks WHERE id = ?", id)
       : kind === "item"
         ? get("SELECT text AS n FROM list_items WHERE id = ?", id)
+        : kind === "owed"
+          ? get("SELECT who AS n FROM owed WHERE key = ? COLLATE NOCASE", key.slice(5))
         : kind === "wait"
           ? get("SELECT who AS n FROM watches WHERE id = ?", id)
           : kind === "alert"
@@ -382,7 +384,7 @@ function likelySame(what: string, now: number): string[] {
   if (!mine.size) return [];
   const shares = (t: unknown) => [...wordsOf(String(t ?? ""))].some((w) => mine.has(w));
   return [
-    ...all("SELECT id, who, about, where_ AS place FROM watches WHERE enabled = 1 LIMIT 60").filter((w) => shares(`${w.who} ${w.about ?? ""}`)).map((w) => `wait:${w.id} (waiting on ${one(w.who, 40)})`),
+    ...waitsNow(now).filter((w) => shares(`${w.who} ${w.what}`)).map((w) => `${one(w.key, 120)} (waiting on ${one(w.who, 40)})`),
     ...all("SELECT id, name FROM tasks WHERE enabled = 1 AND cron IS NULL LIMIT 80").filter((t) => shares(t.name)).map((t) => `reminder:${t.id} ("${one(t.name, 50)}")`),
     ...wentOff(now).filter((t) => shares(t.name)).map((t) => `reminder:${t.id} ("${one(t.name, 50)}", went off ${today(t.last_run)})`),
     ...all("SELECT id, text FROM list_items WHERE done = 0 LIMIT 200").filter((i) => shares(i.text)).map((i) => `item:${i.id} ("${one(i.text, 50)}")`),
@@ -401,10 +403,10 @@ export function settle(key: string, status: (typeof STATUSES)[number], what: str
   const note = o.because ? `${what}: ${o.because}` : what;
   let closed = "";
   if (key) {
-    const m = key.match(/^(reminder|routine|item|wait|alert|question|list|reply):(.+)$/);
-    if (!m) throw new ToolError('A key looks like item:412, reminder:57, reply:email:abc, wait:9, routine:3, alert:2, question:4 or list:packing, as open_items gives them. For something that is not on that list, leave "key" out.');
+    const m = key.match(/^(reminder|routine|item|wait|owed|alert|question|list|reply):(.+)$/);
+    if (!m) throw new ToolError('A key looks like item:412, reminder:57, reply:email:abc, owed:texts:Ada, wait:9, routine:3, alert:2, question:4 or list:packing, as open_items gives them. For something that is not on that list, leave "key" out.');
     const id = Number(m[2]);
-    if (status === "keep_quiet" && m[1] !== "wait") throw new ToolError('"keep_quiet" is only for a wait: it stays open and nobody is asked about it again.');
+    if (status === "keep_quiet" && m[1] !== "wait" && m[1] !== "owed") throw new ToolError('"keep_quiet" is only for someone they are waiting on: it stays open and nobody is asked about it again.');
     if (m[1] === "reminder" || m[1] === "routine") {
       const row = get("SELECT name, cron, enabled, item_id FROM tasks WHERE id = ?", id);
       if (!row) throw new ToolError(`There is no ${m[1]} ${m[2]}.`);
@@ -438,12 +440,23 @@ export function settle(key: string, status: (typeof STATUSES)[number], what: str
       if (!/^(texts|whatsapp|email|invite):./.test(m[2])) throw new ToolError("That is not a conversation's key. Copy it from open_items as it stands there.");
       run("INSERT INTO settled (key, note, status, at, outside) VALUES (?, ?, 'ignore', ?, ?)", key.slice(0, 226), `No reply needed: ${note}`.slice(0, 240), now, o.outside ? 1 : 0);
       return ` ${one(what, 80)} is off the list until they write again.`;
+    } else if (m[1] === "owed") {
+      // Like a conversation that needs no answer: set aside until the owner writes something newer in it.
+      const w = waitsNow(now).find((x) => x.key.toLowerCase() === key.toLowerCase());
+      if (!w) throw new ToolError("They are not waiting on that any more: it was answered, or set aside.");
+      if (status === "keep_quiet") {
+        run("UPDATE owed SET hush = 1 WHERE key = ? COLLATE NOCASE", m[2]);
+        return `Still waiting on ${one(w.who, 60)}, and it will not be raised again. Tell them in a word.`;
+      }
+      if (w.watch) run("UPDATE watches SET enabled = 0 WHERE id = ?", w.watch);
+      run("INSERT INTO settled (key, note, status, at, outside) VALUES (?, ?, ?, ?, ?)", key.slice(0, 226), note.slice(0, 240), status, now, o.outside ? 1 : 0);
+      return ` No longer waiting on ${one(w.who, 60)}.`;
     } else if (m[1] === "wait") {
       const row = get("SELECT who FROM watches WHERE id = ?", id);
       if (!row) throw new ToolError(`There is no wait ${m[2]}.`);
       if (status === "keep_quiet") {
         run("UPDATE watches SET no_nudge = 1 WHERE id = ?", id);
-        return `Still waiting on ${one(row.who, 60)}, and it will not be raised again: when the wait runs out it ends without a word. Tell them in a word.`;
+        return `Still waiting on ${one(row.who, 60)}, and it will not be raised again: when the watch runs out it ends without a word. Tell them in a word.`;
       }
       run("UPDATE watches SET enabled = 0 WHERE id = ?", id);
       closed = ` No longer waiting on ${one(row.who, 60)}.`;
@@ -502,7 +515,7 @@ export const openTools: ToolDef[] = [
   {
     name: "settle_item",
     description:
-      'The one way to close anything kept for later, so it is never raised again. With `key` from open_items the thing itself is closed: item:412 or reminder:57 (a to-do, whether its time is still to come or has gone off; closing either closes the to-do and its time together), reply:email:abc (a conversation that needs no answer: it stays off the list until they write again; reply:invite:abc is an invitation, which invite_answer answers and this only sets aside), wait:9, routine:3, alert:2, or list:packing for a whole list. Status says how it ended: "done", "paid", "not_mine", "ignore" (they do not care), "cancelled" (not done and no longer wanted: a reminder will not go off, a routine or alert stops, an item is taken off its list), or "keep_quiet" for a wait they want left open without being asked about again. With no key, for a thing that is not a row anywhere ("the electricity bill is paid"), it is written down so you do not bring it up again; if the answer names a key that may be the same thing, settle that key too when it is. Use it the moment they tell you something is finished, and also when you can see for yourself that it is (they sent it, the confirmation arrived): then say what you saw in `because`, and when nobody is in conversation with you they are told in one quiet line and can have it put back.',
+      'The one way to close anything kept for later, so it is never raised again. With `key` from open_items the thing itself is closed: item:412 or reminder:57 (a to-do, whether its time is still to come or has gone off; closing either closes the to-do and its time together), reply:email:abc (a conversation that needs no answer: it stays off the list until they write again; reply:invite:abc is an invitation, which invite_answer answers and this only sets aside), owed:texts:Ada (someone they are waiting to hear from: they no longer are), wait:9, routine:3, alert:2, or list:packing for a whole list. Status says how it ended: "done", "paid", "not_mine", "ignore" (they do not care), "cancelled" (not done and no longer wanted: a reminder will not go off, a routine or alert stops, an item is taken off its list), or "keep_quiet" for a wait they want left open without being asked about again. With no key, for a thing that is not a row anywhere ("the electricity bill is paid"), it is written down so you do not bring it up again; if the answer names a key that may be the same thing, settle that key too when it is. Use it the moment they tell you something is finished, and also when you can see for yourself that it is (they sent it, the confirmation arrived): then say what you saw in `because`, and when nobody is in conversation with you they are told in one quiet line and can have it put back.',
     risk: "safe",
     // What the key really points at is read from the record and said, so the sentence cannot name one thing and close another.
     describe: (i) => `Record as ${String(i.status ?? "").replace("_", " ")}${i.key ? ` (${i.key}${rowName(String(i.key))})` : ""}: ${i.what}`,

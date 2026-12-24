@@ -94,6 +94,7 @@ html,body{height:100%;overflow:hidden;overscroll-behavior:none}
 /* people */
 .pr{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 12px;width:100%;padding:11px 16px}
 .pr b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pr time{font-size:15px;color:var(--mid);font-weight:400}
+.pr small{grid-column:1/-1;font-size:14px;line-height:18px;font-weight:400;color:var(--mid)}.pr small.hot{color:var(--late);font-weight:600}.owed .lh i:not(.z){color:#8b8c87!important}
 .pr p{grid-column:1/-1;font-weight:400;color:#40413e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .more{padding:9px 16px 14px;color:var(--mid);display:block;width:100%}
 /* projects */
@@ -239,7 +240,7 @@ textarea.f{min-height:72px;resize:none;display:block}::placeholder{color:#71726d
 // Every value is put on the page as text, never as markup.
 (function () {
 "use strict";
-var DAY = 864e5, S = null, tab = "board", proj = null, filter = null, sheet = null, quiet = false, toastT, doing = 0, stale = false;
+var DAY = 864e5, S = null, tab = "board", proj = null, filter = null, sheet = null, quiet = false, allOwed = false, toastT, doing = 0, stale = false;
 var LANES = [["today", "Today"], ["week", "This week"], ["soon", "Soon"], ["low", "Low / FYI"]];
 var REM = [["0", "On the day"], ["1", "The day before"], ["3", "3 days before"], ["7", "A week before"], ["", "No reminder"]];
 var ICON = { check: "M5 12.5 10 17.5 19.5 7", x: "M6 6l12 12M18 6 6 18", plus: "M12 5v14M5 12h14", up: "M12 19V5M6 11l6-6 6 6", mic: "M12 15a3.5 3.5 0 0 0 3.5-3.5v-4a3.5 3.5 0 0 0-7 0v4A3.5 3.5 0 0 0 12 15zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3", find: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 20 20", play: "M8 5.5v13l10.5-6.5z", stop: "M7 7h10v10H7z", back: "M15 5l-7 7 7 7" };
@@ -270,9 +271,9 @@ function inLane(k, all) { return S.tasks.filter(function (x) { return !x.job && 
 function openIn(p) { return S.tasks.filter(function (x) { return x.p === p; }).sort(byDue); }
 function slipped() { return S.tasks.filter(function (x) { return x.due && away(x.due) < 0; }).sort(byDue); }
 function unsure() { return S.tasks.filter(function (x) { return x.why && !x.list && away(x.due) >= 0; }).sort(byDue).concat(S.tasks.filter(function (x) { return !x.due && !x.fyi && !x.list; })); }
-function R(k) { return S.replies.filter(function (r) { return r.k === k; })[0] || (S.tasks.filter(function (x) { return x.r && x.r.k === k; })[0] || {}).r; }
+function R(k) { return S.replies.concat(S.owed).filter(function (r) { return r.k === k; })[0] || (S.tasks.filter(function (x) { return x.r && x.r.k === k; })[0] || {}).r; }
 /** Take one off the board at once: from the list of people, and from the task it belongs to. */
-function off(r) { return function () { S.replies = S.replies.filter(function (y) { return y !== r; }); S.tasks.forEach(function (x) { if (x.r === r) x.r = null; }); }; }
+function off(r) { return function () { S.replies = S.replies.filter(function (y) { return y !== r; }); S.owed = S.owed.filter(function (y) { return y !== r; }); S.tasks.forEach(function (x) { if (x.r === r) x.r = null; }); }; }
 function find(k) { return S.tasks.filter(function (x) { return x.k === k; })[0]; }
 function P(id) { return S.projects.filter(function (p) { return p.id === id; })[0]; }
 function pname(id) { var p = P(id); return p ? p.name : "No project"; }
@@ -318,6 +319,7 @@ function row(x, showP) {
   if (x.remDay && x.rt && away(x.remDay) >= 0 && away(x.remDay) <= 2) me.push(["", "reminder " + x.rt]);
   if (x.steps.length && !x.list) me.push(["", x.steps.filter(function (q) { return q.d; }).length + " of " + x.steps.length + " steps"]);
   if (x.job) me.push([x.job.you ? "new" : "", "with " + S.name]); else if (x.can && /^(today|week)$/.test(lane(x))) me.push(["can", S.name + " can start this"]);
+  if (x.asked) me.push(["", x.asked.t + ", no answer yet"]);
   if (x.wrote) me.push(["", "you wrote back " + x.wrote]); else if (fresh(x)) me.push(["new", "new update"]);
   m.appendChild(el("span", "tt", x.title));
   if (me.length) m.appendChild(me.reduce(function (s, q) { return add(s, el("span", q[0], q[1])); }, el("span", "meta")));
@@ -356,6 +358,13 @@ function people() {
   if (q.length) c.appendChild(btn("more", quiet ? "Show fewer" : "Show " + q.length + " more that can probably wait", function () { quiet = !quiet; draw(); }, "quiet"));
   return c;
 }
+/** Who has not answered them. The ones it is fair to ask again come first. */
+function others() {
+  if (!S.owed.length) return null; var over = S.owed.filter(function (o) { return o.over; }), rest = S.owed.filter(function (o) { return !o.over; }), L = over.concat(rest), c = add(el("section", "card people owed"), lh("Waiting on them", L.length));
+  (allOwed ? L : L.slice(0, 5)).forEach(function (o) { var d = o.draft; c.appendChild(add(btn("pr", "", function () { open({ s: "reply", k: o.k }); }, "o" + o.k), el("b", "", o.who.replace(/^the /, "The ")), el("time", d ? "up" : "", d ? (d.st === "writing" ? "writing" : "draft") : o.at), el("p", "", o.what ? o.what.charAt(0).toUpperCase() + o.what.slice(1) : o.said), o.heard ? el("small", "", "They " + o.heard) : o.over ? el("small", "hot", "No answer yet. Follow up?") : o.told ? el("small", "", "You’ll be told when they write") : null)); });
+  if (L.length > 5) c.appendChild(btn("more", allOwed ? "Show fewer" : "Show " + (L.length - 5) + " more", function () { allOwed = !allOwed; draw(); }, "allowed"));
+  return c;
+}
 function board(m) {
   var sl = slipped(), un = unsure(), ng = el("div", "nudges"), through = function (L) { return function () { open({ s: "go", ks: L.map(function (x) { return x.k; }), at: 0 }); }; };
   m.appendChild(readout());
@@ -372,7 +381,7 @@ function board(m) {
     if (q[0] === "today" && S.doneToday) c.appendChild(add(el("div", "donebar"), el("span", "", S.doneToday + " done today"), btn("link", "See them", function () { setTab("ava", true); })));
     c.ondragover = function (e) { e.preventDefault(); c.classList.add("over"); }; c.ondragleave = function () { c.classList.remove("over"); };
     c.ondrop = function (e) { e.preventDefault(); c.classList.remove("over"); var x = find(e.dataTransfer.getData("text/plain")); if (!x || x.list || lane(x) === q[0]) return; if (q[0] === "today") pull(x); else open({ s: "when", k: x.k }); };
-    col.appendChild(c); if (q[0] === "today") add(col, withHer(), filter == null ? people() : null); G.appendChild(col);
+    col.appendChild(c); if (q[0] === "today") add(col, withHer(), filter == null ? people() : null, filter == null ? others() : null); G.appendChild(col);
   });
   m.appendChild(G);
 }
@@ -500,7 +509,6 @@ function ava(m) {
     n.type = "text"; n.placeholder = "Your answer"; n.enterKeyHint = "send"; n.setAttribute("aria-label", "Answer: " + q.t); n.onkeydown = function (e) { if (e.key === "Enter") go(); }; d.style.marginTop = "8px";
     return add(el("div"), add(el("div", "sp"), el("div", "", q.t), btn("link q", "Drop", function () { change("Dropped", null, { a: "drop_question", id: q.id }); })), add(d, n, btn("btn p", "Send", go)));
   })), "Nothing. Questions that can wait are put here.");
-  lines(m, "You're waiting on", S.waits.map(function (w) { return two(w.t, w.s, stop(w, "No longer waiting")); }), "Nobody.");
   lines(m, "Runs by itself", S.doing.map(function (w) { return two(w.t, w.s, w.k ? stop(w, "Stopped") : null); }), "Nothing beyond the morning plan and the evening summary.");
   if (!broken) sees();
   if (S.did.length) lines(m, "Done without asking, last 24 hours", S.did.map(function (w) { return two(w.t, w.s); }), "");
@@ -700,6 +708,7 @@ function taskSheet(c, x, ft) {
   c.appendChild(add(el("div", "facts"), add(btn("", "", function () { open({ s: "when", k: x.k }); }, "due"), el("span", "k", "Due"), v), kv("Reminder", remSel(x), x.rt), kv("Project", sel(S.projects.map(function (p) { return [p.id, p.name]; }).concat([[0, "No project"]]), x.p, "Project", function (y) { change("Moved to " + pname(+y), function () { x.p = +y; }, { a: "project", k: x.k, p: +y }); }))));
   if (x.r) c.appendChild(add(el("div", "note"), el("span", "", x.r.inv ? "Not answered yet: " + x.r.inv.title : x.r.who + (x.r.draft && x.r.draft.st === "ready" ? ": a draft is ready" : " is waiting for your reply")), btn("btn p", x.r.inv ? "Answer" : x.r.draft && x.r.draft.st === "ready" ? "Read it" : "Reply", function () { open({ s: "reply", k: x.r.k, from: x.k }); })));
   c.appendChild(x.job ? add(el("div", "note"), el("span", "", "With " + S.name + ": " + x.job.line), btn("btn p", "Open", function () { goJob(x.k); })) : add(el("div", "note"), el("span", "", x.can ? S.name + " can do most of this" : "See what " + S.name + " could do here"), btn("btn" + (x.can ? " p" : ""), "Get a plan", function () { handOver(x); })));
+  if (x.asked) c.appendChild(add(el("div", "note"), el("span", "", "You " + x.asked.t + ", and there is no answer yet"), btn("btn", "See it", function () { open({ s: "reply", k: x.asked.k }); })));
   if (x.wrote) c.appendChild(add(el("div", "note"), el("span", "", "You wrote back on " + x.wrote + ". Is this done?"), btn("btn p", "Yes", function () { finish(x); })));
   var hist = x.log.length ? add(el("section"), el("span", "cap", "What happened"), logList(x.log)) : null; if (hist && x.news) c.appendChild(hist);
   c.appendChild(stepsBox(x, "Steps"));
@@ -756,15 +765,19 @@ function said(r, T, all) {
 function ready(r) { return !r.inv && r.draft && r.draft.st === "ready"; }
 function replySheet(sh, c, r, ft) {
   if (r.inv) return inviteSheet(c, r, ft); if (ready(r)) return writeSheet(sh, c, r);
-  var s = sheet, first = r.who.split(" ")[0], T = thread(r), busy = r.draft && r.draft.st === "writing"; c.appendChild(head(r.who, (T && T.subject ? T.subject : r.where + ", " + r.at) + (r.due ? ". Due " + say(r.due) : ""))); add(c, gist(r, T), said(r, T, s.all));
-  if (busy) { c.appendChild(add(el("div", "note"), el("span", "", S.name + " is writing a reply. You can close this; it will be here."), btn("link q", "Stop", function () { change("", function () { r.draft = null; }, { a: "reply_drop", k: r.k }); }))); return; }
+  if (r.k.indexOf("wait:") === 0) { add(c, head(r.who, "Watching by " + r.where + " since " + r.at), r.what ? el("p", "", r.what) : null, el("p", "", "You’ll be told the moment they write.")); add(ft, btn("btn", "Stop watching", function () { sheet = null; change("Stopped", off(r), { a: "owed_drop", k: r.k }); })); return; }
+  var s = sheet, first = r.who.split(" ")[0], T = thread(r), busy = r.draft && r.draft.st === "writing"; c.appendChild(head(r.who, (T && T.subject ? T.subject : r.where + ", " + r.at) + (r.due ? ". Due " + say(r.due) : ""))); add(c, r.owed ? owedNote(r) : gist(r, T), said(r, T, s.all));
+  if (busy) { c.appendChild(add(el("div", "note"), el("span", "", S.name + " is writing " + (r.owed ? "a follow-up" : "a reply") + ". You can close this; it will be here."), btn("link q", "Stop", function () { change("", function () { r.draft = null; }, { a: "reply_drop", k: r.k }); }))); return; }
+  if (r.owed) { add(ft, btn("btn", "Stop waiting", function () { sheet = null; change("No longer waiting on " + first, off(r), { a: "owed_drop", k: r.k }); }), el("span", "gap"), btn("btn p", "Draft a follow-up", function () { change("", function () { r.draft = { st: "writing" }; }, { a: "reply_draft", k: r.k }); })); return; }
   add(ft, btn("btn", "No reply needed", function () { sheet = null; change("Cleared. " + first + " is back here if they write again", off(r), { a: "reply_none", k: r.k }); }), btn("btn", "Later", function () { open({ s: "later", k: r.k }); }), el("span", "gap"), btn("btn p", "Draft reply", function () { change("", function () { r.draft = { st: "writing" }; }, { a: "reply_draft", k: r.k }); }));
   if (!r.need) c.appendChild(add(el("div", "row"), btn("btn", "This one does need a reply", function () { sheet = null; change("Moved up", function () { r.need = true; }, { a: "reply_need", k: r.k }); })));
 }
+/** What they asked for, and whether the answer may have come another way. */
+function owedNote(r) { return add(el("div", "gist"), el("p", "", (r.what ? "You asked for " + r.what : "You wrote last") + "."), r.heard ? el("small", "", r.who.split(" ")[0] + " " + r.heard + ", which may be the answer.") : null, r.told ? el("small", "", "You’ll be told the moment they write.") : null); }
 /** The draft, to read, change and send. Who it goes to is said by the Mac, never by the draft. */
 function writeSheet(sh, c, r) {
   var s = sheet, d = r.draft, T = thread(r), ta = el("textarea", "f write"), mine = typed[r.k] && typed[r.k].at === d.at ? typed[r.k] : (typed[r.k] = { at: d.at, v: d.text }), can = function () { return Boolean(T && T.to && !T.error && ta.value.trim()); };
-  var H = bar("Reply", "Send", function () {
+  var H = bar(r.owed ? "Follow up" : "Reply", "Send", function () {
     if (!can()) return; clearTimeout(mine.t); sheet = null;
     change("To " + r.who.split(" ")[0] + (S.hold ? ", going out in " + S.hold + " seconds" : ""), off(r), { a: "reply_send", k: r.k, text: ta.value, to: T.print, all: Boolean(s.copy), from: s.from });
   }, false); H[0].firstChild.textContent = "Close"; H[0].firstChild.onclick = shut; sh.appendChild(H[0]);
@@ -780,7 +793,7 @@ function writeSheet(sh, c, r) {
     if (!s.full) { more = btn("link q", "Show all of it", function () { s.full = true; draw(); }); more.hidden = true; theirs.appendChild(more); var fit = function () { if (box.scrollHeight > 230) { box.classList.add("clip"); more.hidden = false; } }; setTimeout(fit); box.addEventListener("load", fit, true); }
   } else theirs = said(r, T, false);
   var before = last && i > 0 ? (s.all ? T.m.slice(0, i).reverse().reduce(function (u, m) { return add(u, oneSaid(m, r.k)); }, add(el("div", "msgs"), el("p", "cap", "Before that, newest first"))) : btn("link q", "Show " + some(i, "earlier message"), function () { s.all = true; draw(); })) : null;
-  add(c, to, gist(r, T), theirs, T && T.error ? el("p", "cap", T.error + (T.tries < 6 ? " Trying again." : "")) : null, add(el("div"), d.note ? el("p", "cap", d.note) : el("span", "cap", d.text ? S.name + "\u2019s draft, yours to change" : "Your reply"), grow(ta)),
+  add(c, to, r.owed ? owedNote(r) : gist(r, T), theirs, T && T.error ? el("p", "cap", T.error + (T.tries < 6 ? " Trying again." : "")) : null, add(el("div"), d.note ? el("p", "cap", d.note) : el("span", "cap", d.text ? S.name + "\u2019s draft, yours to change" : "Your reply"), grow(ta)),
     add(el("div", "row"), btn("btn", d.text ? "Draft it again" : "Draft it for me", function () { var had = ta.value.trim(); clearTimeout(mine.t); delete typed[r.k]; change(had ? "Writing another" : "", function () { r.draft = { st: "writing" }; }, { a: "reply_draft", k: r.k }); }), btn("btn", "Throw away", function () { sheet = null; delete typed[r.k]; change("Draft thrown away", function () { r.draft = null; }, { a: "reply_drop", k: r.k }); })), before); H[1].disabled = !can();
 }
 function inviteSheet(c, r, ft) {

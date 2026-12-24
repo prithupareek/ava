@@ -1503,7 +1503,7 @@ test("watching for a reply costs nothing until one arrives, and a failed reminde
   const made = await runTool(watch.watchTools, "watch_for_reply", { who: "Elena Rodriguez", where: "email", address: "elena@gym.test", about: "Wednesday's swim" }, mkctx());
   assert.match(String(made.content), /^Watching email for Elena Rodriguez \[watch \d+\] until /);
   // It is on the one open list, under its key.
-  assert.match(String((await runTool(openList, "open_items", {}, mkctx())).content), /\n- wait:\d+ \| Elena Rodriguez by email \| about: Wednesday's swim \| they asked to be told when this person writes, /);
+  assert.match(String((await runTool(openList, "open_items", {}, mkctx())).content), /\n- wait:\d+ \| Elena Rodriguez by email \| about: Wednesday's swim \| watching since [^\n]*\| they are told the moment this person writes/);
   // Checks that find nothing make no model request and leave nothing in the conversation.
   const modelCalls = requests.length;
   const messages = all("SELECT id FROM messages").length;
@@ -1722,45 +1722,23 @@ test("everyday: catch-up, reminder buttons and nagging, quiet hours, waiting on 
   const at = (hhmm: string) => Date.parse(`2026-11-18T${hhmm}:00-08:00`);
   assert.deepEqual(["23:30", "03:00", "06:59", "07:00", "12:00", "22:59"].map((t) => quietNow(at(t), "23:00-07:00")), [true, true, true, false, false, false]);
 
-  // Waiting on a reply: sending something that asks a question starts a quiet wait. A reply ends
-  // it silently; no reply after a few days is the thing worth saying.
+  // Sending something begins no watch: who has not answered is read from the conversations (test/waiting.test.ts). Told
+  // to keep watching and not to be asked about it again, a watch says so on the list, and ends without a word.
   const watch = await import("../src/watch");
-  watch.sentTo("texts_send", { to: "Annelise", text: "Thanks so much!" });
-  assert.equal(all("SELECT id FROM watches WHERE quiet = 1 AND enabled = 1").length, 0);
   watch.sentTo("GMAIL_SEND_EMAIL", { recipient_email: "elena@gym.test", subject: "Wednesday", body: "Hi Elena, are you free to help Wednesday 5 to 6?" });
-  watch.sentTo("GMAIL_SEND_EMAIL", { recipient_email: "jay@aero.test", body: "Could we do a follow-up call this weekend?" });
-  assert.equal(all("SELECT id FROM watches WHERE quiet = 1 AND enabled = 1").length, 2);
-  // These are waits the system began by itself, and the open list says so: nobody asked to be told.
-  assert.equal(all("SELECT id FROM watches WHERE quiet = 0 AND enabled = 1").length, 0);
-  assert.match(String((await runTool(openList, "open_items", {}, mkctx())).content), /\n- wait:\d+ \| elena@gym\.test by email[^\n]*\| no reply yet to what was sent, /);
-  let reply = "";
-  watch.setLooker(async (w) => (w.who === "elena@gym.test" ? reply : ""));
-  reply = "Elena: yes, see you then";
-  const calls = requests.length;
-  await watch.checkWatches(Date.now() + 40 * 60_000);
-  assert.equal(requests.length, calls); // she answered: nothing to say
-  assert.equal(all("SELECT id FROM watches WHERE quiet = 1 AND enabled = 1").length, 1);
-  scripts.main = [text("Jay hasn't replied about the weekend call. Want me to nudge him?")];
-  await watch.checkWatches(Date.now() + 4 * 24 * 3600_000);
-  await until(() => notified.at(-1) === "Jay hasn't replied about the weekend call. Want me to nudge him?", "the nudge");
-  assert.match(lastRequest("main").messages.at(-1).content, /<waiting_on id="\d+" who="jay@aero\.test" where="email" days="\d">\nCould we do a follow-up call this weekend\?/);
-  await idle();
-
-  // Told to keep waiting and not to be asked about it again: the wait stays open and says so on the list, and when it runs out it ends without a word.
-  watch.sentTo("GMAIL_SEND_EMAIL", { recipient_email: "dana@studio.test", cc: ["lee@studio.test"], body: "Can you send the signed lease?" });
-  const quietWait = get("SELECT id, address FROM watches WHERE quiet = 1 AND enabled = 1 ORDER BY id DESC")!;
-  assert.equal(quietWait.address, "dana@studio.test,lee@studio.test", "everyone it went to is looked for");
-  const keptWaiting = await runTool(openList, "settle_item", { key: `wait:${quietWait.id}`, what: "Dana and the lease", status: "keep_quiet" }, mkctx({ unattended: false }));
-  assert.match(String(keptWaiting.content), /^Still waiting on dana@studio\.test, and it will not be raised again: when the wait runs out it ends without a word\./);
-  assert.deepEqual({ ...get("SELECT enabled, no_nudge FROM watches WHERE id = ?", quietWait.id) }, { enabled: 1, no_nudge: 1 });
-  assert.match(String((await runTool(openList, "open_items", {}, mkctx())).content), new RegExp(`\\n- wait:${quietWait.id} \\| dana@studio\\.test by email \\| about: Can you send the signed lease\\? \\| they said to keep waiting and NOT to nudge or ask about it again, `));
-  assert.equal(get("SELECT 1 AS x FROM settled WHERE key = ?", `wait:${quietWait.id}`), undefined, "it is not settled: it is still open");
-  assert.match(String((await runTool(openList, "settle_item", { key: "item:1", what: "x", status: "keep_quiet" }, mkctx())).content), /"keep_quiet" is only for a wait/);
+  assert.equal(all("SELECT id FROM watches WHERE enabled = 1").length, 0);
+  watch.setLooker(async () => "");
+  const lease = Number(String((await runTool(watch.watchTools, "watch_for_reply", { who: "Dana", where: "email", address: "dana@studio.test", about: "the signed lease" }, mkctx())).content).match(/watch (\d+)/)![1]);
+  const keptWaiting = await runTool(openList, "settle_item", { key: `wait:${lease}`, what: "Dana and the lease", status: "keep_quiet" }, mkctx({ unattended: false }));
+  assert.match(String(keptWaiting.content), /^Still waiting on Dana, and it will not be raised again/);
+  assert.match(String((await runTool(openList, "open_items", {}, mkctx())).content), new RegExp(`\\n- wait:${lease} \\| Dana by email \\| about: the signed lease \\| [^\\n]*NOT to nudge or ask about it again`));
+  assert.equal(get("SELECT 1 AS x FROM settled WHERE key = ?", `wait:${lease}`), undefined, "it is not settled: it is still open");
+  assert.match(String((await runTool(openList, "settle_item", { key: "item:1", what: "x", status: "keep_quiet" }, mkctx())).content), /"keep_quiet" is only for someone they are waiting on/);
   const [askedBefore, toldBefore] = [requests.length, notified.length];
   scripts.main = [];
   await watch.checkWatches(Date.now() + 12 * 24 * 3600_000);
   await idle();
-  assert.equal(get("SELECT enabled FROM watches WHERE id = ?", quietWait.id)!.enabled, 0);
+  assert.equal(get("SELECT enabled FROM watches WHERE id = ?", lease)!.enabled, 0);
   assert.deepEqual([requests.length, notified.length], [askedBefore, toldBefore], "no model is asked and nothing is said");
 
   // A list sent as a page keeps one link, and the page follows the list.
@@ -3856,14 +3834,6 @@ test("version 2, the record: secrets never reach a log line, a link's key is not
   const r = await runTool(watch.watchTools, "watch_for_reply", { who: "Arun", where: "email", address: "x) OR (in:inbox" }, mkctx());
   assert.equal(r.is_error, true);
   assert.match(String(r.content), /one plain email address/);
-
-  // A wait that code starts after a send leaves a line in the record, and a group is not called by its id.
-  run("DELETE FROM watches");
-  watch.sentTo("mcp_whatsapp_send_message", { recipient: "120363000000000000@g.us", message: "Are we still on for Friday?" });
-  const w = get("SELECT who, address, quiet FROM watches ORDER BY id DESC LIMIT 1")!;
-  assert.deepEqual([w.who, w.address, w.quiet], ["the group chat", "120363000000000000@g.us", 1]);
-  assert.match(String(get("SELECT outcome FROM audit WHERE tool = 'wait_for_reply' ORDER BY id DESC LIMIT 1")!.outcome), /started by code after an approved send/);
-  run("DELETE FROM watches");
 });
 
 test("version 2, the watcher: a place that cannot be read is looked at again, and by night only what cannot wait wakes the assistant", async () => {
@@ -4085,10 +4055,13 @@ test("version 2, what is open: one list built by code, with what was closed kept
   assert.ok((await ask("settle_item", { key: "bill:3", what: "x", status: "paid" }, owner)).is_error);
   assert.ok((await ask("settle_item", { what: "x", status: "whenever" }, owner)).is_error);
 
-  // Someone being waited on is on the list with its key.
-  const wid = Number(run("INSERT INTO watches (who, where_, about, since, until, keep, enabled, created_at, quiet) VALUES ('Jay Okafor', 'texts', 'the weekend call', ?, ?, 0, 1, ?, 1)", now, now + DAY, now - 2 * DAY).lastInsertRowid);
-  assert.match(String((await ask("open_items", {})).content), new RegExp(`- wait:${wid} \\| Jay Okafor by text \\| about: the weekend call \\| no reply yet to what was sent, 2 days ago`));
-  run("UPDATE watches SET enabled = 0 WHERE id = ?", wid);
+  // Someone being waited on is on the list with its key, and is taken off it by that key until they write there again.
+  run("INSERT INTO owed (key, at, who, place, said, asks, what) VALUES ('texts:Jay Okafor', ?, 'Jay Okafor', 'text', 'Shall we call at the weekend?', 1, 'a time to call at the weekend')", now - 2 * DAY);
+  assert.match(String((await ask("open_items", {})).content), /- owed:texts:Jay Okafor \| Jay Okafor by text \| asked for: a time to call at the weekend \| asked [^\n]*no answer there yet/);
+  assert.match(String((await ask("settle_item", { key: "owed:texts:jay okafor", what: "Jay and the call", status: "ignore" }, owner)).content), /No longer waiting on Jay Okafor/);
+  assert.doesNotMatch(String((await ask("open_items", {})).content), /owed:texts:Jay/);
+  run("DELETE FROM owed");
+  run("DELETE FROM settled WHERE key LIKE 'owed:%'");
 
   // The assistant's own record-keeping: no card, even in a run that has read outside content. What is stored is marked as written that way.
   const before = cards.length;

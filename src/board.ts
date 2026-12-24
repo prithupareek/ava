@@ -11,6 +11,7 @@ import { all, get, run } from "./db";
 import { ANSWERS, inviteTools } from "./invites";
 import { couldTake, jobAction, jobBrief, jobView } from "./jobs";
 import { Waiting, judgeReplies, needsReply, withNeed } from "./needs-reply";
+import { judgeOwed, offerNudges, owedConversation, saidIn, waitsNow } from "./waiting-on";
 import { notify } from "./notify";
 import { phoneStatus, serveInside } from "./phone";
 import { audit } from "./policy";
@@ -89,12 +90,17 @@ export function refreshReplies(now = Date.now()): Promise<unknown> {
       read = { at: Date.now(), ...r };
       changed();
       if (await judgeReplies(r.rows, now).catch((e) => void console.error("[board] could not judge the replies:", (e as Error).message))) changed();
+      if (await judgeOwed(now).catch((e) => void console.error("[board] could not judge what they are waiting on:", (e as Error).message))) changed();
       void readAhead();
     })
     .catch((e) => console.error("[board] could not read the conversations:", (e as Error).message))
     .finally(() => void (reading = undefined));
   return reading;
 }
+
+/** A conversation on the board, by its key: one that waits for them, or one they are waiting on. */
+const conversation = (k: string): Waiting | undefined => read?.rows.find((w) => w.key === k) ?? owedConversation(k);
+const isOwed = (k: string) => !read?.rows.some((w) => w.key === k);
 
 /** What the assistant did in the last day without asking, each in a sentence written from the record. Its keeping of this very list is left out: that shows on the board itself. */
 function doneUnasked(now: number): Array<{ t: string; s: string }> {
@@ -119,13 +125,19 @@ export async function boardState(now = Date.now(), who = replies(now)) {
     const d = draftOf(w.key, now);
     return { k: w.key, who: line(w.who, 80), where: w.where, said: line(plain(w.gist ?? w.preview), 200), at: wrote(w.at, now), v: w.at, g: gistOf(w), n: w.count, need, inv: w.invite ? { title: line(w.invite.title, 160), when: w.invite.when, place: line(w.invite.place, 160), guests: w.invite.guests, repeats: w.invite.repeats } : null, draft: d ? { st: d.state, text: d.text, note: d.note, at: d.at } : null };
   };
+  // Who they are waiting on, in the same shape: it opens the same way, and a follow-up is written and sent the same way.
+  const owed = waitsNow(now).map((w) => {
+    const w_ = w.key.startsWith("owed:") ? owedConversation(w.key.slice(5)) : undefined;
+    return { ...said(w_ ?? { key: w.key, where: w.where, who: w.who, at: w.at, preview: w.what, count: 1, known: true }, false), g: "", owed: true, what: line(w.what, 120), heard: line(w.heard, 80), told: Boolean(w.watch), hush: w.hush, over: Boolean(w.nudge && w.nudge <= today(now)), item: w.item ? `item:${w.item}` : "" };
+  }).filter((o) => o.draft?.st !== "sending");
+  const step = (key: string) => owed.find((o) => o.item === key);
   // One on its way out is off the board already; if it does not go, it is back.
   const here = (w: Waiting) => draftOf(w.key, now)?.state !== "sending";
   const rows = new Map(all("SELECT * FROM list_items WHERE done = 0").map((i) => [`item:${i.id}`, i]));
   const tasks = list.mine.filter((t) => t.lane).map((t) => {
     if (t.key.startsWith("list:")) {
       const name = t.key.slice(5);
-      return { k: t.key, list: true, job: null, can: false, title: `${name[0].toUpperCase()}${name.slice(1)} list`, due: t.due ?? null, why: "", p: 0, pin: false, fyi: false, notes: "", log: [], news: 0, rem: null, remDay: "", remTime: "", rt: "", steps: all("SELECT id, text, done FROM list_items WHERE list = ? AND done < 2 ORDER BY done, id LIMIT 200", name).map((i) => ({ i: Number(i.id), t: String(i.text), d: Boolean(i.done) })) };
+      return { k: t.key, list: true, asked: null, job: null, can: false, title: `${name[0].toUpperCase()}${name.slice(1)} list`, due: t.due ?? null, why: "", p: 0, pin: false, fyi: false, notes: "", log: [], news: 0, rem: null, remDay: "", remTime: "", rt: "", steps: all("SELECT id, text, done FROM list_items WHERE list = ? AND done < 2 ORDER BY done, id LIMIT 200", name).map((i) => ({ i: Number(i.id), t: String(i.text), d: Boolean(i.done) })) };
     }
     const i = rows.get(t.key)!;
     const id = Number(i.id);
@@ -133,7 +145,7 @@ export async function boardState(now = Date.now(), who = replies(now)) {
     const told = log.find((l) => l.source && l.entry !== "Added");
     const r = t.comes ?? undefined;
     return {
-      k: t.key, job: jobBrief(id), can: couldTake(id, String(i.text)), r: t.reply && here(t.reply) ? said(t.reply, true) : null, title: t.text, due: t.due ?? null, why: t.why ?? "", p: Number(t.project?.id ?? 0), pin: Boolean(i.pulled) && t.lane === "today", fyi: Boolean(i.fyi), notes: String(i.notes ?? ""),
+      k: t.key, asked: ((o) => (o ? { k: o.k, t: `asked ${o.who.split(" ")[0]} ${o.at}` } : null))(step(t.key)), job: jobBrief(id), can: couldTake(id, String(i.text)), r: t.reply && here(t.reply) ? said(t.reply, true) : null, title: t.text, due: t.due ?? null, why: t.why ?? "", p: Number(t.project?.id ?? 0), pin: Boolean(i.pulled) && t.lane === "today", fyi: Boolean(i.fyi), notes: String(i.notes ?? ""),
       steps: stepsOf(id).map((s) => ({ i: s.id, t: s.text, d: s.done })),
       log: [...(t.reply ? [{ d: shortDay(t.reply.at), e: `${line(t.reply.who, 60)} wrote: ${line(plain(t.reply.preview), 200)}`, s: `by ${t.reply.where}, waiting for your reply` }] : []), ...log.map((l) => ({ d: shortDay(Number(l.at)), e: line(l.entry, 300), s: line(l.source, 80) }))],
       wrote: ((l) => (l ? shortDay(Number(l.at)) : ""))(log.find((l) => String(l.entry).startsWith("You wrote back"))),
@@ -141,7 +153,6 @@ export async function boardState(now = Date.now(), who = replies(now)) {
       rem: i.remind_days == null ? null : Number(i.remind_days), remDay: r ? today(r) : "", remTime: r ? clock(r) : "", rt: r ? moment(r, now) : t.reminded ? `reminded ${moment(t.reminded, now)}` : "",
     };
   });
-  const waits = all("SELECT id, who, where_ AS place, about, no_nudge, created_at FROM watches WHERE enabled = 1 ORDER BY id LIMIT 30").map((w) => ({ k: `wait:${w.id}`, t: `${line(w.who, 60)}, by ${w.place === "texts" ? "text" : line(w.place, 20)}`, s: [line(w.about, 140), `since ${shortDay(Number(w.created_at))}`, w.no_nudge ? "you said not to nudge" : ""].filter(Boolean).join(", ") }));
   const doing = [
     ...all("SELECT id, title, created_at FROM workers WHERE status = 'running' ORDER BY id").map((w) => ({ k: "", t: line(w.title, 100), s: `working on it now, since ${clock(Number(w.created_at))}` })),
     ...list.jobs.map((t) => ({ k: `reminder:${t.id}`, t: line(t.name, 120), s: `once, ${moment(Number(t.next_run), now)}${t.paused ? " (paused)" : ""}` })),
@@ -150,7 +161,7 @@ export async function boardState(now = Date.now(), who = replies(now)) {
   ];
   // One line for each thing closed, the newest word on it. A to-do can be put back.
   const seen = new Set<string>();
-  const closed = all("SELECT key, note, status, at FROM settled WHERE at > ? AND (key IS NULL OR key NOT LIKE 'reply:%') ORDER BY id DESC LIMIT 80", now - 7 * DAY).flatMap((c) => {
+  const closed = all("SELECT key, note, status, at FROM settled WHERE at > ? AND (key IS NULL OR (key NOT LIKE 'reply:%' AND key NOT LIKE 'owed:%')) ORDER BY id DESC LIMIT 80", now - 7 * DAY).flatMap((c) => {
     const item = String(c.key ?? "").startsWith("item:") ? Number(String(c.key).slice(5)) : String(c.key ?? "").startsWith("reminder:") ? Number(get("SELECT item_id FROM tasks WHERE id = ?", Number(String(c.key).slice(9)))?.item_id ?? 0) : 0;
     const row = item ? get("SELECT text, done FROM list_items WHERE id = ?", item) : undefined;
     const id = item ? `item:${item}` : String(c.key ?? c.note);
@@ -168,7 +179,7 @@ export async function boardState(now = Date.now(), who = replies(now)) {
     accounts: (await accountsSeen(now).catch(() => [])).map((a) => ({ t: line(a.name, 120), s: line(a.detail, 240), ok: a.ok })),
     chat: chatSettings(),
     mail: { kept: mailKeptOpen(), stopped: (await mailStopped(now).catch(() => undefined))?.names ?? [] },
-    waits, doing, closed: closed.slice(0, 40), did: doneUnasked(now),
+    owed, doing, closed: closed.slice(0, 40), did: doneUnasked(now),
     doneToday: Number(get("SELECT COUNT(*) AS n FROM list_items WHERE done = 1 AND touched_at >= ? AND (list = ? OR project_id IS NOT NULL)", momentOn(day, "00:00"), TODO)?.n ?? 0),
     projects: activeProjects().map((p) => ({ id: p.id, name: p.name, goal: p.goal, notes: p.notes, target: p.target ?? "", people: p.people.join(", "), aliases: p.aliases, log: all("SELECT at, entry FROM project_log WHERE project_id = ? ORDER BY at DESC, id DESC LIMIT 20", p.id).map((l) => ({ d: shortDay(Number(l.at)), e: line(l.entry, 400), s: "" })) })),
     ideas: all("SELECT id, name, goal FROM project_ideas WHERE answered = 0 ORDER BY id LIMIT 5").map((i) => ({ id: Number(i.id), name: line(i.name, 80), goal: line(i.goal, 300) })),
@@ -182,7 +193,7 @@ export interface BoardAnswer {
   words: string;
 }
 let answers: ((a: BoardAnswer[]) => Promise<unknown>) | undefined;
-let drafts: ((w: Waiting, said: string) => Promise<unknown>) | undefined;
+let drafts: ((w: Waiting, said: string, followUp: boolean) => Promise<unknown>) | undefined;
 let sent: ((what: string) => void) | undefined;
 /** The main assistant registers how a typed answer, a wish for a draft, and word of what the owner sent, reach it. */
 export const setBoardAnswers = (fn: typeof answers) => void (answers = fn);
@@ -229,7 +240,7 @@ async function pictureFor(k: string, id: string): Promise<Buffer | undefined> {
 }
 /** One conversation, for the page: its newest messages, and who an answer would go to. */
 export async function threadFor(k: string, now = Date.now()) {
-  const w = read?.rows.find((r) => r.key === k && !r.invite) ?? no("That conversation is no longer waiting.");
+  const w = ((c) => (c && !c.invite ? c : undefined))(conversation(k)) ?? no("That conversation is no longer waiting.");
   const about = { v: w.at, gist: gistOf(w), whois: whoIs(w.who) };
   let c = current(w);
   try {
@@ -240,11 +251,13 @@ export async function threadFor(k: string, now = Date.now()) {
     return { ...about, error: e instanceof ToolError ? e.message : "The rest of this conversation can't be read just now.", subject: "", m: [{ who: line(w.who, 60), mine: false, at: moment(w.at, now), b: fromText(all_), f: [] as string[] }] };
   }
   hold(k, c);
-  if (!about.gist) void makeGist(w, c).then((made) => made && changed()).catch(() => {});
+  // The short account is of what someone else wants: there is none where the last word is the owner's.
+  if (!about.gist && !isOwed(k)) void makeGist(w, c).then((made) => made && changed()).catch(() => {});
   return { ...about, to: c.to, others: c.others, print: c.print, subject: line(plain(c.subject ?? ""), 200), m: c.messages.map((m) => ({ who: line(m.who, 60), mine: m.mine, at: moment(m.at, now), b: m.rich ?? fromText(m.text), f: m.files ?? [] })) };
 }
 /** Something the owner sent off from the board: held for the moment in which it can be taken back, then done. Returns how to take it back. */
 function sendOff(w: Waiting, tool: ToolDef, input: Record<string, unknown>, o: { words: string; from?: number; onBack: () => void }): () => void {
+  const followUp = isOwed(w.key);
   let settled = false;
   let answer: (back: boolean) => void = () => {};
   const cancelled = new Promise<boolean>((resolve) => (answer = resolve));
@@ -261,8 +274,12 @@ function sendOff(w: Waiting, tool: ToolDef, input: Record<string, unknown>, o: {
       }
       const now = Date.now();
       dropDraft(w.key);
-      settle(`reply:${w.key}`, "done", line(w.who, 120), { now });
-      answeredIn([w.key], now);
+      // A follow-up is a new message of theirs, waited on in its turn: read again in a moment. An answer is the end of it.
+      if (followUp) setTimeout(() => void refreshReplies(), 5000).unref();
+      else {
+        settle(`reply:${w.key}`, "done", line(w.who, 120), { now });
+        answeredIn([w.key], now);
+      }
       if (o.from) run("INSERT INTO item_log (item_id, at, entry, source, outside) VALUES (?, ?, ?, 'from the board', 0)", o.from, now, `You answered ${line(w.who, 60)}`);
       sent?.(`From their board they themselves sent this: ${o.words}. It is done; do not send it again or mention it unless they ask.`);
     })
@@ -300,7 +317,7 @@ export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): 
   const open = (id: number) => (id && get("SELECT * FROM list_items WHERE id = ? AND done = 0", id)) || no("That task is no longer open.");
   const project = (v: unknown) => (Number(v) ? (activeProjects().find((p) => p.id === Number(v)) ?? no("That project is no longer there.")) : undefined);
   const day = (v: unknown) => (isDay(v) ? v : no("That is not a day."));
-  const waiting = () => read?.rows.find((w) => w.key === k) ?? no("That conversation is no longer waiting.");
+  const waiting = () => conversation(k) ?? no("That conversation is no longer waiting.");
   const made = { items: [] as number[], projects: [] as number[], settled: [] as number[] };
   const canUndo = (back: () => void) => {
     const token = crypto.randomBytes(9).toString("base64url");
@@ -381,6 +398,11 @@ export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): 
       // The to-do that said an answer was owed goes with it.
       for (const id of tiedTo(k)) settle(`item:${id}`, "cancelled", String(open(id).text), { because: "no reply needed", now });
       break;
+    case "owed_drop": {
+      const w = waitsNow(now).find((x) => x.key === k || x.key === `owed:${k}`) ?? no("They are not being waited on any more.");
+      settle(w.key, "ignore", line(w.who, 120), { because: "not waiting any more", now });
+      return { undo: canUndo(() => (run("DELETE FROM settled WHERE id > ? AND key = ? COLLATE NOCASE", before.settled, w.key), w.watch && run("UPDATE watches SET enabled = 1 WHERE id = ?", w.watch))) };
+    }
     case "reply_need":
       run("INSERT INTO reply_judged (key, at, need, by_owner) VALUES (?, ?, 1, 1) ON CONFLICT(key) DO UPDATE SET at = excluded.at, need = 1, by_owner = 1", waiting().key.toLowerCase(), waiting().at);
       break;
@@ -403,7 +425,7 @@ export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): 
       void (async () => {
         // As the page showed it, when nothing newer has come. If it cannot be read at all, the assistant is still asked, and told to open it itself.
         const c = current(w) ?? await conversationOf(w).catch((e) => void console.error("[board] could not read a conversation to draft from:", (e as Error).message));
-        await drafts?.(w, c ? c.messages.map((m) => `[${moment(m.at, now)}] ${m.mine ? "The owner" : m.who}: ${m.text}`).join("\n\n") : `(It could not be read just now. All that is known is this much of it: "${(w.full || w.preview).slice(0, 4000)}". Open the conversation yourself before writing.)`);
+        await drafts?.(w, c ? saidIn(c) : `(It could not be read just now. All that is known is this much of it: "${(w.full || w.preview).slice(0, 4000)}". Open the conversation yourself before writing.)`, isOwed(w.key));
       })()
         .catch((e) => console.error("[board] could not ask for a draft:", (e as Error).message))
         .finally(() => (writingEnded(w.key), changed()));
@@ -430,7 +452,7 @@ export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): 
       if (draftOf(w.key)?.state === "sending") no("It is already on its way.");
       setDraft(w.key, { state: "sending", text: words, note: "" });
       const all = a.all === true && c.others.length > 0;
-      const back = sendOff(w, c.tool, c.input(words, all), { words: `Your reply to ${line(w.who, 80)}`, from, onBack: () => setDraft(w.key, { state: "ready" }) });
+      const back = sendOff(w, c.tool, c.input(words, all), { words: `Your ${isOwed(w.key) ? "follow-up" : "reply"} to ${line(w.who, 80)}`, from, onBack: () => setDraft(w.key, { state: "ready" }) });
       return { undo: canUndo(back), hold: config.undoSeconds };
     }
     case "invite": {
@@ -485,8 +507,8 @@ export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): 
       return { undo: canUndo(() => void keepMailOpen(was)) };
     }
     case "stop":
-      if (!/^(wait|routine|alert|reminder):\d+$/.test(k)) no("That can't be stopped here.");
-      settle(k, k.startsWith("wait:") ? "done" : "cancelled", text(a.title, 200) || k, { because: "stopped on the board", now });
+      if (!/^(routine|alert|reminder):\d+$/.test(k)) no("That can't be stopped here.");
+      settle(k, "cancelled", text(a.title, 200) || k, { because: "stopped on the board", now });
       return {};
     default:
       no("The board can't do that.");
@@ -528,6 +550,7 @@ export async function boardTick(now = Date.now()): Promise<void> {
   const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: config.timezone, hour: "2-digit", hour12: false }).format(now));
   if (hour < 6 || hour >= 23 || (read && now - read.at < 10 * 60_000)) return;
   await refreshReplies(now);
+  if (await offerNudges(now).catch((e) => void console.error("[board] could not offer to follow up:", (e as Error).message))) changed();
 }
 
 // ---- serving it --------------------------------------------------------------------------------------

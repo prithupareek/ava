@@ -80,13 +80,15 @@ the summary or in search either; the assistant's own replies about them are.
 | `src/talk.ts` | Microphone and speakers in place of a phone (`npm run talk`) |
 | `src/telegram.ts` | Chat, approval cards, buttons, commands, voice notes, files |
 | `src/scheduler.ts`, `src/tools/schedule.ts` | Reminders and recurring tasks |
-| `src/watch.ts` | Watching for a reply, and waiting on things you sent |
+| `src/watch.ts` | "Tell me when Elena replies": watching for one person's next message |
 | `src/proactive.ts` | Inbox watch, daily messages, meeting briefs, alerts, round-ups |
 | `src/health.ts` | Health checks and warnings, `/status`, backups, keeping the Mac awake |
 | `src/documents.ts`, `src/home.ts`, `src/tools/documents.ts` | Pages published privately for you: documents, `/home`, `/knowledge` |
 | `src/tools/brief.ts` | Catch-up and the merged calendar |
 | `src/todo.ts`, `src/tools/todo.ts` | A to-do in full: due day, project, steps, notes, what happened, and the reminder that follows its due day; the tool that writes one down or changes it |
 | `src/tools/open.ts` | What is open, as one list built from the records, in parts by due day; the one way anything kept for later is closed |
+| `src/conversations.ts` | Every conversation and who had the last word in it. A new place to follow is one entry here |
+| `src/waiting-on.ts` | Who you are waiting on: your own last words that ask for something, and when to offer a follow-up |
 | `src/needs-reply.ts` | Who is waiting on you: every conversation where the last word is not yours, and unanswered invitations |
 | `src/accounts.ts`, `src/mac-mail.ts` | Which accounts can be seen, found by looking, and whether each is current; mail from every account signed in on the Mac |
 | `src/rich.ts` | What somebody wrote, with its formatting, as a small safe tree: no markup of theirs reaches a page |

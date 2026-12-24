@@ -12,6 +12,7 @@ import { memoryBlock } from "./tools/memory";
 import { plainWords } from "./tools/schedule";
 import { changesThings } from "./tools";
 import { isOpenWeb } from "./policy";
+import { waitWords, waitsNow } from "./waiting-on";
 import { detailsIn } from "./profile";
 import { ToolDef, ToolError, TurnContext, neutralize, requireString } from "./tools/types";
 
@@ -159,6 +160,7 @@ function record(j: Job): string {
     `[${formatTime()}; the owner's timezone is ${config.timezone}]`,
     part("task", [String(t.text), t.due ? `Due ${t.due}${t.due_why ? " (a guess)" : ""}` : ""].filter(Boolean).join("\n")),
     part("task_details", [String(t.notes ?? ""), steps.length ? `Its steps:\n${steps.map((s) => `- [${s.done ? "x" : " "}] ${s.text}`).join("\n")}` : "", logOf(j.item, 12).map((l) => `${formatTime(Number(l.at))}: ${l.entry}${l.source ? ` (${l.source})` : ""}`).join("\n")].filter(Boolean).join("\n\n")),
+    part("already_asked", waitsNow().filter((w) => w.item === j.item).map((w) => waitWords(w)).join("\n")),
     p ? part("project", [`${p.name}. ${p.goal}`, p.people ? `With ${p.people}` : "", String(p.notes ?? "").slice(0, 6000)].filter(Boolean).join("\n")) : "",
     part("plan", j.steps.length ? `${j.steps.map((s, i) => `${i + 1}. [${s.d ? "done" : " "}] ${s.t}`).join("\n")}\nThey were told they would get: ${j.gives}` : ""),
     part("found_so_far", j.found.map((f) => `- ${f}`).join("\n")),
