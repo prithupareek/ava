@@ -998,12 +998,16 @@ test("the chat on the board: the same conversation, from the owner's own page on
     assert.ok(arrived[n0].forward_origin, "a page is somebody else's words");
     assert.match(arrived[n0].text, /^https:\/\/www\.clips\.example\/reel\/abc\/\n\nWhat that page says:\nFern on Clips: "Is this > that\?"[^]*Potting ferns, step one\.$/);
     assert.doesNotMatch(arrived[n0].text, /secret|<|\.a\{/);
-    await settled(() => get("SELECT 1 FROM links WHERE picture != ''"));
+    // Pictures are made by the Mac's own tool, which the machine that checks every push does not have.
+    const mac = fs.existsSync("/usr/bin/sips");
+    await settled(() => get(mac ? "SELECT 1 FROM links WHERE picture != ''" : "SELECT 1 FROM links WHERE title LIKE 'Fern%'"));
+    await settled(() => asked.length);
     const reel = await newest();
     assert.deepEqual([reel.b, reel.txt, reel.links.length, reel.links[0].site, reel.links[0].title, reel.links[0].video, reel.links[0].ask], [[], "https://www.clips.example/reel/abc/", 1, "clips.example", 'Fern on Clips: "Is this > that?"', true, false]);
     assert.deepEqual(asked, ["https://cdn.clips.example/a.jpg"], "the page itself is not asked for again");
     const pic = await ask("GET", `/chat/link?i=${reel.links[0].picture}`);
-    assert.deepEqual([pic.status, pic.headers["content-type"], (await ask("GET", "/chat/link?i=../../assistant.db")).status], [200, "image/jpeg", 404]);
+    if (mac) assert.deepEqual([pic.status, pic.headers["content-type"]], [200, "image/jpeg"]);
+    assert.equal((await ask("GET", "/chat/link?i=../../assistant.db")).status, 404);
 
     // One they send is asked for when it is looked at, and then drawn again. A picture that is not one is left out.
     const lamp = await act({ a: "chat_say", text: "How about this?\nhttps://shop.example/lamp" });
