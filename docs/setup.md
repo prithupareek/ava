@@ -101,10 +101,10 @@ noticing when someone starts and stops talking. These can be done in two places.
 | What Twilio carries | The call's audio only | The call, plus speech to text and text to speech |
 | Twilio's charge | About 1 to 2 cents a minute | About 8 cents a minute |
 | Hearing | Parakeet TDT 0.6b (English) | Twilio's provider |
-| Speaking | Kokoro, 11 English voices | Twilio's provider |
+| Speaking | Phonon 31M, six English voices | Twilio's provider |
 | Where call audio goes | Twilio and this computer | Twilio and its speech providers |
 
-`npm run voice-setup` downloads the open models once (about 800 MB, into
+`npm run voice-setup` downloads the open models once (about 550 MB, into
 `data/speech-models`), then speaks a test sentence through your speakers twice: at full quality,
 and as it will sound over a phone line. It listens back to the second one to check it is
 understood. Once the models are there, calls use them; `VOICE_ENGINE` forces one way or the other.
@@ -113,11 +113,12 @@ understood. Once the models are there, calls use them; `VOICE_ENGINE` forces one
 npm run voice-setup -- voices
 ```
 
-plays every voice. Put the one you like in `VOICE_NAME` (default `af_bella`). `VOICE_SPEED`
+plays every voice: Everly, Hadley, Harper, Delia, Maeve and Preston. Put the one you like in
+`VOICE_NAME` (unset, it is Everly). `VOICE_SPEED`
 changes how fast it talks (1 is normal).
 
-How a call runs: the reply is spoken sentence by sentence as it is written, so the first words
-come before the whole answer exists. The PIN, the lock on the line, and the isolation of calls
+How a call runs: the reply is spoken sentence by sentence as it is written, and each sentence
+starts playing within a few hundredths of a second, while the rest of it is still being made. The PIN, the lock on the line, and the isolation of calls
 to other people are the same code for both ways of doing speech.
 
 Taking turns on a call:
@@ -162,8 +163,7 @@ against its published checksum) and uses it for `npm start` from then on. Nothin
 folder changes; delete `.runtime` to undo it.
 
 While it works on something during a call it says what it is doing ("Let me look at your
-calendar."), and says so again if it is taking long. Those phrases are made ahead of time, so
-they start at once.
+calendar."), and says so again if it is taking long.
 
 Things to know:
 

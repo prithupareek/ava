@@ -14,6 +14,13 @@ still ahead.
 
 ### Changed
 
+- **Calls have a new voice, which starts speaking almost at once.** Kokoro is replaced by
+  [Phonon](https://huggingface.co/gradium/phonon-31m-en) (Gradium, Apache 2.0), still on this
+  computer. A sentence plays while the rest of it is being made, so what took half a second to
+  a second now takes a few hundredths. Six voices to choose from: `VOICE_NAME` takes Everly
+  (the usual one), Hadley, Harper, Delia, Maeve or Preston, and an old Kokoro name falls back to Everly.
+  **After updating, run `npm run voice-setup`** (about 75 MB): until the new voice is there,
+  calls use Twilio's speech service, which costs more.
 - **Calls: it is better at knowing when you have finished, and answers sooner.** A small open
   model (Smart Turn, 9 MB, run on this computer) now judges the end of a turn from the sound of
   the voice instead of the words. On 812 public recordings played through the call's own ears,

@@ -115,13 +115,13 @@ async function phoneCall() {
     },
     /** The caller says something (in a different voice from the assistant's), then goes quiet. */
     async say(text: string) {
-      const a = await speech.speak(text, { voice: "am_adam" });
+      const a = await speech.speak(text, { voice: "Preston" });
       frames(speech.toPhone(await speech.resample(a.samples, a.rate, 8000)));
       frames(Buffer.alloc(8000 * 1.5, 0xff));
     },
     /** The caller says one thing in two parts, with a pause between them longer than a finished sentence gets. */
     async sayInTwo(first: string, second: string, pauseMs: number) {
-      const [a, b] = [await speech.speak(first, { voice: "am_adam" }), await speech.speak(second, { voice: "am_adam" })];
+      const [a, b] = [await speech.speak(first, { voice: "Preston" }), await speech.speak(second, { voice: "Preston" })];
       const [one, two] = [speech.toPhone(await speech.resample(a.samples, a.rate, 8000)), speech.toPhone(await speech.resample(b.samples, b.rate, 8000))];
       frames(one);
       frames(Buffer.alloc(8000 * 0.8, 0xff));
@@ -322,7 +322,7 @@ test("turn-taking: the sound decides, and the handler gets a head start", { time
 
 test("turn-taking: the model tells a finished sentence from one broken off", { skip: !(installed && !speech.modelsMissing().length) && "speech models not downloaded", timeout: 60_000 }, async () => {
   const say = async (text: string, share = 1) => {
-    const a = await speech.speak(text, { voice: "am_adam" });
+    const a = await speech.speak(text, { voice: "Preston" });
     const heard = await speech.resample(speech.fromPhone(speech.toPhone(await speech.resample(a.samples, a.rate, 8000))), 8000, 16000);
     return speech.soundsFinished(heard.subarray(0, Math.round(heard.length * share)));
   };
@@ -341,8 +341,8 @@ test("version 2, the local line: a murmur is not the reply, the phone system's o
     const relay = new LocalRelay(socket as any) as any;
     const got: any[] = [];
     relay.on("message", (m: string) => got.push(JSON.parse(m)));
-    const sentence = (text: string, tag?: string) => ({ text, tag, audio: Promise.resolve(Buffer.alloc(0)) });
-    const play = (text: string, tag?: string) => void (relay.playing = { sentence: sentence(text, tag), mark: "m1", startedAt: Date.now() - 300, seconds: 0.6 });
+    const sentence = (text: string, tag?: string) => ({ text, tag, audio: [], made: true });
+    const play = (text: string, tag?: string) => void (relay.playing = { sentence: sentence(text, tag), mark: "m1", startedAt: Date.now() - 300, seconds: 0.6, sent: 0 });
     const finish = async () => relay.onTwilio(JSON.stringify({ event: "mark", mark: { name: "m1" } }));
     return { relay, sent, got, sentence, play, finish };
   };
@@ -395,6 +395,33 @@ test("version 2, the local line: a murmur is not the reply, the phone system's o
   d.play("Yes or no?", "ask:2:end");
   await d.finish();
   assert.deepEqual(d.got.at(-1), { type: "played", tag: "ask:2:end", text: "Yes or no?" });
+
+  // A sentence starts while the rest of it is still being made, and its mark, which is what says it has been heard, goes after the last of it.
+  const f = line();
+  const long = { text: "One two three four five.", audio: [Buffer.alloc(640)], made: false } as any;
+  f.relay.outbox.push(long);
+  f.relay.pump();
+  assert.equal(f.sent.length, 0, "not with too little in hand");
+  long.audio.push(Buffer.alloc(640));
+  f.relay.pump();
+  assert.deepEqual(f.sent.map((m) => m.event), ["media", "media", "media"], "a little quiet, and the two pieces");
+  long.audio.push(Buffer.alloc(640));
+  f.relay.feed();
+  long.made = true;
+  f.relay.feed();
+  f.relay.feed();
+  assert.deepEqual(f.sent.slice(3).map((m) => m.event), ["media", "mark"]);
+  // Stopped for a noise, it is played again from its start, with all that was made of it.
+  f.relay.pause();
+  f.sent.length = 0;
+  f.relay.paused = undefined;
+  f.relay.pump();
+  assert.deepEqual(f.sent.map((m) => m.event), ["media", "media", "media", "media", "mark"]);
+  // One that could not be made at all does not hold up what follows it.
+  const g = line();
+  g.relay.outbox.push({ text: "Lost.", audio: [], made: true }, { text: "Next.", audio: [Buffer.alloc(640)], made: true });
+  g.relay.pump();
+  assert.equal(g.relay.playing.sentence.text, "Next.");
 
   // The PIN is accepted while the line before it is still being said: all of it is dropped, and the handler hears nothing about it.
   const e = line();

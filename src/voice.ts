@@ -8,11 +8,11 @@ import { noteToHistory, reportToMain, runTurn, warmForCall } from "./agent";
 import { config } from "./config";
 import { incident } from "./feedback";
 import { Msg, complete, loop } from "./llm";
-import { FILLER, LocalRelay, prepare } from "./localrelay";
+import { FILLER, LocalRelay } from "./localrelay";
 import { trace } from "./log";
 import { notify } from "./notify";
 import { Ask, answerApproval, approvalClosers, approvalPending, approvalWatchers, audit } from "./policy";
-import { loadJudge, loadSpeech, seemsFinished, sentences, speakable, speechInstalled } from "./speech";
+import { judgesTurns, loadSpeech, seemsFinished, sentences, speakable, speechInstalled, voiceNamed } from "./speech";
 import { saysItAll } from "./text";
 import { CallSpec, Redial, setDialer, setOwnerDialer, setOwnerLine } from "./tools/calls";
 import { ToolDef, TurnContext, neutralize } from "./tools/types";
@@ -263,7 +263,6 @@ export function ackFor(said: string): string[] | undefined {
 }
 const LONG_WAITS = ["Still looking.", "Still on it.", "Almost there."];
 const VERY_LONG_WAIT = "This is taking a bit, bear with me.";
-/** Every phrase above, so the audio for them can be made before a call needs it. */
 // The closing question is always these words alone, the last thing said: hearing it to the end is what opens the wait for a spoken answer.
 const CLOSER = "Yes or no?";
 const TOO_LONG = "This one's too long to read out. It's waiting on the card in your texts.";
@@ -271,7 +270,6 @@ const NEEDS_A_TAP = "I can't take a yes for that one on the phone. It's waiting 
 const LEFT_ON_CARD = "I'll leave that one on the card in your texts.";
 /** How many times an open question is put again before it is left to the card. */
 const MAX_REASKS = 3;
-export const WAIT_PHRASES = [...WAITS.flatMap(([, says]) => says), ...GENERIC_WAITS, ...LONG_WAITS, VERY_LONG_WAIT, ...ACK_QUESTION, ...ACK_REQUEST, "Go on.", "Approved.", "Okay, declined.", "Sure, take your time.", CLOSER, LEFT_ON_CARD];
 
 /**
  * Cards a yes on the phone is not taken for, by voice or by key, because what would be read out
@@ -1169,11 +1167,9 @@ export function startVoice(rest: ReturnType<typeof twilio> = twilio(config.twili
     // Load the models now, so the first call does not wait for them.
     loadSpeech()
       .then(() => {
-        console.log(`[voice] speech runs on this computer (voice: ${config.voiceName})`);
-        prepare(WAIT_PHRASES);
-        return loadJudge();
+        console.log(`[voice] speech runs on this computer (voice: ${voiceNamed().name})`);
+        if (!judgesTurns()) console.log("[voice] the turn-taking model is not on this computer, so the end of a turn is judged by the wording alone. To add it (9 MB): npm run voice-setup");
       })
-      .then((judge) => judge || console.log("[voice] the turn-taking model is not on this computer, so the end of a turn is judged by the wording alone. To add it (9 MB): npm run voice-setup"))
       .catch((e) => console.error(`[voice] speech on this computer is not available: ${e.message}`));
   } else {
     console.log("[voice] speech runs on Twilio's service. For calls at about a sixth of the price, run: npm run voice-setup");

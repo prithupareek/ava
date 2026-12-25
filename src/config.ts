@@ -58,7 +58,8 @@ export const config = {
   // the models are downloaded (npm run voice-setup), otherwise twilio.
   voiceEngine: env("VOICE_ENGINE") as "local" | "twilio" | undefined,
   speechDir: path.resolve(env("SPEECH_DIR") ?? path.join(env("DATA_DIR") ?? "data", "speech-models")),
-  voiceName: env("VOICE_NAME") ?? "af_bella",
+  /** One of the names in VOICES (speech.ts); unset, or a name that is not there, is the first of them. */
+  voiceName: env("VOICE_NAME"),
   voiceSpeed: Number(env("VOICE_SPEED") ?? 1),
   /** After you approve a message to someone, it waits this many seconds with a Cancel button before sending. 0 for none. */
   undoSeconds: Math.max(0, Math.min(120, Number(env("UNDO_SECONDS") ?? 20))),

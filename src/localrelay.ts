@@ -5,7 +5,7 @@ import { WebSocket } from "ws";
 import { config } from "./config";
 import { trace } from "./log";
 import { fixNames } from "./names";
-import { HEAR_RATE, PHONE_RATE, VAD_SILENCE_MS, fromPhone, isBackchannel, isEcho, listener, resample, resampler, seemsFinished, sentences, soundsFinished, speak, speakable, toPhone, transcribe } from "./speech";
+import { HEAR_RATE, PHONE_RATE, VAD_SILENCE_MS, fromPhone, isBackchannel, isEcho, listener, resampler, seemsFinished, sentences, soundsFinished, speakToPhone, speakable, transcribe } from "./speech";
 
 /**
  * A phone call whose speech is handled on this computer.
@@ -91,38 +91,17 @@ function saveClip(samples: Float32Array, said: string) {
   }
 }
 
-// Things said often (the little phrases that cover a wait) are made once and kept, so they
-// start the instant they are wanted instead of after the half second it takes to make them.
-const prepared = new Map<string, Promise<Buffer>>();
-const voiced = (text: string, cancelled?: () => boolean) =>
-  speak(text, { cancelled })
-    .then((a) => resample(a.samples, a.rate, PHONE_RATE))
-    .then(toPhone);
-
-/**
- * Make the audio for these phrases ahead of any call. One at a time, each started only when
- * the one before is done, so that something a caller needs to hear right now waits behind at
- * most one of them and never behind the whole list.
- */
-export function prepare(phrases: string[]) {
-  void (async () => {
-    for (const phrase of phrases) {
-      const text = speakable(phrase);
-      if (prepared.has(text)) continue;
-      const audio = voiced(text);
-      prepared.set(text, audio);
-      await audio.catch((e) => (prepared.delete(text), console.error("[voice] could not prepare a phrase:", e.message)));
-    }
-  })();
-}
-
 interface Sentence {
   text: string;
   /** A label the handler put on the message this came from, reported back when it has played. */
   tag?: string;
-  /** Phone-ready audio, being made. */
-  audio: Promise<Buffer>;
+  /** Its phone-ready audio, as much of it as has been made, and whether that is all. */
+  audio: Buffer[];
+  made: boolean;
 }
+
+/** Pieces of a sentence to have in hand before it starts, so that it never runs dry: about a sixth of a second. */
+const IN_HAND = 2;
 
 export class LocalRelay extends EventEmitter {
   private streamSid = "";
@@ -132,8 +111,8 @@ export class LocalRelay extends EventEmitter {
   private epoch = 0;
   /** Sentences waiting to be played, in order. */
   private outbox: Sentence[] = [];
-  /** The sentence Twilio is playing now. */
-  private playing?: { sentence: Sentence; mark: string; startedAt: number; seconds: number };
+  /** The sentence Twilio is playing now: how much of it has been sent, and once that is all of it, the mark that says it was heard. */
+  private playing?: { sentence: Sentence; mark: string; startedAt: number; seconds: number; sent: number };
   /** Sentences that have been heard in full since their last turn, with the handler's label if any. */
   private played: Array<{ text: string; tag?: string }> = [];
   /** The last few sentences spoken, to recognise the assistant's own voice coming back. */
@@ -157,7 +136,6 @@ export class LocalRelay extends EventEmitter {
   /** Why the line closed, for the log. */
   private endedBy = "";
   private startedAt = Date.now();
-  private loading = false;
   private marks = 0;
   private ending = false;
 
@@ -446,41 +424,53 @@ export class LocalRelay extends EventEmitter {
   /** Start making the audio for one sentence and queue it behind whatever is already waiting. */
   private say(text: string, tag?: string) {
     const epoch = this.epoch;
-    // Made straight away, one at a time, so the next sentence is ready when this one ends.
-    const audio = (prepared.get(text) ?? voiced(text, () => epoch !== this.epoch))
-      .catch((e) => (console.error("[voice] could not speak:", e.message), Buffer.alloc(0)));
-    this.outbox.push({ text, tag, audio });
-    this.pump();
+    const s: Sentence = { text, tag, audio: [], made: false };
+    this.outbox.push(s);
+    // Made straight away, one at a time, so the next sentence is ready when this one ends. The
+    // one being played is sent on as it is made, several times faster than it is spoken.
+    const more = () => {
+      if (epoch !== this.epoch) return;
+      if (this.playing?.sentence === s) this.feed();
+      else this.pump();
+    };
+    void speakToPhone(text, (bytes) => (s.audio.push(bytes), more()), { cancelled: () => epoch !== this.epoch })
+      .catch((e) => console.error("[voice] could not speak:", e.message))
+      .then(() => ((s.made = true), more()));
   }
 
   /** Play the next sentence, if it is the assistant's turn and nothing is playing. */
   private pump() {
-    if (this.playing || this.loading || this.paused || this.theirTurn || !this.outbox.length) return;
+    if (this.playing || this.paused || this.theirTurn || this.ws.readyState !== WebSocket.OPEN) return;
+    // One that could not be made is passed over.
+    while (this.outbox[0]?.made && !this.outbox[0].audio.length) this.outbox.shift();
     const next = this.outbox[0];
-    const epoch = this.epoch;
-    this.loading = true;
-    void next.audio.then((bytes) => {
-      this.loading = false;
-      if (epoch !== this.epoch || this.ws.readyState !== WebSocket.OPEN) return;
-      // They started talking while it was being made: it waits its turn.
-      if (this.paused || this.theirTurn || this.playing || this.outbox[0] !== next) return this.pump();
-      this.outbox.shift();
-      if (!bytes.length) return this.pump();
-      // A phone line swallows the first moment of sound after a silence, so each sentence starts
-      // with a little quiet of its own: more when the line has been silent, a touch between sentences.
-      const quiet = Buffer.alloc(Math.round(PHONE_RATE * (Date.now() - this.lastAudioAt > 600 ? 0.2 : 0.06)), 0xff);
-      if (this.handedOverAt) {
-        const murmur = next.tag === FILLER;
-        this.debug(`first sound of ${murmur ? "a murmur" : "the reply"} ${Date.now() - this.handedOverAt} ms after their turn ended (${Date.now() - this.speechEndedAt} ms after they stopped talking)`);
-        if (!murmur) this.handedOverAt = 0;
-      }
-      bytes = Buffer.concat([quiet, bytes]);
-      // A fifth of a second at a time, so an interruption has little left to cancel.
-      for (let i = 0; i < bytes.length; i += 1600) this.toTwilio({ event: "media", streamSid: this.streamSid, media: { payload: bytes.subarray(i, i + 1600).toString("base64") } });
-      const mark = `m${++this.marks}`;
-      this.playing = { sentence: next, mark, startedAt: Date.now(), seconds: bytes.length / PHONE_RATE };
-      this.toTwilio({ event: "mark", streamSid: this.streamSid, mark: { name: mark } });
-    });
+    if (!next || (!next.made && next.audio.length < IN_HAND)) return void this.maybeHangUp();
+    this.outbox.shift();
+    if (this.handedOverAt) {
+      const murmur = next.tag === FILLER;
+      this.debug(`first sound of ${murmur ? "a murmur" : "the reply"} ${Date.now() - this.handedOverAt} ms after their turn ended (${Date.now() - this.speechEndedAt} ms after they stopped talking)`);
+      if (!murmur) this.handedOverAt = 0;
+    }
+    this.playing = { sentence: next, mark: "", startedAt: Date.now(), seconds: 0, sent: 0 };
+    // A phone line swallows the first moment of sound after a silence, so each sentence starts
+    // with a little quiet of its own: more when the line has been silent, a touch between sentences.
+    this.sound(Buffer.alloc(Math.round(PHONE_RATE * (Date.now() - this.lastAudioAt > 600 ? 0.2 : 0.06)), 0xff));
+    this.feed();
+  }
+
+  /** Send on what has been made of the sentence that is playing, and after its last piece a mark, which comes back once it has been heard. */
+  private feed() {
+    const p = this.playing;
+    if (!p || p.mark) return;
+    while (p.sent < p.sentence.audio.length) this.sound(p.sentence.audio[p.sent++]);
+    if (!p.sentence.made) return;
+    p.mark = `m${++this.marks}`;
+    this.toTwilio({ event: "mark", streamSid: this.streamSid, mark: { name: p.mark } });
+  }
+
+  private sound(bytes: Buffer) {
+    this.playing!.seconds += bytes.length / PHONE_RATE;
+    this.toTwilio({ event: "media", streamSid: this.streamSid, media: { payload: bytes.toString("base64") } });
   }
 
   /** Stop the audio for now, keeping the sentence that was cut so it can be said again. */
@@ -498,7 +488,9 @@ export class LocalRelay extends EventEmitter {
     if (!this.playing) return "";
     const { sentence, startedAt, seconds } = this.playing;
     const words = sentence.text.split(/\s+/);
-    const share = Math.min(1, Math.max(0, (Date.now() - startedAt) / 1000 / Math.max(seconds, 0.1)));
+    // Until all of it is made, how long it will be is judged by its words: about two and a half a second.
+    const whole = sentence.made ? seconds : Math.max(seconds, words.length / 2.5);
+    const share = Math.min(1, Math.max(0, (Date.now() - startedAt) / 1000 / Math.max(whole, 0.1)));
     return words.slice(0, Math.floor(words.length * share)).join(" ");
   }
 

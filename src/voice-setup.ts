@@ -5,12 +5,12 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { config } from "./config";
-import { HEAR_RATE, PHONE_RATE, VOICES, fromPhone, loadSpeech, modelMismatches, modelsMissing, resample, soundsFinished, speak, speechDir, toPhone, transcribe } from "./speech";
+import { HEAR_RATE, PHONE_RATE, VOICES, fromPhone, loadSpeech, modelMismatches, modelsMissing, resample, soundsFinished, speak, speechDir, toPhone, transcribe, voiceNamed } from "./speech";
 
 /**
  * Sets up speech on this computer for phone calls, then checks it:
  *
- *   npm run voice-setup            download the models (once, about 800 MB), then check them
+ *   npm run voice-setup            download the models (once, about 550 MB), then check them
  *   npm run voice-setup -- voices  also play every voice so you can pick one
  *
  * The check speaks a sentence through your speakers, at full quality and then as it will
@@ -40,7 +40,8 @@ async function install() {
   fs.mkdirSync(dir, { recursive: true });
   for (const m of modelsMissing()) {
     console.log(`  Downloading ${m.name}, about ${m.mb} MB`);
-    const archive = path.join(dir, path.basename(m.url));
+    const archive = path.join(dir, m.url.endsWith(".tar.bz2") ? path.basename(m.url) : m.file);
+    fs.mkdirSync(path.dirname(archive), { recursive: true });
     const part = `${archive}.part`;
     await download(m.url, part);
     fs.renameSync(part, archive);
@@ -78,7 +79,7 @@ async function main() {
   const name = config.assistantName;
   const line = `Hi, this is ${name}. Your flight to Seattle leaves at seven forty five tomorrow morning, and I moved your dentist appointment to Thursday at three.`;
 
-  console.log(`\nVoice: ${config.voiceName}. Speaking at full quality...`);
+  console.log(`\nVoice: ${voiceNamed().name}. Speaking at full quality...`);
   let t = Date.now();
   const full = await speak(line);
   const secs = full.samples.length / full.rate;
@@ -99,11 +100,11 @@ async function main() {
   if (!ok) process.exitCode = 1;
 
   if (wantVoices) {
-    console.log("\nEvery voice, one after another (a = American, b = British; f = female, m = male):");
-    for (const voice of VOICES) {
-      console.log(`  ${voice}`);
-      const a = await speak(`This is the voice called ${voice.replace(/^[ab][fm]_?/, "") || "default"}. How does this one sound?`, { voice });
-      play(a.samples, a.rate, `voice-${voice}`);
+    console.log("\nEvery voice, one after another:");
+    for (const v of VOICES) {
+      console.log(`  ${v.name}: ${v.about}`);
+      const a = await speak(`This is the voice called ${v.name}. How does this one sound?`, { voice: v.name });
+      play(a.samples, a.rate, `voice-${v.name}`);
     }
     console.log("\nTo use one, put VOICE_NAME=<name> in .env.");
   } else {

@@ -10,18 +10,35 @@ import { withoutSources } from "./text";
 /**
  * Speech on this computer, for phone calls: hearing (speech to text), speaking (text to
  * speech), noticing when someone starts and stops talking, and judging whether they have
- * finished. All four are open models run inside this process, the first three by the
- * sherpa-onnx library. No audio leaves the computer except to the phone call itself.
+ * finished. All four are open models run inside this process. No audio leaves the computer except to the phone call itself.
  *
  *   hearing    NVIDIA Parakeet TDT 0.6b v2 (English)
- *   speaking   Kokoro v0.19 (English, 11 voices)
  *   talk/quiet Silero VAD
- *   finished?  Smart Turn v3.2 (on a thread of its own: speech-worker.ts)
+ *   speaking   Phonon 31M (Gradium, English)
+ *   finished?  Smart Turn v3.2
+ *
+ * The first two are run by the sherpa-onnx library, the last two on a thread of their own
+ * (speech-worker.ts).
  *
  * The models are downloaded once by `npm run voice-setup` into data/speech-models.
  */
 
 const RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download";
+const GRADIUM = "https://huggingface.co/gradium";
+
+/** The voices to choose from (VOICE_NAME), the first being the one used unless another is named. Phonon has more: https://huggingface.co/gradium/phonon-voices */
+export const VOICES = [
+  { name: "Everly", about: "soft and relaxed", id: "vjFyp2BcCyTlUmYb", print: "958ea94da14f46dd48c7f64adac11ed2ad2aa45f7ccd165dfebab5272664402e" },
+  { name: "Hadley", about: "calm, even and kind", id: "bXwrkHhURL1VFJdG", print: "a879938aa9a2df0a8220bdadef88137929f71e887bd91e7db205bd5fa11661d2" },
+  { name: "Harper", about: "modern, confident, friendly", id: "4SZHfMpw-p46Ywgs", print: "6b3da6e2d796a20c51af892c482bd6509fb88267a221aff83c870843dee2a123" },
+  { name: "Delia", about: "low, grounded, to the point", id: "nGzMHMPAWGaJFHOo", print: "a0c3dcb91b2247eca56536be9ae8e8becc1c807b1136c5fe101552d6a155b24a" },
+  { name: "Maeve", about: "British, quick and bright", id: "6PWnV0Nq4wu7RVBT", print: "56494ee67d533ad227ff0dfd0b1c13ff5aa91f1ad6e596e66c2986ba3005e844" },
+  { name: "Preston", about: "male, steady and clear", id: "qIxlZ7Ei8KvWlyQH", print: "6e04b84d3ae8751b22bca0a4f63936f9cb648f4f2182b2d0788071ea1c0b68a1" },
+];
+const voiceFile = (v: (typeof VOICES)[number]) => `phonon-31m-en/${v.id}.safetensors`;
+/** The voice of this name, or the usual one. */
+export const voiceNamed = (name = config.voiceName) => VOICES.find((v) => v.name.toLowerCase() === name?.toLowerCase()) ?? VOICES[0];
+
 // `prints` are the SHA-256 fingerprints of the files each download must yield. They were taken
 // (2026-12-07) from the copies this assistant has been running on, so a download that has been
 // swapped or damaged is refused. When the publisher releases a new version, the fingerprint
@@ -40,13 +57,12 @@ export const MODELS: Array<{ name: string; url: string; file: string; mb: number
       "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/joiner.int8.onnx": "77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428",
     },
   },
-  {
-    name: "speaking (Kokoro)",
-    url: `${RELEASES}/tts-models/kokoro-en-v0_19.tar.bz2`,
-    file: "kokoro-en-v0_19/model.onnx",
-    mb: 320,
-    prints: { "kokoro-en-v0_19/model.onnx": "10ff414106a038ce7e9e0126c6461e4dc8a86efaa89dc91d2009d69fe635e339", "kokoro-en-v0_19/voices.bin": "a372c67b056ef0b695c375d39b99630d23fb07ad4c8d87aa32a19a62fca523ad" },
-  },
+  ...Object.entries({
+    "model.q8.gguf": "a7d9aad2cd6dc66473f24a08bc6d2939030ef4d751ef82349361fbef3272dbae",
+    "config.json": "b5d0f88353638370d94035b7d73d7d6577c0554d78f8d7ecfd40490aae39ae85",
+    "tokenizer.json": "691a00068fa7b989f2f3e5ae5daa2d1a5bb319f2d5360deafcfb19a8bb6e7936",
+  }).map(([file, print]) => ({ name: `speaking (Phonon, ${file})`, url: `${GRADIUM}/phonon-31m-en/resolve/a924866d9e6e2ad91fc3c797d3ef28587f021026/${file}`, file: `phonon-31m-en/${file}`, mb: file.endsWith("gguf") ? 65 : 1, prints: { [`phonon-31m-en/${file}`]: print } })),
+  ...VOICES.map((v) => ({ name: `the voice ${v.name}`, url: `${GRADIUM}/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/${v.id}.safetensors`, file: voiceFile(v), mb: 1, prints: { [voiceFile(v)]: v.print } })),
   {
     name: "turn-taking (Smart Turn)",
     url: "https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/f766f81d3cfdf7737ac64aad813d91bbfd56bf93/smart-turn-v3.2-cpu.onnx",
@@ -78,13 +94,12 @@ export function modelMismatches(dir: string, m: (typeof MODELS)[number]): string
   return bad;
 }
 
-/** Kokoro v0.19's voices, in the order the model numbers them. a/b = American/British, f/m = female/male. */
-export const VOICES = ["af", "af_bella", "af_nicole", "af_sarah", "af_sky", "am_adam", "am_michael", "bf_emma", "bf_isabella", "bm_george", "bm_lewis"];
-
 export const speechDir = () => config.speechDir;
 const has = (m: (typeof MODELS)[number]) => fs.existsSync(path.join(speechDir(), m.file));
 /** Whether calls can be heard and spoken on this computer. */
 export const speechInstalled = () => MODELS.every((m) => m.extra || has(m));
+const TURN_MODEL = MODELS.find((m) => m.extra)!;
+export const judgesTurns = () => has(TURN_MODEL);
 /** The models `npm run voice-setup` has still to download. */
 export const modelsMissing = () => MODELS.filter((m) => !has(m));
 
@@ -93,7 +108,6 @@ export const PHONE_RATE = 8000;
 
 interface Engines {
   sherpa: any;
-  tts: any;
   asr: any;
 }
 let engines: Promise<Engines> | undefined;
@@ -105,13 +119,8 @@ export function loadSpeech(): Promise<Engines> {
     const sherpa = createRequire(import.meta.url)("sherpa-onnx-node");
     const dir = speechDir();
     const threads = Math.max(1, Math.min(4, os.cpus().length - 1));
-    const k = path.join(dir, "kokoro-en-v0_19");
     const p = path.join(dir, "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8");
     const t0 = Date.now();
-    const tts = new sherpa.OfflineTts({
-      model: { kokoro: { model: path.join(k, "model.onnx"), voices: path.join(k, "voices.bin"), tokens: path.join(k, "tokens.txt"), dataDir: path.join(k, "espeak-ng-data") }, numThreads: threads, provider: "cpu" },
-      maxNumSentences: 1,
-    });
     const asr = new sherpa.OfflineRecognizer({
       featConfig: { sampleRate: HEAR_RATE, featureDim: 80 },
       modelConfig: {
@@ -122,40 +131,132 @@ export function loadSpeech(): Promise<Engines> {
         modelType: "nemo_transducer",
       },
     });
+    await helper();
     console.log(`[speech] models loaded in ${Date.now() - t0} ms`);
-    return { sherpa, tts, asr };
+    return { sherpa, asr };
   })().catch((e) => {
     engines = undefined;
     throw e;
   }));
 }
 
-// One at a time each: the models use every core they are given.
-let speaking: Promise<unknown> = Promise.resolve();
-let hearing: Promise<unknown> = Promise.resolve();
-const inTurn = <T>(queue: "speak" | "hear", job: () => Promise<T>): Promise<T> => {
-  const next = (queue === "speak" ? speaking : hearing).then(job, job);
-  if (queue === "speak") speaking = next.catch(() => {});
-  else hearing = next.catch(() => {});
-  return next;
-};
+// ---- the thread that speaks and judges turns ------------------------------------------------
 
-/** Text to audio. Returns samples at `rate`. */
-export async function speak(text: string, o: { voice?: string; speed?: number; cancelled?: () => boolean } = {}): Promise<{ samples: Float32Array; rate: number }> {
-  const { tts } = await loadSpeech();
-  const sid = Math.max(0, VOICES.indexOf(o.voice ?? config.voiceName));
-  const audio = await inTurn("speak", async () => {
-    // Interrupted while waiting its turn: do not spend the time making it.
-    if (o.cancelled?.()) return { samples: new Float32Array(0), sampleRate: tts.sampleRate as number };
-    return tts.generateAsync({ text, sid, speed: o.speed ?? config.voiceSpeed, enableExternalBuffer: false }) as Promise<{ samples: Float32Array; sampleRate: number }>;
-  });
-  return { samples: audio.samples, rate: audio.sampleRate };
+const VOICE_RATE = 24000;
+type Answer = { id?: number; ready?: boolean; piece?: Float32Array; end?: boolean; finished?: number; error?: string };
+interface Helper {
+  /** Ask for something; `on` gets every answer to it, and an error if the thread ends first. Returns its number. */
+  ask: (what: object, on: (a: Answer) => void) => number;
+  stop: (id: number) => void;
 }
+let thread: Promise<Helper> | undefined;
+
+/** Start the thread, once. If it ever ends, the next thing asked of it starts another. */
+function helper(): Promise<Helper> {
+  return (thread ??= new Promise<Helper>((resolve, reject) => {
+    const turnModel = path.join(speechDir(), TURN_MODEL.file);
+    const worker = new Worker(new URL("./speech-worker.ts", import.meta.url), {
+      workerData: { threads: Math.max(1, Math.min(4, os.cpus().length - 1)), voiceDir: path.join(speechDir(), "phonon-31m-en"), voice: `${voiceNamed().id}.safetensors`, speed: config.voiceSpeed, turnModel: has(TURN_MODEL) ? turnModel : undefined },
+    });
+    // It must not keep the program running by itself.
+    worker.unref();
+    const waiting = new Map<number, (a: Answer) => void>();
+    let n = 0;
+    let gone = false;
+    const fail = (e: Error) => {
+      if (gone) return;
+      gone = true;
+      thread = undefined;
+      console.error("[speech] the speaking thread ended:", e.message);
+      for (const on of waiting.values()) on({ error: e.message });
+      waiting.clear();
+      reject(e);
+    };
+    worker.on("error", fail);
+    worker.on("exit", (code) => fail(new Error(`it stopped (${code})`)));
+    worker.on("message", (a: Answer) => {
+      if (a.ready) {
+        return resolve({
+          ask: (what, on) => {
+            waiting.set(++n, on);
+            worker.postMessage({ ...what, id: n });
+            return n;
+          },
+          stop: (id) => worker.postMessage({ id, stop: true }),
+        });
+      }
+      const on = waiting.get(a.id!);
+      if (!a.piece) waiting.delete(a.id!);
+      on?.(a);
+    });
+  }));
+}
+
+/**
+ * Text to audio, handed over piece by piece as it is made (the first within a few hundredths of
+ * a second), at `VOICE_RATE`. Resolves when all of it has been handed over, or once `cancelled`
+ * says it is no longer wanted.
+ */
+export async function speakInPieces(text: string, onPiece: (samples: Float32Array) => void, o: { voice?: string; cancelled?: () => boolean } = {}): Promise<void> {
+  const h = await helper();
+  if (o.cancelled?.()) return;
+  await new Promise<void>((resolve, reject) => {
+    let over = false;
+    const id = h.ask({ text, voice: `${voiceNamed(o.voice).id}.safetensors` }, (a) => {
+      if (a.error) return reject(new Error(a.error));
+      if (a.piece && !over && o.cancelled?.()) {
+        over = true;
+        h.stop(id);
+        return resolve();
+      }
+      if (a.piece && !over) onPiece(a.piece);
+      if (a.end) resolve();
+    });
+  });
+}
+
+/** Text to audio, whole. Returns samples at `rate`. */
+export async function speak(text: string, o: { voice?: string } = {}): Promise<{ samples: Float32Array; rate: number }> {
+  const pieces: Float32Array[] = [];
+  await speakInPieces(text, (p) => pieces.push(p), o);
+  const samples = new Float32Array(pieces.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of pieces) {
+    samples.set(p, at);
+    at += p.length;
+  }
+  return { samples, rate: VOICE_RATE };
+}
+
+/** The same, piece by piece as phone audio, with the silence the model opens on left out. */
+export async function speakToPhone(text: string, onPiece: (bytes: Buffer) => void, o: { voice?: string; cancelled?: () => boolean } = {}): Promise<void> {
+  const down = await resampler(VOICE_RATE, PHONE_RATE);
+  let started = false;
+  await speakInPieces(
+    text,
+    (piece) => {
+      if (!started) {
+        const first = piece.findIndex((v) => Math.abs(v) > 0.01);
+        if (first < 0) return;
+        started = true;
+        piece = piece.subarray(Math.max(0, first - VOICE_RATE * 0.02));
+      }
+      const bytes = toPhone(down(piece));
+      if (bytes.length) onPiece(bytes);
+    },
+    o,
+  );
+}
+
+// ---- hearing ----------------------------------------------------------------------------------
+
+// One at a time: the model uses every core it is given.
+let hearing: Promise<unknown> = Promise.resolve();
 
 /** Audio (16 kHz) to text. */
 export async function transcribe(samples: Float32Array): Promise<string> {
   const { asr } = await loadSpeech();
-  return inTurn("hear", async () => {
+  const job = async () => {
     // A clip that starts and ends hard against the speech is heard badly; a little quiet on
     // each side fixes that.
     const PAD = HEAR_RATE * 0.3;
@@ -165,56 +266,13 @@ export async function transcribe(samples: Float32Array): Promise<string> {
     stream.acceptWaveform({ samples: padded, sampleRate: HEAR_RATE });
     const result = await asr.decodeAsync(stream);
     return String(result.text ?? "").trim();
-  });
+  };
+  const next = hearing.then(job, job);
+  hearing = next.catch(() => {});
+  return next;
 }
 
 // ---- have they finished, by the sound of it? ---------------------------------------------------
-
-const TURN_MODEL = MODELS.find((m) => m.extra)!;
-interface Judge {
-  ask: (audio: Float32Array) => Promise<number>;
-}
-let judge: Promise<Judge | undefined> | undefined;
-
-/** Start the thread that judges turns, once. Undefined when its model is not here or it will not run: calls then go by the wording alone. */
-export function loadJudge(): Promise<Judge | undefined> {
-  return (judge ??= new Promise<Judge | undefined>((resolve) => {
-    if (!has(TURN_MODEL)) return resolve(undefined);
-    const threads = Math.max(1, Math.min(4, os.cpus().length - 1));
-    const worker = new Worker(new URL("./speech-worker.ts", import.meta.url), { workerData: { turnModel: path.join(speechDir(), TURN_MODEL.file), threads } });
-    // It must not keep the program running by itself.
-    worker.unref();
-    const waiting = new Map<number, { resolve: (p: number) => void; reject: (e: Error) => void }>();
-    let n = 0;
-    let gone = false;
-    const fail = (e: Error) => {
-      if (gone) return;
-      gone = true;
-      console.error("[speech] the turn-taking model stopped; calls go by the wording alone:", e.message);
-      judge = Promise.resolve(undefined);
-      for (const w of waiting.values()) w.reject(e);
-      waiting.clear();
-      resolve(undefined);
-    };
-    worker.on("error", fail);
-    worker.on("exit", (code) => fail(new Error(`it ended (${code})`)));
-    worker.on("message", (m: { ready?: boolean; id?: number; finished?: number; error?: string }) => {
-      if (m.ready) {
-        return resolve({
-          ask: (audio) =>
-            new Promise((ok, no) => {
-              waiting.set(++n, { resolve: ok, reject: no });
-              worker.postMessage({ id: n, audio });
-            }),
-        });
-      }
-      const w = waiting.get(m.id!);
-      waiting.delete(m.id!);
-      if (m.error) w?.reject(new Error(m.error));
-      else w?.resolve(m.finished!);
-    });
-  }));
-}
 
 /**
  * How likely it is, 0 to 1, that someone has finished their turn, by how they sound: `audio` is
@@ -222,11 +280,13 @@ export function loadJudge(): Promise<Judge | undefined> {
  * judged, or not soon enough to be of use.
  */
 export async function soundsFinished(audio: Float32Array): Promise<number | undefined> {
-  const j = await loadJudge();
-  if (!j) return undefined;
-  let timer: NodeJS.Timeout;
-  const late = new Promise<undefined>((r) => (timer = setTimeout(() => r(undefined), 1000)));
-  return Promise.race([j.ask(audio).catch(() => undefined), late]).finally(() => clearTimeout(timer));
+  if (!has(TURN_MODEL)) return undefined;
+  const h = await helper().catch(() => undefined);
+  return new Promise((resolve) => {
+    if (!h) return resolve(undefined);
+    const timer = setTimeout(() => resolve(undefined), 1000);
+    h.ask({ audio }, (a) => (clearTimeout(timer), resolve(a.finished)));
+  });
 }
 
 /**
