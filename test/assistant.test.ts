@@ -1088,7 +1088,7 @@ test("voice: a thought split by a pause is answered once, and interruptions are 
   assert.equal(ackFor("And then I was thinking we could"), undefined);
   assert.equal(ackFor("Okay, bye."), undefined);
   assert.ok(asksToRepeat("What did you say?") && !asksToRepeat("What did you say to Arun?") && asksToWait("Hang on.") && !asksToWait("Wait, why can't you tell?"));
-  scripts.main = [async () => (await new Promise((r) => setTimeout(r, 1000)), text("Sure, it's on the list."))];
+  scripts.main = [async () => (await new Promise((r) => setTimeout(r, 1900)), text("Sure, it's on the list."))];
   const murmur = await say("Add laundry to my list.");
   assert.ok(["Okay.", "Sure.", "Got it.", "Mm-hm."].includes(murmur), murmur);
   await until(() => heard.length >= 2 && /on the list\.$/.test(heard.at(-1)!), "the answer after the murmur");
@@ -6632,7 +6632,7 @@ test("version 2, phone calls: a murmur is not the reply, and the phone system's 
   const stored = (like: string) => all("SELECT role, content FROM messages WHERE content LIKE ?", `%${like}%`);
   // A pause taken as the end of their turn; a murmur starts; they are still talking. The line
   // (Twilio's own engine here) reports the murmur as what they talked over.
-  scripts.main = [async () => (await new Promise((r) => setTimeout(r, 1500)), text("never said")), text("Thursday at six, then.")];
+  scripts.main = [async () => (await new Promise((r) => setTimeout(r, 2500)), text("never said")), text("Thursday at six, then.")];
   let n = call.heard.length;
   call.say("Could you move my dinner with Jay.");
   const murmur = await call.next("the murmur", n);
@@ -6661,6 +6661,83 @@ test("version 2, phone calls: a murmur is not the reply, and the phone system's 
   assert.doesNotMatch(lastRequest("main").messages.at(-1).content, /talked over|kept talking/);
   await idle();
   await call.close();
+});
+
+test("phone calls: a head start on the answer is heard only once they have finished, and leaves nothing behind when they go on", async () => {
+  const phone = await ownerOnCall({ reports: false });
+  const before = requests.length;
+  // Before the PIN nothing starts, whatever the line says.
+  phone.send({ type: "draft", voicePrompt: "What's on today?" });
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(requests.length, before);
+  await phone.pin();
+  const kept = (like: string) => all("SELECT role, content FROM messages WHERE content LIKE ?", `%${like}%`);
+  const pause = (ms = 250) => new Promise((r) => setTimeout(r, ms));
+
+  // The answer is ready before they are known to have finished. Not a word of it is said until they are.
+  scripts.main = [text("Two meetings.")];
+  let n = phone.heard.length;
+  phone.send({ type: "draft", voicePrompt: "What is on for the ferry day?" });
+  await until(() => requests.length > before, "the head start");
+  await pause();
+  assert.equal(phone.heard.length, n);
+  assert.equal(kept("ferry day").length, 0, "nothing is kept before they have finished either");
+  const asked = requests.length;
+  phone.say("What is on for the ferry day?");
+  assert.equal(await phone.next("the answer", n), "Two meetings.");
+  await idle();
+  assert.equal(requests.length, asked, "it was not asked twice");
+  assert.equal(kept("ferry day").filter((m) => m.role === "user").length, 1);
+
+  // They go on: the first answer is dropped, look-ups and all, and the whole of what they said is answered once.
+  scripts.main = [call("list_view", { list: "boat" }), text("never said"), text("Both, then.")];
+  n = phone.heard.length;
+  phone.send({ type: "draft", voicePrompt: "Is the boat list long?" });
+  await until(() => scripts.main.length === 1, "the first answer to be written");
+  await pause();
+  phone.send({ type: "draft", voicePrompt: "Is the boat list long? And is it dry?" });
+  phone.say("Is the boat list long? And is it dry?");
+  assert.equal(await phone.next("one answer", n), "Both, then.");
+  await idle();
+  assert.equal(kept("boat list long").filter((m) => m.role === "user").length, 1);
+  assert.equal(kept("before you had said anything, so this reply was never heard").filter((m) => m.content.includes("boat")).length, 0);
+  assert.match(lastRequest("main").messages.at(-1).content, /\nIs the boat list long\? And is it dry\?$/);
+
+  // They add to something already being answered: the head start carries the earlier words, and so does the one that replaces it.
+  scripts.main = [async () => (await pause(400), text("never said")), async () => (await pause(400), text("never said")), text("Friday it is.")];
+  n = phone.heard.length;
+  phone.say("Put the kayak trip");
+  await pause(80);
+  phone.send({ type: "draft", voicePrompt: "on Thursday." });
+  await until(() => scripts.main.length === 1, "the head start to be under way");
+  phone.say("on Thursday. No, Friday.");
+  await until(() => phone.heard.includes("Friday it is."), "one answer to all three");
+  await idle();
+  assert.match(lastRequest("main").messages.at(-1).content, /\nPut the kayak trip on Thursday\. No, Friday\.$/);
+
+  // An action waits for the end of their turn, not only for quiet.
+  scripts.main = [call("list_add", { list: "boat", items: ["Oars"] }), text("Added.")];
+  n = phone.heard.length;
+  const oars = () => all("SELECT id FROM list_items WHERE text = 'Oars'").length;
+  phone.send({ type: "draft", voicePrompt: "Put oars on the boat list." });
+  await pause(1700);
+  assert.equal(oars(), 0);
+  phone.say("Put oars on the boat list.");
+  await until(() => phone.heard.slice(n).includes("Added."), "the action once they had finished");
+  assert.equal(oars(), 1);
+  assert.ok(!phone.heard.includes("never said"));
+
+  // "Hold on" is not worked on ahead, and a call that ends during a head start keeps nothing of it.
+  const sofar = requests.length;
+  phone.send({ type: "draft", voicePrompt: "Hold on a second." });
+  await pause(80);
+  assert.equal(requests.length, sofar);
+  scripts.main = [text("never said")];
+  phone.send({ type: "draft", voicePrompt: "Is the lighthouse open?" });
+  await pause(80);
+  await phone.close();
+  await idle();
+  assert.equal(kept("lighthouse").length, 0);
 });
 
 test("version 2, phone calls: what another person said on a call is stored as outside content", async () => {

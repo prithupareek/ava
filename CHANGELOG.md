@@ -14,6 +14,13 @@ still ahead.
 
 ### Changed
 
+- **Calls: it is better at knowing when you have finished, and answers sooner.** A small open
+  model (Smart Turn, 9 MB, run on this computer) now judges the end of a turn from the sound of
+  the voice instead of the words. On 812 public recordings played through the call's own ears,
+  a turn was ended too early on 7 in 100, against 20 before. While the pause that ends a turn runs, the answer is
+  already being worked out; if the caller goes on, that answer is dropped, with nothing said,
+  done or kept. Murmurs ("Hmm.", "Okay.") now cover only answers that are really slow. To get
+  the model, run `npm run voice-setup` after updating; without it calls work as before.
 - **The app's chat shows what the assistant is doing** while an answer is on its way: one of nine
   small dotted animations and a few words, such as "Looking through your email" or "Writing a
   message". Both come from the name of the tool in use, never from what it reads. The drawings

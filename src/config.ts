@@ -89,7 +89,10 @@ export const config = {
   waitingOn: env("WAITING_ON") !== "off",
   /** After a call, text what is hard to keep by ear (names, addresses, what was agreed). */
   callRecap: env("CALL_RECAP") !== "off",
-  // How long a pause means the caller has finished speaking, when what they said sounds complete.
+  // How long a pause means the caller has finished speaking, when they sound finished. The answer
+  // is worked out during it, so making it shorter gains them little.
+  voiceTurnMs: Number(env("VOICE_TURN_MS") ?? 1200),
+  // The shorter one after a word or two ("yes"), and for everything when the model that judges the sound is not there.
   voicePauseMs: Number(env("VOICE_PAUSE_MS") ?? 650),
   // The longer wait when they seem to have stopped mid-thought ("and then I, um").
   voiceHoldMs: Number(env("VOICE_HOLD_MS") ?? 1700),

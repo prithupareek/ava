@@ -5,7 +5,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { config } from "./config";
-import { HEAR_RATE, MODELS, PHONE_RATE, VOICES, fromPhone, loadSpeech, modelMismatches, resample, speak, speechDir, speechInstalled, toPhone, transcribe } from "./speech";
+import { HEAR_RATE, PHONE_RATE, VOICES, fromPhone, loadSpeech, modelMismatches, modelsMissing, resample, soundsFinished, speak, speechDir, toPhone, transcribe } from "./speech";
 
 /**
  * Sets up speech on this computer for phone calls, then checks it:
@@ -38,8 +38,7 @@ async function download(url: string, to: string) {
 async function install() {
   const dir = speechDir();
   fs.mkdirSync(dir, { recursive: true });
-  for (const m of MODELS) {
-    if (fs.existsSync(path.join(dir, m.file))) continue;
+  for (const m of modelsMissing()) {
     console.log(`  Downloading ${m.name}, about ${m.mb} MB`);
     const archive = path.join(dir, path.basename(m.url));
     const part = `${archive}.part`;
@@ -70,7 +69,7 @@ function play(samples: Float32Array, rate: number, name: string) {
 
 async function main() {
   const wantVoices = process.argv.includes("voices");
-  if (!speechInstalled()) {
+  if (modelsMissing().length) {
     console.log("Setting up speech on this computer.");
     await install();
   }
@@ -93,6 +92,8 @@ async function main() {
   t = Date.now();
   const heard = await transcribe(await resample(phone, PHONE_RATE, HEAR_RATE));
   console.log(`Listening back to the phone version took ${((Date.now() - t) / 1000).toFixed(1)} s. It heard:\n  "${heard}"`);
+  const sure = await soundsFinished(await resample(phone, PHONE_RATE, HEAR_RATE));
+  console.log(sure === undefined ? "The turn-taking model did not run; calls will go by the wording alone." : `By the sound of it, the speaker had finished: ${Math.round(sure * 100)}% sure.`);
   const ok = /seattle/i.test(heard) && /thursday/i.test(heard);
   console.log(ok ? "\nSpeech works." : "\nThat does not match what was said, so something is wrong with the models. Delete data/speech-models and run this again.");
   if (!ok) process.exitCode = 1;

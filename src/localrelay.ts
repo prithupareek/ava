@@ -5,7 +5,7 @@ import { WebSocket } from "ws";
 import { config } from "./config";
 import { trace } from "./log";
 import { fixNames } from "./names";
-import { HEAR_RATE, PHONE_RATE, VAD_SILENCE_MS, fromPhone, isBackchannel, isEcho, listener, resample, resampler, seemsFinished, sentences, speak, speakable, toPhone, transcribe } from "./speech";
+import { HEAR_RATE, PHONE_RATE, VAD_SILENCE_MS, fromPhone, isBackchannel, isEcho, listener, resample, resampler, seemsFinished, sentences, soundsFinished, speak, speakable, toPhone, transcribe } from "./speech";
 
 /**
  * A phone call whose speech is handled on this computer.
@@ -16,6 +16,7 @@ import { HEAR_RATE, PHONE_RATE, VAD_SILENCE_MS, fromPhone, isBackchannel, isEcho
  *
  *   to the handler    {type:"setup"}  {type:"prompt", voicePrompt}  {type:"dtmf", digit}
  *                     {type:"interrupt", utteranceUntilInterrupt, system}  {type:"played", tag, text}
+ *                     {type:"draft", voicePrompt}
  *   from the handler  {type:"text", token, last, tag}  {type:"end"}
  *
  * so the handlers (PIN lock, the owner's line, calls to other people) are the same code for
@@ -23,10 +24,14 @@ import { HEAR_RATE, PHONE_RATE, VAD_SILENCE_MS, fromPhone, isBackchannel, isEcho
  *
  * Taking turns is decided here:
  *
- *   When have they finished?  The voice detector only reports breaths. After each one, what
- *     has been said so far is looked at: if it sounds finished, a short pause ends their turn
- *     (VOICE_PAUSE_MS); if they stopped mid-thought, a much longer one is allowed
- *     (VOICE_HOLD_MS). Pieces said either side of a pause reach the handler as one message.
+ *   When have they finished?  The voice detector only reports breaths. After each one, a model
+ *     judges from the sound of their voice whether that was the end (soundsFinished). If so, a
+ *     pause of VOICE_TURN_MS ends their turn, or VOICE_PAUSE_MS after a word or two ("yes"); when
+ *     they sound mid-thought, a longer one is allowed (VOICE_HOLD_MS). Pieces said either side of a pause reach the handler as one message.
+ *
+ *   A head start.  When they may well have finished, the handler is told at once what they have
+ *     said (a "draft"), so the answer is being worked out while the pause runs. If they go on,
+ *     another message replaces it, and nothing of the first is heard or kept.
  *
  *   Who has the floor?  While they are talking, or have said something not yet handed over,
  *     nothing is played. A reply that becomes ready meanwhile waits, and is dropped unheard if
@@ -44,6 +49,13 @@ import { HEAR_RATE, PHONE_RATE, VAD_SILENCE_MS, fromPhone, isBackchannel, isEcho
  *     their turn grows. Anything else with a label (an approval question, a result read out) is
  *     the phone system's own; cutting into it is reported as such, with none of its words.
  */
+
+// How sure the model has to be that they have finished. Of 769 recordings of people talking, at
+// phone quality, 5 in 100 of those it put below LIKELY had finished after all. On 812 others,
+// played through this line's own ears, the pauses below ended a turn too early on 7 in 100;
+// the rule before them, which went by the words, did on 20.
+const SURE = 0.95;
+const LIKELY = 0.5;
 
 /** The label on a murmur or wait phrase. */
 export const FILLER = "filler";
@@ -158,6 +170,12 @@ export class LocalRelay extends EventEmitter {
   private buffer: string[] = [];
   /** When the caller began the turn now being heard. */
   private turnBeganAt = 0;
+  /** Where that turn began in the audio, for judging how it sounds. */
+  private turnFrom = 0;
+  /** How likely it is that they have finished, by the sound of what they last said; undefined when it could not be judged. */
+  private sounds?: number;
+  /** What the handler has been told they said so far, ahead of the end of their turn. */
+  private drafted = "";
   /** The audio of those words, kept so the whole turn can be heard again in one piece. */
   private clips: Float32Array[] = [];
   private speechEndedAt = 0;
@@ -252,7 +270,10 @@ export class LocalRelay extends EventEmitter {
   private onSpeechStart() {
     this.userSpeaking = true;
     // When what they are saying now began: the first sound since their last turn was handed over.
-    if (!this.buffer.length || !this.turnBeganAt) this.turnBeganAt = Date.now();
+    if (!this.buffer.length || !this.turnBeganAt) {
+      this.turnBeganAt = Date.now();
+      if (!this.transcribing) this.turnFrom = this.ears?.began() ?? 0;
+    }
     this.toHandler({ type: "speech", on: true });
     clearTimeout(this.endTimer);
     clearTimeout(this.settleTimer);
@@ -274,14 +295,16 @@ export class LocalRelay extends EventEmitter {
   private onSpeech(samples: Float32Array) {
     clearTimeout(this.settleTimer);
     this.transcribing++;
+    const sounds = this.ears ? soundsFinished(this.ears.since(this.turnFrom)) : undefined;
     // In order, so two quick remarks are joined as they were said.
     this.heardQueue = this.heardQueue.then(async () => {
       const said = await transcribe(samples).catch((e) => (console.error("[voice] could not transcribe:", e.message), ""));
+      const finished = await sounds;
       this.transcribing--;
       const overAssistant = this.over || Boolean(this.paused);
       const own = [...this.recent, ...(this.playing ? [this.playing.sentence.text] : []), ...this.outbox.slice(0, 1).map((s) => s.text)];
       const what = said.replace(/[^\p{L}\p{N}]/gu, "").length < 2 ? "noise" : overAssistant && isEcho(said, own) ? "the assistant's own voice" : overAssistant && isBackchannel(said) ? "a listening noise" : "";
-      this.debug(`heard ${(samples.length / HEAR_RATE).toFixed(1)} s: ${this.heardText(said)}${what ? ` (ignored: ${what})` : ""}`);
+      this.debug(`heard ${(samples.length / HEAR_RATE).toFixed(1)} s: ${this.heardText(said)}${what ? ` (ignored: ${what})` : finished === undefined ? "" : ` (sounds ${Math.round(finished * 100)}% finished)`}`);
       if (process.env.VOICE_DEBUG === "2") saveClip(samples, said);
       if (what) {
         if (overAssistant) {
@@ -299,6 +322,7 @@ export class LocalRelay extends EventEmitter {
         this.played = [];
         this.debug("they went on talking after a murmur; the pause that ends their turn is longer from here");
       }
+      this.sounds = finished;
       this.buffer.push(fixNames(said));
       this.clips.push(samples);
       if (this.clips.length > 1) {
@@ -333,21 +357,34 @@ export class LocalRelay extends EventEmitter {
       return this.pump();
     }
     const soFar = this.buffer.join(" ");
-    const pause = this.pauseFor(soFar);
-    this.endTimer = setTimeout(() => this.handOver(), Math.max(0, pause - (Date.now() - this.speechEndedAt)));
+    const left = this.pauseFor(soFar, this.sounds) - (Date.now() - this.speechEndedAt);
+    this.endTimer = setTimeout(() => this.handOver(), Math.max(0, left));
+    // Not before the PIN (it may be the PIN), nor when it may be the assistant's own voice coming back.
+    const mayBeAll = this.sounds === undefined ? seemsFinished(soFar) : this.sounds >= LIKELY;
+    if (left > 0 && mayBeAll && !this.hush && !this.spokeOver && this.drafted !== soFar) {
+      this.drafted = soFar;
+      this.toHandler({ type: "draft", voicePrompt: soFar });
+    }
   }
 
   /**
-   * How long a silence ends their turn. A finished question or short remark gets the short
-   * pause. A longer statement gets a little more, since people telling you something often go
-   * on. And on a call where they have kept adding to what they said after a pause, the pause
+   * How long a silence ends their turn. The sound of it decides: mid-thought, the long pause;
+   * finished, one long enough for a next sentence to begin. That one costs them nothing, since
+   * the answer is being worked out meanwhile; a plain "yes" needs no working out and gets the
+   * short one. On a call where they have kept adding to what they said after a pause, the pause
    * grows, so someone who thinks out loud is given the room.
    */
-  private pauseFor(soFar: string): number {
-    if (!seemsFinished(soFar)) return config.voiceHoldMs;
+  private pauseFor(soFar: string, sounds?: number): number {
     const words = soFar.trim().split(/\s+/).length;
-    const telling = words >= 8 && !/\?["')]?$/.test(soFar.trim());
-    return Math.min(config.voiceHoldMs, config.voicePauseMs + (telling ? 250 : 0) + Math.min(this.restless, 3) * 200);
+    const more = Math.min(this.restless, 3) * 200;
+    if (sounds === undefined) {
+      // Without the model, the words decide; a longer statement gets a little more, since people telling you something often go on.
+      if (!seemsFinished(soFar)) return config.voiceHoldMs;
+      const telling = words >= 8 && !/\?["')]?$/.test(soFar.trim());
+      return Math.min(config.voiceHoldMs, config.voicePauseMs + (telling ? 250 : 0) + more);
+    }
+    if (sounds < LIKELY) return config.voiceHoldMs;
+    return Math.min(config.voiceHoldMs, (words <= 3 && sounds >= SURE ? config.voicePauseMs : config.voiceTurnMs) + more);
   }
 
   /** They have finished: give the handler everything said since the last reply, as one message. */
@@ -357,6 +394,7 @@ export class LocalRelay extends EventEmitter {
     this.buffer = [];
     this.clips = [];
     this.played = [];
+    this.drafted = "";
     // overReply: said while the assistant's own voice was on the line, so it may be that voice.
     this.handedOverAt = Date.now();
     this.debug(`their turn ended ${Date.now() - this.speechEndedAt} ms after they stopped: ${this.heardText(said)}`);
@@ -432,8 +470,9 @@ export class LocalRelay extends EventEmitter {
       // with a little quiet of its own: more when the line has been silent, a touch between sentences.
       const quiet = Buffer.alloc(Math.round(PHONE_RATE * (Date.now() - this.lastAudioAt > 600 ? 0.2 : 0.06)), 0xff);
       if (this.handedOverAt) {
-        this.debug(`first sound of the reply ${Date.now() - this.handedOverAt} ms after their turn ended (${Date.now() - this.speechEndedAt} ms after they stopped talking)`);
-        this.handedOverAt = 0;
+        const murmur = next.tag === FILLER;
+        this.debug(`first sound of ${murmur ? "a murmur" : "the reply"} ${Date.now() - this.handedOverAt} ms after their turn ended (${Date.now() - this.speechEndedAt} ms after they stopped talking)`);
+        if (!murmur) this.handedOverAt = 0;
       }
       bytes = Buffer.concat([quiet, bytes]);
       // A fifth of a second at a time, so an interruption has little left to cancel.

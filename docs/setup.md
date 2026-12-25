@@ -104,7 +104,7 @@ noticing when someone starts and stops talking. These can be done in two places.
 | Speaking | Kokoro, 11 English voices | Twilio's provider |
 | Where call audio goes | Twilio and this computer | Twilio and its speech providers |
 
-`npm run voice-setup` downloads the three open models once (about 800 MB, into
+`npm run voice-setup` downloads the open models once (about 800 MB, into
 `data/speech-models`), then speaks a test sentence through your speakers twice: at full quality,
 and as it will sound over a phone line. It listens back to the second one to check it is
 understood. Once the models are there, calls use them; `VOICE_ENGINE` forces one way or the other.
@@ -122,10 +122,15 @@ to other people are the same code for both ways of doing speech.
 
 Taking turns on a call:
 
-- **It waits for you to finish.** After each breath it looks at what you have said so far. If
-  it sounds complete, a pause of `VOICE_PAUSE_MS` (default 650) ends your turn. If you stopped
-  mid-thought ("and then I, um"), it waits `VOICE_HOLD_MS` (default 1700) instead. Raise either
-  if it still answers before you are done.
+- **It waits for you to finish.** After each breath a small model
+  ([Smart Turn](https://huggingface.co/pipecat-ai/smart-turn-v3), on this computer) judges from
+  the sound of your voice whether that was the end. If so, a pause of `VOICE_TURN_MS` (default
+  1200) ends your turn, or `VOICE_PAUSE_MS` (default 650) after a plain "yes" or "no". If you
+  sound mid-thought, it waits `VOICE_HOLD_MS` (default 1700) instead. Raise the first or the last
+  if it still answers before you are done. Without that model (`npm run voice-setup` adds it,
+  9 MB), the words decide between the last two.
+- **It starts on the answer while the pause runs.** If you go on, that answer is dropped: none
+  of it is said or kept, and no action is taken until you have finished.
 - **A sentence split by a pause is one message.** If you carry on while it is still thinking
   about the first half, the halves are put together and answered once.
 - **Talking over it stops it at once.** If that turns out to be a cough, an "mm-hm", or its own

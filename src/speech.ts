@@ -3,18 +3,20 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { Worker } from "node:worker_threads";
 import { config } from "./config";
 import { withoutSources } from "./text";
 
 /**
  * Speech on this computer, for phone calls: hearing (speech to text), speaking (text to
- * speech) and noticing when someone starts and stops talking. All three are open models run
- * by the sherpa-onnx library inside this process. No audio leaves the computer except to the
- * phone call itself.
+ * speech), noticing when someone starts and stops talking, and judging whether they have
+ * finished. All four are open models run inside this process, the first three by the
+ * sherpa-onnx library. No audio leaves the computer except to the phone call itself.
  *
  *   hearing    NVIDIA Parakeet TDT 0.6b v2 (English)
  *   speaking   Kokoro v0.19 (English, 11 voices)
  *   talk/quiet Silero VAD
+ *   finished?  Smart Turn v3.2 (on a thread of its own: speech-worker.ts)
  *
  * The models are downloaded once by `npm run voice-setup` into data/speech-models.
  */
@@ -24,7 +26,8 @@ const RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download";
 // (2026-12-07) from the copies this assistant has been running on, so a download that has been
 // swapped or damaged is refused. When the publisher releases a new version, the fingerprint
 // here has to be brought up to date together with the address.
-export const MODELS: Array<{ name: string; url: string; file: string; mb: number; prints: Record<string, string> }> = [
+// One marked `extra` makes calls better but is not needed for them: without it, speech still runs here.
+export const MODELS: Array<{ name: string; url: string; file: string; mb: number; extra?: boolean; prints: Record<string, string> }> = [
   { name: "the voice detector", url: `${RELEASES}/asr-models/silero_vad.onnx`, file: "silero_vad.onnx", mb: 1, prints: { "silero_vad.onnx": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6" } },
   {
     name: "hearing (Parakeet)",
@@ -43,6 +46,14 @@ export const MODELS: Array<{ name: string; url: string; file: string; mb: number
     file: "kokoro-en-v0_19/model.onnx",
     mb: 320,
     prints: { "kokoro-en-v0_19/model.onnx": "10ff414106a038ce7e9e0126c6461e4dc8a86efaa89dc91d2009d69fe635e339", "kokoro-en-v0_19/voices.bin": "a372c67b056ef0b695c375d39b99630d23fb07ad4c8d87aa32a19a62fca523ad" },
+  },
+  {
+    name: "turn-taking (Smart Turn)",
+    url: "https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/f766f81d3cfdf7737ac64aad813d91bbfd56bf93/smart-turn-v3.2-cpu.onnx",
+    file: "smart-turn-v3.2-cpu.onnx",
+    mb: 9,
+    extra: true,
+    prints: { "smart-turn-v3.2-cpu.onnx": "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f" },
   },
 ];
 
@@ -71,7 +82,11 @@ export function modelMismatches(dir: string, m: (typeof MODELS)[number]): string
 export const VOICES = ["af", "af_bella", "af_nicole", "af_sarah", "af_sky", "am_adam", "am_michael", "bf_emma", "bf_isabella", "bm_george", "bm_lewis"];
 
 export const speechDir = () => config.speechDir;
-export const speechInstalled = () => MODELS.every((m) => fs.existsSync(path.join(speechDir(), m.file)));
+const has = (m: (typeof MODELS)[number]) => fs.existsSync(path.join(speechDir(), m.file));
+/** Whether calls can be heard and spoken on this computer. */
+export const speechInstalled = () => MODELS.every((m) => m.extra || has(m));
+/** The models `npm run voice-setup` has still to download. */
+export const modelsMissing = () => MODELS.filter((m) => !has(m));
 
 export const HEAR_RATE = 16000;
 export const PHONE_RATE = 8000;
@@ -153,13 +168,74 @@ export async function transcribe(samples: Float32Array): Promise<string> {
   });
 }
 
+// ---- have they finished, by the sound of it? ---------------------------------------------------
+
+const TURN_MODEL = MODELS.find((m) => m.extra)!;
+interface Judge {
+  ask: (audio: Float32Array) => Promise<number>;
+}
+let judge: Promise<Judge | undefined> | undefined;
+
+/** Start the thread that judges turns, once. Undefined when its model is not here or it will not run: calls then go by the wording alone. */
+export function loadJudge(): Promise<Judge | undefined> {
+  return (judge ??= new Promise<Judge | undefined>((resolve) => {
+    if (!has(TURN_MODEL)) return resolve(undefined);
+    const threads = Math.max(1, Math.min(4, os.cpus().length - 1));
+    const worker = new Worker(new URL("./speech-worker.ts", import.meta.url), { workerData: { turnModel: path.join(speechDir(), TURN_MODEL.file), threads } });
+    // It must not keep the program running by itself.
+    worker.unref();
+    const waiting = new Map<number, { resolve: (p: number) => void; reject: (e: Error) => void }>();
+    let n = 0;
+    let gone = false;
+    const fail = (e: Error) => {
+      if (gone) return;
+      gone = true;
+      console.error("[speech] the turn-taking model stopped; calls go by the wording alone:", e.message);
+      judge = Promise.resolve(undefined);
+      for (const w of waiting.values()) w.reject(e);
+      waiting.clear();
+      resolve(undefined);
+    };
+    worker.on("error", fail);
+    worker.on("exit", (code) => fail(new Error(`it ended (${code})`)));
+    worker.on("message", (m: { ready?: boolean; id?: number; finished?: number; error?: string }) => {
+      if (m.ready) {
+        return resolve({
+          ask: (audio) =>
+            new Promise((ok, no) => {
+              waiting.set(++n, { resolve: ok, reject: no });
+              worker.postMessage({ id: n, audio });
+            }),
+        });
+      }
+      const w = waiting.get(m.id!);
+      waiting.delete(m.id!);
+      if (m.error) w?.reject(new Error(m.error));
+      else w?.resolve(m.finished!);
+    });
+  }));
+}
+
+/**
+ * How likely it is, 0 to 1, that someone has finished their turn, by how they sound: `audio` is
+ * the turn so far (16 kHz), of which the last eight seconds count. Undefined when it cannot be
+ * judged, or not soon enough to be of use.
+ */
+export async function soundsFinished(audio: Float32Array): Promise<number | undefined> {
+  const j = await loadJudge();
+  if (!j) return undefined;
+  let timer: NodeJS.Timeout;
+  const late = new Promise<undefined>((r) => (timer = setTimeout(() => r(undefined), 1000)));
+  return Promise.race([j.ask(audio).catch(() => undefined), late]).finally(() => clearTimeout(timer));
+}
+
 /**
  * Splits a stream of 16 kHz audio into stretches of speech. `start` fires when someone begins
  * talking, `stop` and then `speech` (with the audio) once they have been quiet for
  * VAD_SILENCE_MS. That is only a breath, not the end of their turn: deciding when they have
  * finished is left to the caller, which can look at what was said.
  */
-export const VAD_SILENCE_MS = 400;
+export const VAD_SILENCE_MS = 250;
 export async function listener(on: { start: () => void; stop?: () => void; speech: (samples: Float32Array) => void }) {
   const { sherpa } = await loadSpeech();
   const WINDOW = 512;
@@ -181,7 +257,14 @@ export async function listener(on: { start: () => void; stop?: () => void; speec
   const KEEP = HEAR_RATE * 40;
   const LEAD = HEAR_RATE * 0.65;
   let recent = new Float32Array(0);
+  /** How much audio has gone by, and where the last stretch of speech ended, in samples. */
+  let heard = 0;
+  let endedAt = 0;
   return {
+    /** Where a turn that has just been noticed began: a moment ago, with its lead-in. */
+    began: () => Math.max(0, heard - LEAD),
+    /** Everything heard since that point, up to the last eight seconds of it. */
+    since: (from: number) => Float32Array.from(recent.subarray(Math.max(0, recent.length - Math.min(heard - from, HEAR_RATE * 8)))),
     /** Feed the next piece of audio, any length. */
     push(samples: Float32Array) {
       const joined = new Float32Array(pending.length + samples.length);
@@ -195,6 +278,7 @@ export async function listener(on: { start: () => void; stop?: () => void; speec
         grown.set(recent.subarray(recent.length + WINDOW - grown.length));
         grown.set(piece, grown.length - WINDOW);
         recent = grown;
+        heard += WINDOW;
         const now = Boolean(vad.isDetected());
         if (now && !talking) on.start();
         if (!now && talking) on.stop?.();
@@ -202,8 +286,11 @@ export async function listener(on: { start: () => void; stop?: () => void; speec
         while (!vad.isEmpty()) {
           // Copy before releasing it: the detector reuses that memory.
           const found = vad.front(false).samples as Float32Array;
-          // The stretch ended one pause ago; take it from the kept audio with its lead-in and the pause after it.
-          const want = Math.min(recent.length, Math.round(found.length + (VAD_SILENCE_MS / 1000) * HEAR_RATE + LEAD));
+          // The stretch ended one pause ago; take it from the kept audio with the pause after it and
+          // its lead-in, which stops where the stretch before it ended so that no word is given twice.
+          const whole = Math.round(found.length + (VAD_SILENCE_MS / 1000) * HEAR_RATE);
+          const want = Math.min(recent.length, Math.max(whole, Math.min(whole + LEAD, heard - endedAt)));
+          endedAt = heard;
           const samples = want > found.length ? Float32Array.from(recent.subarray(recent.length - want)) : Float32Array.from(found);
           vad.pop();
           on.speech(samples);

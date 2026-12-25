@@ -78,6 +78,7 @@ the summary or in search either; the assistant's own replies about them are.
 | `src/tools/google.ts`, `src/google-auth.ts` | Gmail and Google Calendar with your own Google sign-in (`npm run google-auth`) |
 | `src/voice.ts` | Twilio webhook, your line, the local line for `npm run talk`, calls to other people |
 | `src/speech.ts`, `src/localrelay.ts`, `src/names.ts` | Hearing and speaking on this computer; whose turn it is to talk; putting misheard names right |
+| `src/speech-worker.ts`, `src/mel.ts` | On a thread of its own: judging by the sound whether someone has finished talking |
 | `src/talk.ts` | Microphone and speakers in place of a phone (`npm run talk`) |
 | `src/telegram.ts` | Chat, approval cards, buttons, commands, voice notes, files |
 | `src/scheduler.ts`, `src/tools/schedule.ts` | Reminders and recurring tasks |

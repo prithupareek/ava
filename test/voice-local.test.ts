@@ -51,7 +51,9 @@ const lines: string[] = [];
 setDriver(async (req) => {
   const last = req.fresh.at(-1)!.content;
   asked.push(typeof last === "string" ? last : JSON.stringify(last));
-  const reply = lines.shift() ?? "I have nothing to say.";
+  // A head start on half a thought is asked too, and dropped: it must not use up the line meant for the whole of it.
+  const half = typeof last === "string" && /we should\W*$/.test(last);
+  const reply = half ? "Half a thought." : (lines.shift() ?? "I have nothing to say.");
   req.onText?.(reply);
   return { text: reply, usage: { calls: 1, input: 0, cached: 0, output: 0, costUsd: 0 } };
 });
@@ -198,8 +200,10 @@ test("local speech: a call is locked by the PIN, hears the caller, answers aloud
   const before = asked.length;
   lines.push("The beach sounds great.");
   await call.sayInTwo("I was thinking that tomorrow we should", "go to the beach in the afternoon.", 600);
-  assert.match(await call.hear(), /beach sounds great/i);
-  assert.equal(asked.length, before + 1);
+  const answer = await call.hear();
+  assert.match(answer, /beach sounds great/i);
+  assert.doesNotMatch(answer, /half a thought/i);
+  assert.equal(asked.slice(before).filter((a) => /beach/i.test(a)).length, 1);
   assert.match(asked.at(-1)!, /thinking.*should.*beach/i);
 
   // Talking over the assistant: what it was saying is cancelled on the line, and the new remark is answered.
@@ -255,6 +259,76 @@ test("local speech: a call is locked by the PIN, hears the caller, answers aloud
     assert.match(await third.hear(), i < 2 ? /try again/i : /goodbye/i);
   }
   await until(() => third.closed(), "the call to be hung up");
+});
+
+test("turn-taking: the sound decides, and the handler gets a head start", { timeout: 60_000 }, async () => {
+  const { EventEmitter } = await import("node:events");
+  const { LocalRelay } = await import("../src/localrelay");
+  const line = () => {
+    const relay = new LocalRelay(Object.assign(new EventEmitter(), { readyState: WebSocket.OPEN, send: () => {}, close: () => {} }) as any) as any;
+    const got: any[] = [];
+    relay.on("message", (m: string) => got.push(JSON.parse(m)));
+    /** They have just gone quiet after this, sounding this finished. */
+    const breath = (said: string, sounds?: number) => {
+      relay.buffer = [said];
+      relay.sounds = sounds;
+      relay.speechEndedAt = Date.now();
+      relay.settle();
+    };
+    return { relay, got, breath };
+  };
+  const { relay } = line();
+  const [short, turn, long] = [650, 1200, 1700];
+  assert.equal(relay.pauseFor("Move my dinner to six.", 0.98), turn);
+  assert.equal(relay.pauseFor("Move my dinner to six.", 0.1), long, "a whole sentence said as if more is coming");
+  assert.equal(relay.pauseFor("Yes, please.", 0.98), short);
+  assert.equal(relay.pauseFor("Yes, please.", 0.7), turn, "not sure enough to be quick");
+  assert.equal(relay.pauseFor("Move my dinner to six."), short, "without the model, the words decide");
+  assert.equal(relay.pauseFor("Move my dinner to"), long);
+
+  // The handler is told what they said so far at once, and again only when it changes.
+  const a = line();
+  a.breath("What's on today?", 0.98);
+  assert.deepEqual(a.got, [{ type: "draft", voicePrompt: "What's on today?" }]);
+  a.breath("What's on today?", 0.98);
+  assert.equal(a.got.length, 1);
+  a.breath("What's on today? And tomorrow?", 0.98);
+  assert.equal(a.got.at(-1)!.voicePrompt, "What's on today? And tomorrow?");
+  await until(() => a.got.at(-1)!.type === "prompt", "the end of the turn", 2000);
+  assert.equal(a.got.at(-1)!.voicePrompt, "What's on today? And tomorrow?");
+  assert.equal(a.got.length, 3);
+  // Not mid-thought, not before the PIN, and not when it may be the assistant's own voice.
+  const b = line();
+  b.breath("What's on today?", 0.1);
+  b.relay.hush = true;
+  b.breath("Four eight two one.", 0.98);
+  b.relay.hush = false;
+  b.relay.spokeOver = true;
+  b.breath("You have two meetings.", 0.98);
+  assert.equal(b.got.length, 0);
+  clearTimeout(b.relay.endTimer);
+
+  // The picture the model is given: silence is one flat level, a steady tone is one bright band that starts where the tone does.
+  const { FRAMES, MELS, melPicture } = await import("../src/mel");
+  assert.equal(new Set(melPicture(new Float32Array(16000))).size, 1);
+  const tone = melPicture(Float32Array.from({ length: 16000 }, (_, i) => 0.3 * Math.sin((2 * Math.PI * 1000 * i) / 16000)));
+  assert.equal(tone.length, MELS * FRAMES);
+  const at = (frame: number) => Array.from({ length: MELS }, (_, m) => tone[m * FRAMES + frame]);
+  const loud = at(750);
+  // 1000 Hz is mel 15 on Slaney's scale, of 45.2 mels shared out over 81 steps.
+  assert.equal(loud.indexOf(Math.max(...loud)), 26);
+  assert.ok(Math.max(...at(690)) < Math.max(...loud) - 1.5 && Math.max(...at(710)) > Math.max(...loud) - 0.1);
+});
+
+test("turn-taking: the model tells a finished sentence from one broken off", { skip: !(installed && !speech.modelsMissing().length) && "speech models not downloaded", timeout: 60_000 }, async () => {
+  const say = async (text: string, share = 1) => {
+    const a = await speech.speak(text, { voice: "am_adam" });
+    const heard = await speech.resample(speech.fromPhone(speech.toPhone(await speech.resample(a.samples, a.rate, 8000))), 8000, 16000);
+    return speech.soundsFinished(heard.subarray(0, Math.round(heard.length * share)));
+  };
+  const whole = await say("Could you move my dinner with Jay to six o'clock?");
+  const broken = await say("Could you move my dinner with Jay to six o'clock?", 0.5);
+  assert.ok(whole! > 0.5 && broken! < 0.5, `${whole} and ${broken}`);
 });
 
 test("version 2, the local line: a murmur is not the reply, the phone system's own words are reported as its own, and the PIN clears what came before it", async () => {

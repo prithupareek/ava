@@ -12,7 +12,7 @@ import { FILLER, LocalRelay, prepare } from "./localrelay";
 import { trace } from "./log";
 import { notify } from "./notify";
 import { Ask, answerApproval, approvalClosers, approvalPending, approvalWatchers, audit } from "./policy";
-import { loadSpeech, seemsFinished, sentences, speakable, speechInstalled } from "./speech";
+import { loadJudge, loadSpeech, seemsFinished, sentences, speakable, speechInstalled } from "./speech";
 import { saysItAll } from "./text";
 import { CallSpec, Redial, setDialer, setOwnerDialer, setOwnerLine } from "./tools/calls";
 import { ToolDef, TurnContext, neutralize } from "./tools/types";
@@ -322,6 +322,14 @@ interface Reply {
   merged: boolean;
   /** Murmurs and wait phrases said while it was being worked out. They are not part of it. */
   fillers: string[];
+  /**
+   * Set while this is only a head start: the line has said what they said so far, and not yet
+   * that they have finished. Nothing of it is spoken, done or kept until they have. `said` is
+   * those words; the rest is what to put back if they turn out to have had more to say.
+   */
+  draft?: { said: string; carry: string; note: string };
+  /** They have finished, and this answers all of it. */
+  take: () => void;
 }
 
 // ---- a line that is cut at ten minutes ------------------------------------------------------
@@ -642,9 +650,22 @@ function onOwnerRelay(ws: Line, greeting: string, inbound: boolean, reached?: ()
     }
   };
 
+  /** They had more to say: the head start on an answer is dropped as if it had never been made. */
+  const dropDraft = () => {
+    const d = active?.draft;
+    if (!active || !d) return;
+    carry = d.carry;
+    note = d.note;
+    active.merged = true;
+    active.ac.abort();
+    active = undefined;
+  };
+
   ws.on("message", async (raw: unknown) => {
     const msg = parse(raw);
     if (dead) return;
+    // Something other than what the head start was made from: they had more to say.
+    if ((msg.type === "draft" || (msg.type === "prompt" && msg.last !== false)) && active?.draft?.said !== String(msg.voicePrompt ?? "")) dropDraft();
     if (msg.type === "setup") {
       console.log(`[voice] call connected (${msg.direction})`);
       // Starts while the PIN is being keyed in. Nothing is sent to the model until they speak.
@@ -701,6 +722,7 @@ function onOwnerRelay(ws: Line, greeting: string, inbound: boolean, reached?: ()
       if (yes !== undefined && answerable && Number(msg.startedAt) >= askedAt && Date.now() - askedAt < 45_000) answer(yes, "phone voice");
       else reask();
     } else if (msg.type === "interrupt") {
+      dropDraft();
       // They spoke over what was being said, or before it could be played.
       let heard = String(msg.utteranceUntilInterrupt ?? "").trim();
       // Anything being read out to them was cut off with it.
@@ -732,21 +754,29 @@ function onOwnerRelay(ws: Line, greeting: string, inbound: boolean, reached?: ()
         note = heard ? `[They talked over your last reply. This is all they heard of it: "${heard}"]` : "[They kept talking before your last reply was played, so they heard none of it.]";
         active = undefined;
       }
+    } else if (msg.type === "prompt" && msg.last !== false && active?.draft) {
+      // They had finished, and the answer is already on its way.
+      active.take();
+    } else if (msg.type === "draft" && (open() || asksToWait(String(msg.voicePrompt ?? "")) || asksToRepeat(String(msg.voicePrompt ?? "")))) {
+      // Not for the assistant, or not before it is certain: it is dealt with when they have finished.
+      return;
     } else if (msg.type === "prompt" && msg.last !== false && !carry && !busy() && asksToWait(String(msg.voicePrompt ?? ""))) {
       // Nothing for the assistant to work out: they just need a moment.
       send("Sure, take your time.", true);
     } else if (msg.type === "prompt" && msg.last !== false && !carry && !busy() && lastSaid && asksToRepeat(String(msg.voicePrompt ?? ""))) {
       note = "";
       send(lastSaid, true);
-    } else if (msg.type === "prompt" && msg.last !== false && String(msg.voicePrompt ?? "").trim()) {
+    } else if ((msg.type === "draft" || (msg.type === "prompt" && msg.last !== false)) && String(msg.voicePrompt ?? "").trim()) {
+      const draft = msg.type === "draft";
       let text = String(msg.voicePrompt).trim();
-      const handedAt = Date.now();
+      let handedAt = Date.now();
       if (active && !active.done && !active.ac.signal.aborted) {
         // Still thinking about what they said a moment ago: they simply had more to say.
         active.merged = true;
         carry = active.text;
         active.ac.abort();
       }
+      const before = { said: String(msg.voicePrompt), carry, note };
       if (carry) text = `${carry} ${text}`;
       carry = "";
       // The assistant never sees approval questions, so when one is open and they said something
@@ -764,11 +794,9 @@ function onOwnerRelay(ws: Line, greeting: string, inbound: boolean, reached?: ()
       }
       const systemNote = note || undefined;
       note = "";
-      const a: Reply = (active = { ac: new AbortController(), text, done: false, heard: "", merged: false, fillers: [] });
+      const a: Reply = (active = { ac: new AbortController(), text, done: false, heard: "", merged: false, fillers: [], draft: draft ? before : undefined, take: () => {} });
       let spoke = false;
       let bye = false;
-      // Looking something up can take a while. Rather than leave them listening to nothing,
-      // say so after a couple of seconds, and again if it drags on.
       const started = Date.now();
       let covered = false; // something has been said about the wait
       // Murmurs and wait phrases are labelled, so the line never takes one for the reply itself.
@@ -781,25 +809,42 @@ function onOwnerRelay(ws: Line, greeting: string, inbound: boolean, reached?: ()
         covered = true;
         filler(pick(says));
       };
-      // First a murmur, so the line is not dead; then, if it really is taking a while, words.
       const ack = ackFor(text);
       let acked = "";
-      const waits = [
-        setTimeout(() => {
-          if (!ack || spoke || covered || a.ac.signal.aborted) return;
-          acked = pick(ack);
-          filler(acked);
-        }, 700),
-        setTimeout(() => !covered && cover(GENERIC_WAITS), acked || ack ? 4000 : 2000),
-        setTimeout(() => cover(LONG_WAITS), 10000),
-        setTimeout(() => cover([VERY_LONG_WAIT]), 22000),
-      ];
+      const waits: NodeJS.Timeout[] = [];
+      // What a head start has to say is kept back until they are known to have finished.
+      let held = "";
+      let looking: string[] | undefined;
+      const taken = new Promise<void>((resolve, reject) => {
+        a.ac.signal.addEventListener("abort", () => reject(new Error("they kept talking")));
+        a.take = () => {
+          a.draft = undefined;
+          handedAt = Date.now();
+          if (held) send(held, false);
+          else if (looking) cover(looking);
+          // Looking something up can take a while. Rather than leave them listening to nothing: first
+          // a murmur, so the line is not dead; then, if it really is taking a while, words.
+          waits.push(
+            setTimeout(() => {
+              if (!ack || spoke || covered || a.ac.signal.aborted) return;
+              acked = pick(ack);
+              filler(acked);
+            }, 1500),
+            setTimeout(() => !covered && cover(GENERIC_WAITS), ack ? 4000 : 2000),
+            setTimeout(() => cover(LONG_WAITS), 10000),
+            setTimeout(() => cover([VERY_LONG_WAIT]), 22000),
+          );
+          resolve();
+        };
+      });
+      taken.catch(() => {});
+      if (!draft) a.take();
       // An action waits until they have plainly stopped: a moment of quiet since they last made
-      // a sound, and since this turn was taken as finished.
+      // a sound (on a line that does not report sound, since this turn was taken as finished).
       const settled = async () => {
         for (;;) {
           if (a.ac.signal.aborted) throw new Error("they kept talking");
-          if (!speaking && Date.now() - Math.max(handedAt, lastSound) >= 1200) return;
+          if (!a.draft && !speaking && Date.now() - (lastSound || handedAt) >= 1200) return;
           await new Promise((r) => setTimeout(r, 60));
         }
       };
@@ -813,15 +858,18 @@ function onOwnerRelay(ws: Line, greeting: string, inbound: boolean, reached?: ()
           interrupted: () => (a.merged ? null : a.heard),
           hangUp: () => void (bye = true),
           settled,
+          taken: () => taken,
           // The moment it starts on something that takes a while, say what it is doing.
           onTool: (name) => {
             const says = waitPhraseFor(name);
-            if (says && !covered) cover(says);
+            if (says && a.draft) looking ??= says;
+            else if (says && !covered) cover(says);
           },
           onText: (delta) => {
             if (a.ac.signal.aborted) return;
-            if (!spoke && delta.trim()) trace(`[voice debug] the model began its reply after ${Date.now() - started} ms`);
+            if (!spoke && delta.trim()) trace(`[voice debug] the model began its reply after ${Date.now() - started} ms${a.draft ? ", before they were known to have finished" : draft ? `, ${Date.now() - handedAt} ms after their turn ended` : ""}`);
             spoke ||= Boolean(delta.trim());
+            if (a.draft) return void (held += delta);
             // Having just murmured "Sure.", do not then open with "Sure,".
             if (acked && opening !== null) {
               opening += delta;
@@ -834,6 +882,7 @@ function onOwnerRelay(ws: Line, greeting: string, inbound: boolean, reached?: ()
             send(delta, false);
           },
         });
+        await taken;
         if (a.ac.signal.aborted) return;
         if (opening) send(opening, false);
         a.done = true;
@@ -868,6 +917,7 @@ function onOwnerRelay(ws: Line, greeting: string, inbound: boolean, reached?: ()
     if (liveOwner === line) liveOwner = undefined;
     // What was still to be read out when the call ended reaches them as a text.
     unsaid(true);
+    dropDraft();
     if (active && !active.done) active.ac.abort();
     const secs = typeof seconds === "number" ? seconds : Math.round((Date.now() - startedAt) / 1000);
     const reason = typeof why === "string" ? why : "the line closed";
@@ -1121,7 +1171,9 @@ export function startVoice(rest: ReturnType<typeof twilio> = twilio(config.twili
       .then(() => {
         console.log(`[voice] speech runs on this computer (voice: ${config.voiceName})`);
         prepare(WAIT_PHRASES);
+        return loadJudge();
       })
+      .then((judge) => judge || console.log("[voice] the turn-taking model is not on this computer, so the end of a turn is judged by the wording alone. To add it (9 MB): npm run voice-setup"))
       .catch((e) => console.error(`[voice] speech on this computer is not available: ${e.message}`));
   } else {
     console.log("[voice] speech runs on Twilio's service. For calls at about a sixth of the price, run: npm run voice-setup");

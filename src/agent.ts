@@ -331,6 +331,11 @@ interface TurnOptions {
    * into their next message and this turn should leave no trace.
    */
   interrupted?: () => string | null;
+  /**
+   * Phone calls: resolves once what they said is known to be all of it. A turn may start before
+   * that, to save them the wait; it is not kept until then. Rejects if they went on talking.
+   */
+  taken?: () => Promise<void>;
   /** Phone calls: end the call once the reply has been spoken. */
   hangUp?: () => void;
   /** Told the turn's number as it starts. */
@@ -790,6 +795,7 @@ async function turn(opts: TurnOptions): Promise<string> {
       warm: live,
       closingOnly: true,
     });
+    await opts.taken?.();
     reply = result.text;
     untrustedResults = result.untrustedResults;
   } catch (e) {
@@ -798,7 +804,8 @@ async function turn(opts: TurnOptions): Promise<string> {
       // where the conversation really stands. Tools that already ran are noted either way.
       const heard = opts.interrupted ? opts.interrupted() : "";
       const done = await outcomes();
-      if (heard !== null || used.length) {
+      // One whose words go into the next message, and which only looked things up, leaves nothing to tell.
+      if (heard !== null || used.some(toolChanges)) {
         const said = heard ? `${heard} [They cut in here; the rest of your reply was not said.${done}]` : `[They started talking again before you had said anything, so this reply was never heard.${done}]`;
         persist(turnId, [storedUserMsg, { role: "assistant", content: said }], undefined, ctx.tainted);
       }
