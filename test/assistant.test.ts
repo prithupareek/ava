@@ -1417,14 +1417,17 @@ test("approval cards: ids are named, a changed request replaces its card, a look
   assert.match(labels.sayIds({ ids: ["1a1dfe62cc073e08"] }), /^Including: Market Scope News: 17 YEARS/);
 
   // A second version of the same action (same tool, same person) withdraws the first card.
+  // Only this test's own cards count: one left by an earlier test may be answered at any moment.
+  const mine = new Set<string>();
   const closed: string[] = [];
-  const watch = (id: string, outcome: string, via: string) => void closed.push(`${outcome} via ${via}`);
+  const watch = (id: string, outcome: string, via: string) => void (mine.has(id) && closed.push(`${outcome} via ${via}`));
   policy.approvalClosers.add(watch);
   const send: ToolDef = { name: "send_text_message", description: "", input_schema: { type: "object" }, risk: "redline", run: (i: any) => `sent: ${i.text}` };
   const main = () => mkctx({ agent: "main", unattended: false, turn: 900 });
   const shown = cards.length;
   const held: Array<(a: "approve" | "deny") => void> = [];
   policy.setApprover((req) => {
+    mine.add(req.id);
     cards.push(req.text);
     held.push((a) => policy.answerApproval(req.id, a));
   });
@@ -3644,7 +3647,7 @@ test("a tap on a reminder's button is told to the conversation, the day's record
   const noted = all("SELECT content, tainted FROM messages WHERE content LIKE '%pressed Done under the reminder%Email the landlord%'");
   assert.equal(noted.length, 1);
   assert.equal(noted[0].tainted, 0);
-  assert.match(activityDigest(), /Reminders finished today[\s\S]*\n- Email the landlord \(they pressed Done\)/);
+  assert.match(activityDigest(undefined, Date.now() + 1), /Reminders finished today[\s\S]*\n- Email the landlord \(they pressed Done\)/);
   const later = Number(run("INSERT INTO tasks (name, prompt, cron, next_run, deliver, created_at, enabled, last_run) VALUES ('Water the plants', 'Remind them.', NULL, ?, 'telegram', ?, 0, ?)", Date.now(), Date.now(), Date.now()).lastInsertRowid);
   assert.match(answerReminder(later, "hour"), /^Okay, again /);
   await idle();
