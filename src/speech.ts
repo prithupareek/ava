@@ -229,9 +229,9 @@ export async function speak(text: string, o: { voice?: string } = {}): Promise<{
   return { samples, rate: SPEECH_RATE };
 }
 
-/** The same, piece by piece as phone audio, with the silence the model opens on left out. */
-export async function speakToPhone(text: string, onPiece: (bytes: Buffer) => void, o: { voice?: string; cancelled?: () => boolean } = {}): Promise<void> {
-  const down = await resampler(SPEECH_RATE, PHONE_RATE);
+/** The same, piece by piece as a phone carries it, or `clear`, as it is made; with the silence the model opens on left out. */
+export async function speakToPhone(text: string, onPiece: (bytes: Buffer) => void, o: { voice?: string; cancelled?: () => boolean; clear?: boolean } = {}): Promise<void> {
+  const down = o.clear ? undefined : await resampler(SPEECH_RATE, PHONE_RATE);
   let started = false;
   await speakInPieces(
     text,
@@ -242,7 +242,7 @@ export async function speakToPhone(text: string, onPiece: (bytes: Buffer) => voi
         started = true;
         piece = piece.subarray(Math.max(0, first - SPEECH_RATE * 0.02));
       }
-      const bytes = toPhone(down(piece));
+      const bytes = down ? toPhone(down(piece)) : toPcm(piece);
       if (bytes.length) onPiece(bytes);
     },
     o,
@@ -389,6 +389,18 @@ export function toPhone(samples: Float32Array): Buffer {
     for (let mask = 0x4000; (s & mask) === 0 && exponent > 0; mask >>= 1) exponent--;
     out[i] = ~(sign | (exponent << 4) | ((s >> (exponent + 3)) & 0x0f)) & 0xff;
   }
+  return out;
+}
+
+/** Sound as whole numbers of two bytes, the lower one first: what the app sends and is sent. */
+export function toPcm(samples: Float32Array): Buffer {
+  const out = Buffer.alloc(samples.length * 2);
+  for (let i = 0; i < samples.length; i++) out.writeInt16LE(Math.round(Math.max(-1, Math.min(1, samples[i])) * 32767), i * 2);
+  return out;
+}
+export function fromPcm(bytes: Buffer): Float32Array {
+  const out = new Float32Array(bytes.length >> 1);
+  for (let i = 0; i < out.length; i++) out[i] = bytes.readInt16LE(i * 2) / 32768;
   return out;
 }
 

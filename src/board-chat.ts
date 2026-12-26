@@ -9,6 +9,7 @@ import { kv, setKv } from "./db";
 import { cardFromPage, cardsUnder, isPage, isPicture, linkPicture, linksIn, makeCard, pageText, pageWords, readPage, withoutLinkLines } from "./links";
 import { push, pushDevices, pushKey, subscribe, unsubscribe } from "./push";
 import { Rich, fromText } from "./rich";
+import { canCallInApp } from "./tools/calls";
 import { toJpeg } from "./tools/mac";
 import { ToolError } from "./tools/types";
 
@@ -231,4 +232,4 @@ export async function chatAction(a: Record<string, unknown>): Promise<Record<str
       return undefined;
   }
 }
-export const chatSettings = () => ({ devices: pushDevices(), telegramQuiet: kv("telegram_quiet") === "yes" });
+export const chatSettings = () => ({ devices: pushDevices(), call: canCallInApp(), telegramQuiet: kv("telegram_quiet") === "yes" });

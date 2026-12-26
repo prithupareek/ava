@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import vm from "node:vm";
 import zlib from "node:zlib";
+import { WebSocket } from "ws";
 import { tempDir } from "./helpers";
 
 // The board: what it shows is built by code, and what comes back from it reaches only the
@@ -304,7 +305,7 @@ test("the board: only the owner's own account reaches it, another site cannot ac
     const script = page.text.slice(page.text.indexOf("<script>") + 8, page.text.lastIndexOf("</script>"));
     assert.equal(page.text.split("<script").length, 2);
     const csp = page.headers["content-security-policy"];
-    assert.ok(csp.includes(`script-src 'sha256-${crypto.createHash("sha256").update(script).digest("base64")}';`) && csp.includes("default-src 'none'"));
+    assert.ok(csp.includes(`script-src 'sha256-${crypto.createHash("sha256").update(script).digest("base64")}' https://${HOST}:8444/call-audio.js;`) && csp.includes("default-src 'none'"));
     // The phone opens its own copy, and learns from what the Mac says that there is a newer one.
     assert.equal(JSON.parse((await ask("GET", "/state")).text).page, script.match(/PAGE = "([0-9a-f]{12})"/)![1]);
     const same = await ask("GET", "/", { "if-none-match": page.headers.etag });
@@ -946,6 +947,28 @@ test("the chat on the board: the same conversation, from the owner's own page on
     for (const u of ["/chat", "/chat/file?id=1", "/push/key"]) assert.equal((await ask("GET", u, { "tailscale-user-login": "someone@example.com" })).status, 403, u);
     for (const h of [{ ...up, origin: "https://evil.example" }, { origin: up.origin }, { ...up, "sec-fetch-site": "cross-site" }]) assert.equal((await ask("POST", "/send?kind=file&name=a.txt", h as any, "x")).status, 403);
     assert.equal(arrived.length, 0);
+
+    // A call: only the app's own page, on the owner's own account, is put through.
+    const { setAppCaller } = await import("../src/tools/calls");
+    let calls = 0;
+    setAppCaller((ws) => (calls++, ws.close(4002, "busy")));
+    const ring = (headers: Record<string, string>, at = "/call") =>
+      new Promise<string>((ok) => {
+        const ws = new WebSocket(`ws+unix:${sock}:${at}`, { headers: { "tailscale-user-login": OWNER, ...headers } });
+        ws.on("close", (code, why) => ok(`${code} ${why}`)).on("error", (e) => ok(e.message));
+      });
+    const page = { origin: `https://${HOST}:8444` };
+    for (const [h, at] of [[{}], [{ origin: "https://evil.example" }], [{ ...page, "tailscale-user-login": "someone@example.com" }], [{ ...page, "tailscale-user-login": "" }], [{ ...page, "sec-fetch-site": "cross-site" }], [page, "/call?x"], [page, "/events"]] as Array<[any, string?]>) assert.match(await ring(h, at), /403/, JSON.stringify([h, at]));
+    assert.equal(calls, 0);
+    assert.equal(await ring(page), "4002 busy");
+    setAppCaller(undefined);
+    assert.match(await ring(page), /^4001 /);
+    // The page may load the one script a call needs, and connect to nowhere but this.
+    const policy = String((await ask("GET", "/")).headers["content-security-policy"]);
+    assert.match(policy, new RegExp(`script-src 'sha256-[^']+' https://${HOST.replaceAll(".", "\\.")}:8444/call-audio\\.js;`));
+    assert.match(policy, new RegExp(`connect-src 'self' wss://${HOST.replaceAll(".", "\\.")}:8444/call;`));
+    assert.match((await ask("GET", "/call-audio.js")).text, /registerProcessor/);
+    assert.equal((await ask("GET", "/call-audio.js", { "tailscale-user-login": "someone@example.com" })).status, 403);
 
     const said = await act({ a: "chat_say", text: "Hello from here" });
     assert.ok(said.id > 0);

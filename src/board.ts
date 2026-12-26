@@ -2,8 +2,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import type { Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
+import { WebSocketServer } from "ws";
 import { accountsSeen, keepMailOpen, mailKeptOpen, mailStopped } from "./accounts";
 import { chatAction, chatGet, chatSettings, chatShare, chatUpload, startRinging } from "./board-chat";
 import { onChat } from "./chat";
@@ -24,6 +26,7 @@ import { TODO, activeProjects, addStep, adoptReminder, changeTodo, createProject
 import { phoneIsIn, zoneNow } from "./zone";
 import { runForOwner } from "./tools";
 import { answeredIn, looseReminders, openList, settle, wordsOfReminder } from "./tools/open";
+import { takeAppCall } from "./tools/calls";
 import { plainWords } from "./tools/schedule";
 import { ToolDef, ToolError } from "./tools/types";
 
@@ -615,12 +618,30 @@ function body(req: http.IncomingMessage): Promise<string> {
   });
 }
 
-export async function handleBoard(req: http.IncomingMessage, res: http.ServerResponse) {
-  const deny = (code: number, why: string) => void res.writeHead(code, { ...COMMON, "Content-Type": "text/plain" }).end(why);
-  // Tailscale writes the account a request came from into this header and strips any copy the sender wrote. No header: not the owner's network.
+/** Tailscale writes the account a request came from into this header and strips any copy the sender wrote. No header: not the owner's network. */
+async function isOwner(req: http.IncomingMessage): Promise<boolean> {
   const status = await phoneStatus();
   const from = String(req.headers["tailscale-user-login"] ?? "").toLowerCase();
-  if ("problem" in status || !from || from !== status.login) return deny(403, "Not allowed.");
+  return !("problem" in status) && Boolean(from) && from === status.login;
+}
+
+// Sound in small pieces, each far below this.
+const calls = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
+/**
+ * A call made in the app. A browser lets any page open a connection like this one to any address,
+ * and says which page it was: only the app's own is taken, from the owner's own account.
+ */
+async function answerCall(req: http.IncomingMessage, socket: Duplex, head: Buffer) {
+  const refuse = () => void socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+  socket.on("error", () => {});
+  const base = await boardUrl();
+  if (!(await isOwner(req)) || !base || req.url !== "/call" || req.headers.origin !== base || (req.headers["sec-fetch-site"] && req.headers["sec-fetch-site"] !== "same-origin")) return refuse();
+  calls.handleUpgrade(req, socket, head, takeAppCall);
+}
+
+export async function handleBoard(req: http.IncomingMessage, res: http.ServerResponse) {
+  const deny = (code: number, why: string) => void res.writeHead(code, { ...COMMON, "Content-Type": "text/plain" }).end(why);
+  if (!(await isOwner(req))) return deny(403, "Not allowed.");
   const base = (await boardUrl())!;
   const url = new URL(req.url ?? "/", base);
   const json = (v: unknown) => sendText(req, res, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }, JSON.stringify(v));
@@ -674,7 +695,7 @@ export async function handleBoard(req: http.IncomingMessage, res: http.ServerRes
   if (req.method !== "GET") return deny(405, "Not allowed.");
   if (url.pathname === "/") {
     const page = pageNow();
-    const csp = `default-src 'none'; script-src 'sha256-${page.script}'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; media-src 'self' blob:; worker-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+    const csp = `default-src 'none'; script-src 'sha256-${page.script}' ${base}/call-audio.js; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; media-src 'self' blob:; worker-src 'self'; connect-src 'self' ${base.replace(/^http/, "ws")}/call; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
     const tag = `"${page.v}"`;
     if (req.headers["if-none-match"] === tag) return void res.writeHead(304, { ...COMMON, ETag: tag, "Cache-Control": "no-store" }).end();
     return sendText(req, res, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", ETag: tag, "Content-Security-Policy": csp }, page.html, page.small);
@@ -683,6 +704,8 @@ export async function handleBoard(req: http.IncomingMessage, res: http.ServerRes
   if (await chatGet(req, url, res, json)) return;
   // What runs on the phone beside the page: it opens the kept copy, and shows a notification when the app is not open.
   if (url.pathname === "/sw.js") return void res.writeHead(200, { ...COMMON, "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache", "Content-Security-Policy": "default-src 'none'; connect-src 'self'" }).end(fs.readFileSync(path.join(here, "sw.js"), "utf8"));
+  // What runs beside the page during a call: it takes the microphone's sound and plays the assistant's.
+  if (url.pathname === "/call-audio.js") return void res.writeHead(200, { ...COMMON, "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache" }).end(fs.readFileSync(path.join(here, "call-audio.js"), "utf8"));
   if (url.pathname === "/thread") {
     try {
       return json(await threadFor(String(url.searchParams.get("k") ?? "").slice(0, 230)));
@@ -736,6 +759,7 @@ export function startBoard(socket = socketPath): http.Server {
       res.end();
     });
   });
+  server.on("upgrade", (req, socket, head) => void answerCall(req, socket, head).catch((e) => (console.error("[board] a call could not be taken:", (e as Error).message), socket.destroy())));
   // Created closed to everyone but the owner from its first moment.
   const umask = process.umask(0o077);
   server.on("error", (e) => (process.umask(umask), console.error("[board] could not start:", e.message)));
@@ -749,6 +773,7 @@ export function startBoard(socket = socketPath): http.Server {
 }
 export function stopBoard() {
   for (const l of listeners) l.end();
+  for (const c of calls.clients) c.terminate();
   server?.close();
   server = undefined;
 }

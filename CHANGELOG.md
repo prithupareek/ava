@@ -18,6 +18,10 @@ still ahead.
   Ask for one ("send me that as a voice note"), or have a reminder or the morning plan come as one.
   A call you do not pick up now leaves one, where it used to become a text. It is spoken on this
   computer and goes to you alone. If one cannot be made, the words arrive in writing.
+- **You can call it from the app.** A phone button in the app's chat starts a call with the same
+  hearing, turn-taking and voice as on the phone, in clearer sound, without a phone line and what it
+  costs. The app has to stay open during the call; it cannot ring you there. Not yet tried on a
+  phone for real.
 
 ### Changed
 

@@ -5,7 +5,7 @@ import { WebSocket } from "ws";
 import { config } from "./config";
 import { trace } from "./log";
 import { fixNames } from "./names";
-import { HEAR_RATE, PHONE_RATE, VAD_SILENCE_MS, fromPhone, isBackchannel, isEcho, listener, resampler, seemsFinished, sentences, soundsFinished, speakToPhone, speakable, transcribe } from "./speech";
+import { HEAR_RATE, PHONE_RATE, SPEECH_RATE, VAD_SILENCE_MS, fromPcm, fromPhone, isBackchannel, isEcho, listener, resampler, seemsFinished, sentences, soundsFinished, speakToPhone, speakable, transcribe } from "./speech";
 
 /**
  * A phone call whose speech is handled on this computer.
@@ -21,6 +21,9 @@ import { HEAR_RATE, PHONE_RATE, VAD_SILENCE_MS, fromPhone, isBackchannel, isEcho
  *
  * so the handlers (PIN lock, the owner's line, calls to other people) are the same code for
  * both ways of doing speech.
+ *
+ * A call made in the app speaks the same messages over its own WebSocket, with better sound: it
+ * is heard at 16,000 samples a second and answered at 24,000, where a phone line has 8,000.
  *
  * Taking turns is decided here:
  *
@@ -160,8 +163,18 @@ export class LocalRelay extends EventEmitter {
   private endTimer?: NodeJS.Timeout;
   private settleTimer?: NodeJS.Timeout;
 
-  constructor(private ws: WebSocket) {
+  /** How many samples a second go out, and how many bytes make one. */
+  private rate: number;
+  private width: number;
+
+  /** `inApp`: the other end is the app, not a phone line. */
+  constructor(
+    private ws: WebSocket,
+    readonly inApp = false,
+  ) {
     super();
+    this.rate = inApp ? SPEECH_RATE : PHONE_RATE;
+    this.width = inApp ? 2 : 1;
     ws.on("message", (raw) => void this.onTwilio(raw).catch((e) => console.error("[voice] audio handling failed:", e)));
     ws.on("close", () => {
       this.epoch++;
@@ -179,6 +192,12 @@ export class LocalRelay extends EventEmitter {
   close() {
     this.endedBy ||= "the assistant hung up";
     this.ws.close();
+  }
+
+  /** The other end is gone without having said so. */
+  lost(why: string) {
+    this.endedBy ||= why;
+    this.ws.terminate();
   }
 
   /** True while there is something of the assistant's still to be heard. */
@@ -210,12 +229,13 @@ export class LocalRelay extends EventEmitter {
     }
     if (msg.event === "start") {
       this.streamSid = String(msg.start?.streamSid ?? msg.streamSid ?? "");
-      this.up = await resampler(PHONE_RATE, HEAR_RATE);
+      this.up = this.inApp ? (piece) => piece : await resampler(PHONE_RATE, HEAR_RATE);
       this.ears = await listener({ start: () => this.onSpeechStart(), stop: () => this.onSpeechStop(), speech: (samples) => this.onSpeech(samples) });
       this.toHandler({ type: "setup", direction: msg.start?.customParameters?.direction ?? "call" });
     } else if (msg.event === "media") {
       if (!this.ears || !this.up || (msg.media?.track && msg.media.track !== "inbound")) return;
-      this.ears.push(this.up(fromPhone(Buffer.from(String(msg.media?.payload ?? ""), "base64"))));
+      const bytes = Buffer.from(String(msg.media?.payload ?? ""), "base64");
+      this.ears.push(this.up(this.inApp ? fromPcm(bytes) : fromPhone(bytes)));
     } else if (msg.event === "dtmf") {
       this.toHandler({ type: "dtmf", digit: String(msg.dtmf?.digit ?? "") });
     } else if (msg.event === "mark") {
@@ -433,7 +453,7 @@ export class LocalRelay extends EventEmitter {
       if (this.playing?.sentence === s) this.feed();
       else this.pump();
     };
-    void speakToPhone(text, (bytes) => (s.audio.push(bytes), more()), { cancelled: () => epoch !== this.epoch })
+    void speakToPhone(text, (bytes) => (s.audio.push(bytes), more()), { cancelled: () => epoch !== this.epoch, clear: this.inApp })
       .catch((e) => console.error("[voice] could not speak:", e.message))
       .then(() => ((s.made = true), more()));
   }
@@ -454,7 +474,7 @@ export class LocalRelay extends EventEmitter {
     this.playing = { sentence: next, mark: "", startedAt: Date.now(), seconds: 0, sent: 0 };
     // A phone line swallows the first moment of sound after a silence, so each sentence starts
     // with a little quiet of its own: more when the line has been silent, a touch between sentences.
-    this.sound(Buffer.alloc(Math.round(PHONE_RATE * (Date.now() - this.lastAudioAt > 600 ? 0.2 : 0.06)), 0xff));
+    if (!this.inApp) this.sound(Buffer.alloc(Math.round(PHONE_RATE * (Date.now() - this.lastAudioAt > 600 ? 0.2 : 0.06)), 0xff));
     this.feed();
   }
 
@@ -469,7 +489,7 @@ export class LocalRelay extends EventEmitter {
   }
 
   private sound(bytes: Buffer) {
-    this.playing!.seconds += bytes.length / PHONE_RATE;
+    this.playing!.seconds += bytes.length / this.width / this.rate;
     this.toTwilio({ event: "media", streamSid: this.streamSid, media: { payload: bytes.toString("base64") } });
   }
 

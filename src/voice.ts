@@ -14,7 +14,7 @@ import { notify, notifyVoice } from "./notify";
 import { Ask, answerApproval, approvalClosers, approvalPending, approvalWatchers, audit } from "./policy";
 import { judgesTurns, loadSpeech, seemsFinished, sentences, speakable, speechInstalled, voiceNamed } from "./speech";
 import { saysItAll } from "./text";
-import { CallSpec, Redial, setDialer, setOwnerDialer, setOwnerLine } from "./tools/calls";
+import { CallSpec, Redial, setAppCaller, setDialer, setOwnerDialer, setOwnerLine } from "./tools/calls";
 import { ToolDef, TurnContext, neutralize } from "./tools/types";
 import { all, get } from "./db";
 
@@ -922,8 +922,10 @@ function onOwnerRelay(ws: Line, greeting: string, inbound: boolean, reached?: ()
     const reason = typeof why === "string" ? why : "the line closed";
     const summary = `${Math.floor(secs / 60)}m${String(secs % 60).padStart(2, "0")}s, ${said.filter((l) => l.reply !== undefined).length} replies, ${addedMore} times they went on talking, ${talkedOver} times they talked over a reply; ended because ${reason}`;
     console.log(`[voice] call ended (${summary})`);
-    if (!locked) incident("call", summary);
-    if (!locked) lastOwnerCall = { endedAt: Date.now(), cut: secs >= CUT_FROM && secs <= CUT_TO };
+    // Only a phone line has a ten-minute limit to be learned from.
+    const app = ws instanceof LocalRelay && ws.inApp;
+    if (!locked) incident(app ? "call in the app" : "call", summary);
+    if (!locked && !app) lastOwnerCall = { endedAt: Date.now(), cut: secs >= CUT_FROM && secs <= CUT_TO };
     void afterCall(said, startedAt).catch((e) => console.error("[voice] could not write the note after the call:", e.message));
   });
 }
@@ -1109,6 +1111,31 @@ export function registerPersonCall(spec: CallSpec): string {
 /** Headers a tunnel adds to what it forwards; a request made on this computer has none of them. */
 const VIA_TUNNEL = ["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "cf-connecting-ip", "x-real-ip", "forwarded", "ngrok-trace-id", "tailscale-funnel-request", "tailscale-user-login", "tailscale-headers-info"];
 
+/** The call going on in the app, if there is one. */
+let inApp: LocalRelay | undefined;
+/** How long the app may send nothing before its call is taken to be over: a phone that was locked, or put on another app, sends nothing. Tests shorten it. */
+export const appTiming = { silentMs: 20_000 };
+/**
+ * The owner has pressed the call button in the app. board.ts has made sure that it is their own
+ * device and the app's own page, which is what lets the chat act for them as well, so no PIN is
+ * asked. From here on it is the owner's line, like any other call.
+ */
+export function callInApp(ws: WebSocket) {
+  if (!localSpeech()) return ws.close(4001, "Calls in the app need the speech models on your Mac.");
+  if (liveOwner && !inApp) return ws.close(4002, "You are already on the phone with me.");
+  // The app was closed and opened again before the old call was missed.
+  inApp?.lost("a new call was made in the app");
+  const line = (inApp = new LocalRelay(ws, true));
+  let last = Date.now();
+  ws.on("message", () => void (last = Date.now()));
+  const watch = setInterval(() => Date.now() - last > appTiming.silentMs && line.lost("the app stopped sending sound"), Math.min(2000, appTiming.silentMs / 2));
+  line.on("close", () => {
+    clearInterval(watch);
+    if (inApp === line) inApp = undefined;
+  });
+  onOwnerRelay(line, `Hey${config.ownerFirstName ? ` ${config.ownerFirstName}` : ""}, what's up?`, true, undefined, true);
+}
+
 export function startVoice(rest: ReturnType<typeof twilio> = twilio(config.twilioAccountSid!, config.twilioAuthToken!)) {
   const routes: Record<string, typeof onVoiceWebhook> = { "/twilio/voice": onVoiceWebhook, "/twilio/status": onStatusWebhook };
   const server = http.createServer((req, res) => {
@@ -1235,6 +1262,7 @@ export function startVoice(rest: ReturnType<typeof twilio> = twilio(config.twili
     }
     dialled("a person", "a call the owner approved", "dialled");
   };
+  setAppCaller(callInApp);
   setDialer(callPerson);
   setOwnerDialer(call);
   redial = call;

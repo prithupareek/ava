@@ -1,5 +1,7 @@
+import type { WebSocket } from "ws";
 import { config, quietNow } from "../config";
 import { canSendVoice, sendVoice } from "../notify";
+import { speechInstalled } from "../speech";
 import { ToolDef, ToolError, requireString } from "./types";
 
 export interface CallSpec {
@@ -33,6 +35,12 @@ export const setOwnerDialer = (fn: typeof ownerDialer) => void (ownerDialer = fn
 let ownerLine: { live: () => boolean; say: (text: string, missed: () => void) => boolean } | undefined;
 /** The voice module registers the call the owner is on, if any. */
 export const setOwnerLine = (line: typeof ownerLine) => void (ownerLine = line);
+/** Takes a call made in the app, once board.ts has made sure who is making it. The voice module registers itself here. */
+let appCaller: ((ws: WebSocket) => void) | undefined;
+export const setAppCaller = (fn: typeof appCaller) => void (appCaller = fn);
+export const canCallInApp = () => Boolean(appCaller) && speechInstalled();
+export const takeAppCall = (ws: WebSocket) => (appCaller ? appCaller(ws) : ws.close(4001, "Calls are not set up on your Mac."));
+
 /** Phone the owner; after their PIN they hear the message and are talking to the assistant. */
 export const callOwner = {
   available: () => Boolean(ownerDialer),

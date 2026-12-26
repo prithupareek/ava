@@ -146,6 +146,12 @@ assumes the model *can* be fooled and limits what a fooled model is able to do:
    invitation cannot be answered from it: that waits until the Mac has been reached. If you lose
    a phone, remove it from Tailscale and erase it, since the copy can be read on an unlocked phone
    until then.
+   **A call in the app** is let in by the same two checks: your own account, and the board's own
+   page. That is what stands in for the PIN, which guards a phone number anybody can ring; the
+   same page can already type to the assistant and press its buttons. From there it is a call like
+   any other, with the same rules for what needs your okay. Its sound goes between your device and
+   your Mac inside your private network, and is not kept. The page may load one script for it, from
+   your Mac, and connect to one address.
 14. **The chat on the board is the same chat.** What you write, record or press there is handed to
    the code that handles Telegram's messages, in the same shape, so the same rules hold: a photo
    or a file is outside content, a card is answered only by a button that is on it, a command

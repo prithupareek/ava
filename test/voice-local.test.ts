@@ -262,6 +262,113 @@ test("local speech: a call is locked by the PIN, hears the caller, answers aloud
   await until(() => third.closed(), "the call to be hung up");
 });
 
+test("a call in the app: the owner's own line with no PIN, heard and answered in clearer sound, and over when the app falls silent", { skip: !installed && "speech models not downloaded", timeout: 120_000 }, async () => {
+  const { appTiming, callInApp } = await import("../src/voice");
+  const { WebSocketServer } = await import("ws");
+  await speech.loadSpeech();
+  const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+  wss.on("connection", callInApp);
+  await new Promise((r) => wss.once("listening", r));
+  const ring = async () => {
+    const ws = new WebSocket(`ws://127.0.0.1:${(wss.address() as any).port}`);
+    const c = { ws, said: [] as Buffer[], marks: 0, clears: 0, closed: "", send: (m: object) => ws.send(JSON.stringify(m)) };
+    ws.on("message", (raw) => {
+      const m = JSON.parse(raw.toString());
+      if (m.event === "media") c.said.push(Buffer.from(m.media.payload, "base64"));
+      if (m.event === "clear") c.clears++;
+      if (m.event === "mark") (c.marks++, c.send({ event: "mark", mark: m.mark }));
+    });
+    ws.on("close", (code) => (c.closed = String(code)));
+    await new Promise((r) => ws.once("open", r));
+    c.send({ event: "start", start: { customParameters: { direction: "in the app" } } });
+    return c;
+  };
+  const words = async (c: { said: Buffer[] }) => speech.transcribe(await speech.resample(speech.fromPcm(Buffer.concat(c.said.splice(0))), speech.SPEECH_RATE, 16000));
+  try {
+    const one = await ring();
+    await until(() => one.marks > 0, "the greeting");
+    assert.match(await words(one), /what's up/i);
+    lines.push("It's sunny today.");
+    const a = await speech.speak("How is the weather looking today?", { voice: "Preston" });
+    const pcm = Buffer.concat([speech.toPcm(await speech.resample(a.samples, a.rate, 16000)), Buffer.alloc(16000 * 2 * 1.5)]);
+    for (let i = 0; i < pcm.length; i += 1280) one.send({ event: "media", media: { payload: pcm.subarray(i, i + 1280).toString("base64") } });
+    const before = one.marks;
+    await until(() => one.marks > before, "the answer");
+    assert.match(await words(one), /sunny today/i);
+    assert.match(asked.at(-1)!, /weather/i);
+
+    // Opened again before the first was missed: the new one is the call.
+    const two = await ring();
+    await until(() => Boolean(one.closed) && two.marks > 0, "the new call to take over");
+    // Nothing more comes from the app: the call does not stay open.
+    appTiming.silentMs = 300;
+    const three = await ring();
+    await until(() => Boolean(two.closed) && Boolean(three.closed), "a silent call to end", 5000);
+  } finally {
+    appTiming.silentMs = 20_000;
+    wss.close();
+  }
+});
+
+test("the app's sound: the rate is changed without harm, a mark is reported once all before it was played, and what is cut off is gone", async () => {
+  const { runInNewContext } = await import("node:vm");
+  for (const rate of [48000, 44100, 16000]) {
+    const posted: any[] = [];
+    let Line: any;
+    class AudioWorkletProcessor {
+      port = { onmessage: (_: any) => {}, postMessage: (m: any) => void posted.push(m) };
+    }
+    runInNewContext(fs.readFileSync("src/board/call-audio.js", "utf8"), { AudioWorkletProcessor, sampleRate: rate, registerProcessor: (_: string, c: any) => (Line = c), Float32Array, Int16Array, Math });
+    const line = new Line();
+    const tone = (hz: number, r: number, n: number) => Float32Array.from({ length: n }, (_, i) => 0.5 * Math.sin((2 * Math.PI * hz * i) / r));
+    /** How strong one note is in this sound. */
+    const strength = (x: ArrayLike<number>, hz: number, r: number) => {
+      let [c, s] = [0, 0];
+      for (let i = 0; i < x.length; i++) (c += x[i] * Math.cos((2 * Math.PI * hz * i) / r)), (s += x[i] * Math.sin((2 * Math.PI * hz * i) / r));
+      return (2 * Math.hypot(c, s)) / x.length;
+    };
+    const run = (n: number, mic?: Float32Array) => {
+      const out: number[] = [];
+      for (let i = 0; i < n; i += 128) {
+        const o = new Float32Array(128);
+        line.process([mic ? [mic.subarray(i, i + 128)] : []], [[o]]);
+        out.push(...o);
+      }
+      return out;
+    };
+    // The microphone: a second of a note is a second of the same note at 16,000.
+    run(rate, tone(1000, rate, rate + 128));
+    const heard = posted.filter((p) => p.mic).flatMap((p) => [...new Int16Array(p.mic)]).map((v) => v / 32768);
+    assert.ok(Math.abs(heard.length - 16000) < 700, `${heard.length} heard at ${rate}`);
+    assert.ok(Math.abs(strength(heard.slice(1600, 14400), 1000, 16000) - 0.5) < 0.02);
+    // One too high for that rate is left out, and does not come back as another.
+    if (rate > 40000) {
+      posted.length = 0;
+      run(rate, tone(11000, rate, rate + 128));
+      const high = posted.filter((p) => p.mic).flatMap((p) => [...new Int16Array(p.mic)]).map((v) => v / 32768);
+      assert.ok(strength(high.slice(1600, 14400), 5000, 16000) < 0.005);
+    }
+    // What the assistant says, in pieces, then the mark.
+    posted.length = 0;
+    const said = tone(1000, 24000, 24000);
+    for (let i = 0; i < said.length; i += 1920) line.port.onmessage({ data: { play: Int16Array.from(said.subarray(i, i + 1920), (v) => Math.round(v * 32767)).buffer } });
+    line.port.onmessage({ data: { mark: "m1" } });
+    const early = run(rate * 0.8);
+    assert.deepEqual(posted.map((p) => p.on ?? p.mark), [true]);
+    assert.ok(Math.abs(strength(early.slice(rate * 0.1), 1000, rate) - 0.5) < 0.02);
+    run(rate * 0.4);
+    assert.deepEqual(posted.map((p) => p.on ?? p.mark), [true, "m1", false]);
+    // Cut off: silence at once, and its mark is never reported.
+    posted.length = 0;
+    line.port.onmessage({ data: { play: Int16Array.from(said, (v) => Math.round(v * 32767)).buffer } });
+    line.port.onmessage({ data: { mark: "m2" } });
+    run(rate * 0.3);
+    line.port.onmessage({ data: { clear: true } });
+    assert.ok(Math.max(...run(rate).slice(1024).map(Math.abs)) < 0.001);
+    assert.ok(!posted.some((p) => p.mark));
+  }
+});
+
 const ffmpeg = !spawnSync("ffmpeg", ["-version"]).error;
 test("a voice note says its words, and arrives in the chat with them under it", { skip: !(installed && ffmpeg) && "speech models or ffmpeg not installed", timeout: 120_000 }, async () => {
   const { Bot } = await import("grammy");

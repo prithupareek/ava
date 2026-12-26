@@ -297,6 +297,12 @@ them all.
 
 ### More ways to reach it
 
+- **A call in the app:** the phone button in the app's chat calls it from there, with clearer sound
+  than a phone line, at no cost, and with no PIN, since the app opens on your own devices only. You
+  can mute, end the call, and use the chat meanwhile. Keep the app open: an iPhone takes the
+  microphone away from a web app that is in the background or on a locked phone, and a call that
+  hears nothing for twenty seconds ends. It cannot ring you in the app, so its calls to you, and
+  yours from the car, stay on the phone number.
 - **Out loud at your Mac:** `npm run talk` uses your microphone and speakers in place of a
   phone call (no PIN; it only works from this computer). With speakers it listens when it is
   not speaking; `npm run talk -- --headphones` lets you talk over it. Needs `ffmpeg`.
