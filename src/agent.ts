@@ -34,6 +34,7 @@ import { appleCalendarTools } from "./tools/apple-calendar";
 import { inviteTools } from "./invites";
 import { replyTools } from "./needs-reply";
 import { draftTools } from "./replies";
+import { cardsFor, withoutCards } from "./about";
 import { boardTools, setBoardAnswers, setBoardDrafts, setBoardSent } from "./board";
 import { scheduleTools } from "./tools/schedule";
 import { actionsInFlight, setDeferredHandler } from "./tools";
@@ -743,12 +744,12 @@ async function turn(opts: TurnOptions): Promise<string> {
   const stamp = `[${formatTime()} | via ${opts.channel}]`;
   // What the system adds to a message of theirs, read by code just now. It is shown with the
   // message and, like any system note, is not kept as part of what they said.
-  const notes = [opts.systemNote, ...(live && typeof opts.content === "string" ? [textedSince(), await openListFor(opts.content, ctx)] : [])].filter(Boolean).join("\n");
+  const notes = [opts.systemNote, ...(live && typeof opts.content === "string" ? [textedSince(), await openListFor(opts.content, ctx), opts.tainted ? "" : await cardsFor(opts.content, ctx)] : [])].filter(Boolean).join("\n");
   const userMsg: Msg = {
     role: "user",
     content: typeof opts.content === "string" ? `${stamp}\n${notes ? `${notes}\n` : ""}${opts.content}` : [{ type: "text", text: stamp }, ...(notes ? [{ type: "text" as const, text: notes }] : []), ...opts.content],
   };
-  const storedUserMsg: Msg = opts.storeAs ? { role: "user", content: `${stamp}\n${opts.storeAs}` } : notes && typeof opts.content === "string" ? { role: "user", content: `${stamp}\n${opts.content}` } : userMsg;
+  const storedUserMsg: Msg = opts.storeAs ? { role: "user", content: `${stamp}\n${opts.storeAs}` } : notes && typeof opts.content === "string" ? { role: "user", content: `${stamp}\n${opts.tainted ? opts.content : withoutCards(opts.content)}` } : userMsg;
   const fresh: Msg[] = [userMsg];
 
   let reply: string;

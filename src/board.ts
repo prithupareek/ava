@@ -9,6 +9,7 @@ import { WebSocketServer } from "ws";
 import { accountsSeen, keepMailOpen, mailKeptOpen, mailStopped } from "./accounts";
 import { chatAction, chatGet, chatSettings, chatShare, chatUpload, startRinging } from "./board-chat";
 import { onChat } from "./chat";
+import { NewMail, dropMail, enhance, keepMail, mailBegun, mailPeople, mailsBegun, putMailBack, sendingFrom, setMail, settleMails, wayOut } from "./compose";
 import { config, today } from "./config";
 import { all, get, run } from "./db";
 import { ANSWERS, inviteTools } from "./invites";
@@ -28,7 +29,7 @@ import { runForOwner } from "./tools";
 import { answeredIn, looseReminders, openList, settle, wordsOfReminder } from "./tools/open";
 import { takeAppCall } from "./tools/calls";
 import { plainWords } from "./tools/schedule";
-import { ToolDef, ToolError } from "./tools/types";
+import { ToolDef, ToolError, systemCtx } from "./tools/types";
 
 /**
  * The board: one page where the owner sees everything that is theirs to do and acts on it. It is
@@ -43,8 +44,9 @@ import { ToolDef, ToolError } from "./tools/types";
  * assistant: an answer typed to one of its questions, and "Draft reply", which asks for words
  * and nothing else.
  *
- * Two things done here reach another person, and both are the owner's own doing: Send on a
- * reply they have in front of them, and Yes, No or Maybe to an invitation. Who a reply goes to is worked out by
+ * Three things done here reach another person, and all are the owner's own doing: Send on a
+ * reply they have in front of them, Send on a new mail they have written and addressed themselves
+ * (see compose.ts), and Yes, No or Maybe to an invitation. Who a reply goes to is worked out by
  * code from the conversation and shown beside the words; exactly those words go to exactly
  * those people, after a moment in which it can be taken back. Every other approval is still
  * its card in the chat.
@@ -128,7 +130,7 @@ export async function boardState(now = Date.now(), who = replies(now)) {
   const { pendingCards } = await import("./policy");
   const said = (w: Waiting, need: boolean) => {
     const d = draftOf(w.key, now);
-    return { k: w.key, who: line(w.who, 80), where: w.where, said: line(plain(w.gist ?? w.preview), 200), at: wrote(w.at, now), v: w.at, g: gistOf(w), n: w.count, need, inv: w.invite ? { title: line(w.invite.title, 160), when: w.invite.when, place: line(w.invite.place, 160), guests: w.invite.guests, repeats: w.invite.repeats } : null, draft: d ? { st: d.state, text: d.text, note: d.note, at: d.at } : null };
+    return { k: w.key, who: line(w.who, 80), where: w.where, said: line(plain(w.gist ?? w.preview), 200), at: wrote(w.at, now), v: w.at, g: gistOf(w), n: w.count, need, inv: w.invite ? { title: line(w.invite.title, 160), when: w.invite.when, place: line(w.invite.place, 160), guests: w.invite.guests, repeats: w.invite.repeats } : null, draft: d ? { st: d.state, text: d.text, note: d.note, at: d.at, own: Boolean(d.own) } : null };
   };
   // Who they are waiting on, in the same shape: it opens the same way, and a follow-up is written and sent the same way.
   const owed = waitsNow(now).map((w) => {
@@ -179,6 +181,7 @@ export async function boardState(now = Date.now(), who = replies(now)) {
     name: config.assistantName, page: pageNow().v, day, zone: zoneNow(), tasks,
     replies: [...list.mine.filter((t) => !t.lane && t.reply && here(t.reply)).map((t) => ({ ...said(t.reply!, true), ...(t.key.startsWith("item:") ? { task: t.key, due: t.due ?? null, title: t.text } : {}) })), ...list.quiet.filter(here).map((w) => said(w, false))],
     hold: config.undoSeconds,
+    mails: mailsBegun().filter((m) => !m.sending), from: sendingFrom(),
     cards: pendingCards().map((c) => ({ t: line(c.line, 200), at: moment(c.at, now) })),
     asks: all("SELECT id, text FROM questions WHERE answered_at IS NULL ORDER BY id LIMIT 30").map((q) => ({ id: Number(q.id), t: line(q.text, 400) })),
     accounts: (await accountsSeen(now).catch(() => [])).map((a) => ({ t: line(a.name, 120), s: line(a.detail, 240), ok: a.ok })),
@@ -261,36 +264,28 @@ export async function threadFor(k: string, now = Date.now()) {
   return { ...about, to: c.to, others: c.others, print: c.print, subject: line(plain(c.subject ?? ""), 200), m: c.messages.map((m) => ({ who: line(m.who, 60), mine: m.mine, at: moment(m.at, now), b: m.rich ?? fromText(m.text), f: m.files ?? [] })) };
 }
 /** Something the owner sent off from the board: held for the moment in which it can be taken back, then done. Returns how to take it back. */
-function sendOff(w: Waiting, tool: ToolDef, input: Record<string, unknown>, o: { words: string; from?: number; onBack: () => void }): () => void {
-  const followUp = isOwed(w.key);
+function letGo(way: () => Promise<{ tool: ToolDef; input: Record<string, unknown> }>, o: { words: string; onBack: () => void; onFailed: (note: string) => void; onGone: () => void }): () => void {
   let settled = false;
   let answer: (back: boolean) => void = () => {};
   const cancelled = new Promise<boolean>((resolve) => (answer = resolve));
   const timer = setTimeout(() => ((settled = true), answer(false)), config.undoSeconds * 1000);
-  void runForOwner(tool, input, cancelled)
+  void way()
+    .then(({ tool, input }) => runForOwner(tool, input, cancelled), async (e) => ((await cancelled) ? { outcome: "cancelled" as const, said: "" } : { outcome: "failed" as const, said: (e as Error).message }))
     .then(async (r) => {
       if (r.outcome === "cancelled") return;
       if (r.outcome === "failed") {
         o.onBack();
         const why = line(r.said, 200);
-        setDraft(w.key, { state: "ready", note: `It did not go out: ${why}` });
+        o.onFailed(`It did not go out: ${why}`);
         await notify(`${o.words} did not go out: ${why}\nIt is back on your board. If you try again, check first that it really didn't arrive.`);
         return;
       }
-      const now = Date.now();
-      dropDraft(w.key);
-      // A follow-up is a new message of theirs, waited on in its turn: read again in a moment. An answer is the end of it.
-      if (followUp) setTimeout(() => void refreshReplies(), 5000).unref();
-      else {
-        settle(`reply:${w.key}`, "done", line(w.who, 120), { now });
-        answeredIn([w.key], now);
-      }
-      if (o.from) run("INSERT INTO item_log (item_id, at, entry, source, outside) VALUES (?, ?, ?, 'from the board', 0)", o.from, now, `You answered ${line(w.who, 60)}`);
+      o.onGone();
       sent?.(`From their board they themselves sent this: ${o.words}. It is done; do not send it again or mention it unless they ask.`);
     })
     .catch((e) => {
       console.error("[board] something sent off failed:", (e as Error).message);
-      setDraft(w.key, { state: "ready", note: "Something went wrong as this went out. Check the conversation before sending it again." });
+      o.onFailed("Something went wrong as this went out. Check whether it arrived before sending it again.");
     })
     .finally(changed);
   return () => {
@@ -300,6 +295,80 @@ function sendOff(w: Waiting, tool: ToolDef, input: Record<string, unknown>, o: {
     o.onBack();
     answer(true);
   };
+}
+/** An answer in a conversation. */
+function sendOff(w: Waiting, tool: ToolDef, input: Record<string, unknown>, o: { words: string; from?: number; onBack: () => void }): () => void {
+  const followUp = isOwed(w.key);
+  return letGo(async () => ({ tool, input }), {
+    ...o,
+    onFailed: (note) => setDraft(w.key, { state: "ready", note }),
+    onGone: () => {
+      const now = Date.now();
+      dropDraft(w.key);
+      // A follow-up is a new message of theirs, waited on in its turn: read again in a moment. An answer is the end of it.
+      if (followUp) setTimeout(() => void refreshReplies(), 5000).unref();
+      else {
+        settle(`reply:${w.key}`, "done", line(w.who, 120), { now });
+        answeredIn([w.key], now);
+      }
+      if (o.from) run("INSERT INTO item_log (item_id, at, entry, source, outside) VALUES (?, ?, ?, 'from the board', 0)", o.from, now, `You answered ${line(w.who, 60)}`);
+    },
+  });
+}
+
+/** What the owner has written so far, in better words, for the box it came from. Nothing is kept or sent here. */
+async function better(a: Record<string, unknown>): Promise<{ text: string; subject?: string }> {
+  const words = String(a.text ?? "");
+  if (!a.k) return enhance({ text: words, mail: true, to: String(a.to ?? ""), subject: String(a.subject ?? ""), wantsSubject: !String(a.subject ?? "").trim() });
+  const w = conversation(String(a.k).slice(0, 230)) ?? no("That conversation is no longer waiting.");
+  const c = current(w) ?? (await conversationOf(w).catch(() => undefined));
+  return enhance({ text: words, mail: w.where === "email", to: w.who, subject: c?.subject, conversation: c ? saidIn(c) : w.full || w.preview });
+}
+
+// ---- one card, for the chat ------------------------------------------------------------------------
+
+const idIn = (k: string, kind: string) => Number(new RegExp(`^${kind}:(\\d+)$`).exec(k)?.[1] ?? 0);
+/** What a card is called, for the line over a message about it. Undefined when there is no such card. */
+export function cardTitle(k: string): string | undefined {
+  const name = idIn(k, "item") ? get("SELECT text FROM list_items WHERE id = ?", idIn(k, "item"))?.text : idIn(k, "project") ? get("SELECT name FROM projects WHERE id = ?", idIn(k, "project"))?.name : k.startsWith("list:") ? get("SELECT list || ' list' AS t FROM list_items WHERE list = ? LIMIT 1", k.slice(5))?.t : undefined;
+  if (name) return line(name, 120);
+  const w = conversation(k);
+  return w ? line(w.invite?.title ?? w.who, 120) : ((x) => x && line(x.who, 120))(waitsNow(Date.now()).find((x) => x.key === k));
+}
+/** Everything on one card, in words, for the assistant to talk about it with the owner; and whether any of it was written by somebody else. */
+export async function cardInFull(k: string, now = Date.now()): Promise<{ text: string; outside: boolean } | undefined> {
+  if (!cardTitle(k)) return undefined;
+  const look = async (tools: ToolDef[], name: string, input: Record<string, unknown>) => {
+    const ctx = systemCtx("board");
+    const text = String(await tools.find((t) => t.name === name)!.run(input, ctx));
+    return { text, outside: Boolean(ctx.outputIsOutside) };
+  };
+  if (k.startsWith("list:")) return look((await import("./tools/notes")).notesTools, "list_view", { list: k.slice(5), include_done: true });
+  if (idIn(k, "project")) return look((await import("./tools/life")).lifeTools, "project_view", { id: idIn(k, "project") });
+  const item = idIn(k, "item");
+  if (item) {
+    const own = await look((await import("./tools/todo")).todoTools, "todo_view", { key: k });
+    const job = jobBrief(item);
+    if (job?.id) own.text += `\nHanded over to you as job ${job.id}: ${job.line}. job_view has the whole of it.`;
+    const about = String(get("SELECT about FROM list_items WHERE id = ?", item)?.about ?? "");
+    const w = about && read?.rows.find((x) => x.key.toLowerCase() === about.toLowerCase());
+    return w ? { text: `${own.text}\n\nIt is about this conversation:\n${await inWords(w, now)}`, outside: true } : own;
+  }
+  const w = conversation(k);
+  if (w) return { text: await inWords(w, now), outside: true };
+  const x = waitsNow(now).find((y) => y.key === k)!;
+  return { text: `They are waiting to hear from ${x.who} by ${x.where}${x.what ? `, about: ${x.what}` : ""}. They are told the moment this person writes.`, outside: true };
+}
+async function inWords(w: Waiting, now: number): Promise<string> {
+  if (w.invite) return `An invitation they have not answered: "${w.invite.title}", ${w.invite.when}${w.invite.place ? `, at ${w.invite.place}` : ""}, from ${w.who}, with ${w.invite.guests} invited${w.invite.repeats ? ", repeating" : ""}. Its key: ${w.key}\n${w.preview}`;
+  const c = current(w) ?? (await conversationOf(w).catch(() => undefined));
+  const d = draftOf(w.key, now);
+  return [
+    `A conversation with ${w.who} by ${w.where}, ${isOwed(w.key) ? "where they are waiting for an answer" : "waiting for their reply"}. Its key: ${w.key}`,
+    c?.subject ? `Subject: ${c.subject}` : "",
+    c ? `Its newest messages, oldest first:\n${saidIn(c)}` : `It could not all be read just now. This much is known of it:\n${(w.full || w.preview).slice(0, 4000)}`,
+    d?.text ? `The reply on their board that has not been sent yet${d.own ? ", which they are writing themselves" : ""}:\n${d.text}` : "",
+  ].filter(Boolean).join("\n\n");
 }
 
 /** The open to-dos that are about answering in this conversation. */
@@ -426,7 +495,7 @@ export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): 
       if (w.invite) no("An invitation is answered with yes, no or maybe.");
       const was = draftOf(w.key);
       if (was?.state === "sending") no("That one is on its way out.");
-      setDraft(w.key, { state: "writing", text: "", note: "", at: now }, now);
+      setDraft(w.key, { state: "writing", text: "", note: "", at: now, own: false }, now);
       void (async () => {
         // As the page showed it, when nothing newer has come. If it cannot be read at all, the assistant is still asked, and told to open it itself.
         const c = current(w) ?? await conversationOf(w).catch((e) => void console.error("[board] could not read a conversation to draft from:", (e as Error).message));
@@ -436,6 +505,13 @@ export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): 
         .finally(() => (writingEnded(w.key), changed()));
       // What was in the box before can be had back.
       return was?.text ? { undo: canUndo(() => setDraft(w.key, { ...was, state: "ready" })) } : {};
+    }
+    case "reply_own": {
+      // They write it themselves: an empty box, unless there is something in it already.
+      const w = waiting();
+      if (w.invite) no("An invitation is answered with yes, no or maybe.");
+      if (!draftOf(w.key)) setDraft(w.key, { state: "ready", text: "", note: "", at: now, own: true }, now);
+      return {};
     }
     case "reply_text":
       // Kept as they type it, so nothing is lost if the page is closed.
@@ -458,6 +534,24 @@ export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): 
       setDraft(w.key, { state: "sending", text: words, note: "" });
       const all = a.all === true && c.others.length > 0;
       const back = sendOff(w, c.tool, c.input(words, all), { words: `Your ${isOwed(w.key) ? "follow-up" : "reply"} to ${line(w.who, 80)}`, from, onBack: () => setDraft(w.key, { state: "ready" }) });
+      return { undo: canUndo(back), hold: config.undoSeconds };
+    }
+    case "mail_keep":
+      // Kept as they type it, like a reply.
+      keepMail(a, now);
+      return {};
+    case "mail_drop": {
+      const was = mailBegun(String(a.id)) ?? no("That mail is not there any more.");
+      if (was.sending) no("That one is on its way out.");
+      dropMail(was.id);
+      return { undo: canUndo(() => putMailBack(was)) };
+    }
+    case "mail_send": {
+      // Kept first, so that whatever is wrong with it nothing they wrote is lost.
+      const m: NewMail = keepMail(a, now);
+      const way = wayOut(m);
+      setMail(m.id, true);
+      const back = letGo(way, { words: `Your email to ${line([m.to, m.cc].filter(Boolean).join(", "), 120)}, "${line(m.subject, 80)}"`, onBack: () => setMail(m.id, false), onFailed: (note) => setMail(m.id, false, note), onGone: () => (dropMail(m.id), void setTimeout(() => void refreshReplies(), 5000).unref()) });
       return { undo: canUndo(back), hold: config.undoSeconds };
     }
     case "invite": {
@@ -681,6 +775,7 @@ export async function handleBoard(req: http.IncomingMessage, res: http.ServerRes
     try {
       const chat = await chatAction(a);
       if (chat) return json(chat);
+      if (a.a === "enhance") return json(await better(a));
       const done = /^job_/.test(String(a.a)) ? jobAction(a) : applyBoardAction(a);
       audit({ label: "board" }, "board_action", { action: String(a.a ?? "").slice(0, 20), key: String(a.k ?? a.id ?? "").slice(0, 80) }, "applied, from the owner's board");
       changed();
@@ -702,6 +797,7 @@ export async function handleBoard(req: http.IncomingMessage, res: http.ServerRes
   }
   if (url.pathname === "/state") return json(await boardState());
   if (await chatGet(req, url, res, json)) return;
+  if (url.pathname === "/people") return json({ people: mailPeople(String(url.searchParams.get("q") ?? "").slice(0, 80)) });
   // What runs on the phone beside the page: it opens the kept copy, and shows a notification when the app is not open.
   if (url.pathname === "/sw.js") return void res.writeHead(200, { ...COMMON, "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache", "Content-Security-Policy": "default-src 'none'; connect-src 'self'" }).end(fs.readFileSync(path.join(here, "sw.js"), "utf8"));
   // What runs beside the page during a call: it takes the microphone's sound and plays the assistant's.
@@ -750,6 +846,7 @@ async function publish(socket: string, quiet = false): Promise<void> {
 export function startBoard(socket = socketPath): http.Server {
   if (server) return server;
   settleDrafts();
+  settleMails();
   startRinging();
   fs.rmSync(socket, { force: true });
   server = http.createServer((req, res) => {

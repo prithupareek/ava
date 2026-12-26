@@ -42,8 +42,14 @@ Everything here works by text in Telegram and, unless it says otherwise, on a ph
   Home Screen", makes it an app.
 - **Answering on the board.** Open a conversation to read it, and "Draft reply" has the reply
   written there, for you to change and send; the address it goes to is shown above it.
+  Or write it yourself, and press "Enhance with AI" to have your own words, or a few rough notes,
+  given back as a better message; Undo brings yours back. "New email" starts a mail to anyone: names
+  come from your contacts, and it is kept on the board until you send it or throw it away.
   Invitations have Yes, Maybe and No. Send is your approval, with the usual few seconds to
   undo. Everything else that would send, spend or share still gets its card in the chat.
+- **Chat about a card.** "Chat about this" on a task, a list, a conversation, an invitation or a project
+  takes you to the chat with that card attached, so "what do I need for this?" or "tell them I'll
+  be late" needs no explaining. It stays attached until you take it off.
 - **The chat is on the board too.** The same conversation as in Telegram, both ways: text, voice
   notes, photos, files, where you are, replies to one message, reactions, every command (type a
   slash), and approval cards with their buttons. It can be searched, and begins with the last

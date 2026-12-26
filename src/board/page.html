@@ -154,7 +154,7 @@ html,body{height:100%;overflow:hidden;overscroll-behavior:none}
 .line{display:flex;align-items:flex-end;gap:8px}.line textarea{flex:1;min-width:0;border:1px solid #cfd0cb;border-radius:20px;background:#fff;padding:8px 14px;resize:none;max-height:132px;min-height:40px;font-weight:400;display:block;-webkit-appearance:none;appearance:none}.line textarea:focus{outline:0;border-color:var(--ink)}
 .rnd{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-size:20px;flex:none;background:var(--card)}.rnd.p{background:var(--lit);color:var(--ink)}
 .menu{background:var(--card);border-radius:var(--r);margin-bottom:8px;max-height:46vh;overflow:auto}.menu button{display:flex;gap:10px;width:100%;padding:11px 16px;align-items:baseline}.menu button+button{border-top:1px solid var(--rule)}.menu small{color:var(--mid);font-size:14px;font-weight:400}
-.att{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:var(--r);padding:8px 12px;margin-bottom:8px}.att img{width:44px;height:44px;object-fit:cover;border-radius:6px}.att span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.att{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:var(--r);padding:8px 12px;margin-bottom:8px}.att svg{width:18px;height:18px;flex:none;color:var(--mid)}.att .x svg{color:inherit}.att img{width:44px;height:44px;object-fit:cover;border-radius:6px}.att span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rec{display:flex;align-items:center;gap:14px;min-height:40px}.rec b{font-variant-numeric:tabular-nums;font-weight:600}.rec i{width:10px;height:10px;border-radius:50%;background:var(--lit);animation:dot 1.1s infinite}.rec .gap{flex:1}
 @media (prefers-reduced-motion:reduce){.rec i,.jb .tag.calm{color:var(--mid)}.jb .tag.calm i{background:var(--line)}.jb .tag .beat{animation:none}}
 /* A call in the app sits above whatever page is open. */
@@ -213,6 +213,7 @@ textarea.f{min-height:72px;resize:none;display:block}::placeholder{color:#71726d
 .rich .pic{display:inline-block;vertical-align:top;max-width:100%}.rich .pic img{display:block;max-width:100%;max-height:300px;border-radius:8px;background:#f3f3f0;min-width:24px;min-height:24px}.rich .pic.big{display:block}.rich .pic.big img{max-height:none;width:100%}.rich .pic.gone{color:var(--mid);font-size:15px}
 .gist{border-left:3px solid var(--lit);padding-left:12px;display:grid;gap:4px}.gist small{font-size:14px;line-height:18px;color:var(--mid);font-weight:400}
 .clip{max-height:176px;overflow:hidden;position:relative}.clip::after{content:"";position:absolute;left:0;right:0;bottom:0;height:56px;background:linear-gradient(rgba(255,255,255,0),#fff)}
+.about{display:flex;gap:7px;align-items:center;justify-self:start;font-weight:600;margin-top:-8px;padding:4px 0}.about svg{width:18px;height:18px;flex:none}.phd{text-align:left;color:var(--mid)}.sug{margin:6px 0 0;border:1px solid var(--rule)}.sug button{display:block;padding:9px 12px}.sug small{display:block}.re.abt{display:block}
 .write{min-height:132px!important;line-height:24px;overflow:hidden}
 .facts .v.w{overflow-wrap:anywhere}.copy span:first-child{min-width:0;overflow-wrap:anywhere;font-weight:400}.copy i{font-style:normal;font-weight:600;flex:none}
 .pr time.up{color:var(--late);font-weight:600}
@@ -258,7 +259,7 @@ textarea.f{min-height:72px;resize:none;display:block}::placeholder{color:#71726d
 var DAY = 864e5, S = null, tab = "board", proj = null, filter = null, sheet = null, quiet = false, allOwed = false, toastT, doing = 0, stale = false;
 var LANES = [["today", "Today"], ["week", "This week"], ["soon", "Soon"], ["low", "Low / FYI"]];
 var REM = [["0", "On the day"], ["1", "The day before"], ["3", "3 days before"], ["7", "A week before"], ["", "No reminder"]];
-var ICON = { check: "M5 12.5 10 17.5 19.5 7", x: "M6 6l12 12M18 6 6 18", plus: "M12 5v14M5 12h14", up: "M12 19V5M6 11l6-6 6 6", mic: "M12 15a3.5 3.5 0 0 0 3.5-3.5v-4a3.5 3.5 0 0 0-7 0v4A3.5 3.5 0 0 0 12 15zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3", find: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 20 20", play: "M8 5.5v13l10.5-6.5z", stop: "M7 7h10v10H7z", back: "M15 5l-7 7 7 7", call: "M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" };
+var ICON = { check: "M5 12.5 10 17.5 19.5 7", x: "M6 6l12 12M18 6 6 18", plus: "M12 5v14M5 12h14", up: "M12 19V5M6 11l6-6 6 6", mic: "M12 15a3.5 3.5 0 0 0 3.5-3.5v-4a3.5 3.5 0 0 0-7 0v4A3.5 3.5 0 0 0 12 15zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3", find: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 20 20", play: "M8 5.5v13l10.5-6.5z", stop: "M7 7h10v10H7z", back: "M15 5l-7 7 7 7", chat: "M20 11.5a7.5 7.5 0 0 1-11 6.6L4 19.5l1.4-4.6A7.5 7.5 0 1 1 20 11.5z", call: "M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" };
 var $ = function (i) { return document.getElementById(i); }, V = $("view");
 function up(y) { V.scrollTop = y || 0; }
 function el(t, c, x) { var n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; }
@@ -394,16 +395,21 @@ function readout() {
 function nudge(c, b, small, go, f) { return add(btn("nudge" + c, "", f, "g" + b.replace(/\d/g, "")), add(el("span"), el("b", "", b), el("small", "", small)), el("em", "", go)); }
 function people() {
   if (!S.replies.length) return null;
-  var need = S.replies.filter(function (r) { return r.need; }), q = S.replies.filter(function (r) { return !r.need; }), c = el("section", "card people"), one = function (r) { var d = r.inv ? null : r.draft; return add(btn("pr", "", function () { open({ s: "reply", k: r.k }); }, "r" + r.k), el("b", "", r.inv ? r.inv.title : r.who), el("time", d || (r.due && away(r.due) <= 0) ? "up" : "", d ? (d.st === "writing" ? "writing" : "draft") : r.due ? "due " + (away(r.due) === 0 ? "today" : short(r)) : r.inv ? "invitation" : r.at), el("p", "", r.inv ? r.who + ", " + r.inv.when : r.said)); };
+  var need = S.replies.filter(function (r) { return r.need; }), q = S.replies.filter(function (r) { return !r.need; }), c = el("section", "card people"), one = function (r) { var d = r.inv ? null : begun(r); return add(btn("pr", "", function () { open({ s: "reply", k: r.k }); }, "r" + r.k), el("b", "", r.inv ? r.inv.title : r.who), el("time", d || (r.due && away(r.due) <= 0) ? "up" : "", d ? (d.st === "writing" ? "writing" : "draft") : r.due ? "due " + (away(r.due) === 0 ? "today" : short(r)) : r.inv ? "invitation" : r.at), el("p", "", r.inv ? r.who + ", " + r.inv.when : r.said)); };
   c.id = "l-people"; c.appendChild(lh("Waiting on you", need.length)); if (!need.length) c.appendChild(el("div", "none", "Nobody needs an answer."));
   need.concat(quiet ? q : []).forEach(function (r) { c.appendChild(one(r)); });
   if (q.length) c.appendChild(btn("more", quiet ? "Show fewer" : "Show " + q.length + " more that can probably wait", function () { quiet = !quiet; draw(); }, "quiet"));
   return c;
 }
+/** Mails they have begun and not sent. */
+function mails() {
+  var L = S.mails || []; if (!L.length) return null; var c = add(el("section", "card people owed"), lh("Emails you’re writing", L.length));
+  L.forEach(function (d) { c.appendChild(add(btn("pr", "", function () { newMail(d); }, "e" + d.id), el("b", "", d.subject || "No subject yet"), el("time", d.note ? "up" : "", d.note ? "not sent" : "draft"), el("p", "", d.to ? "To " + d.to.replace(/[\s,;]+$/, "") : "To nobody yet"))); }); return c;
+}
 /** Who has not answered them. The ones it is fair to ask again come first. */
 function others() {
   if (!S.owed.length) return null; var over = S.owed.filter(function (o) { return o.over; }), rest = S.owed.filter(function (o) { return !o.over; }), L = over.concat(rest), c = add(el("section", "card people owed"), lh("Waiting on them", L.length));
-  (allOwed ? L : L.slice(0, 5)).forEach(function (o) { var d = o.draft; c.appendChild(add(btn("pr", "", function () { open({ s: "reply", k: o.k }); }, "o" + o.k), el("b", "", o.who.replace(/^the /, "The ")), el("time", d ? "up" : "", d ? (d.st === "writing" ? "writing" : "draft") : o.at), el("p", "", o.what ? o.what.charAt(0).toUpperCase() + o.what.slice(1) : o.said), o.heard ? el("small", "", "They " + o.heard) : o.over ? el("small", "hot", "No answer yet. Follow up?") : o.told ? el("small", "", "You’ll be told when they write") : null)); });
+  (allOwed ? L : L.slice(0, 5)).forEach(function (o) { var d = begun(o); c.appendChild(add(btn("pr", "", function () { open({ s: "reply", k: o.k }); }, "o" + o.k), el("b", "", o.who.replace(/^the /, "The ")), el("time", d ? "up" : "", d ? (d.st === "writing" ? "writing" : "draft") : o.at), el("p", "", o.what ? o.what.charAt(0).toUpperCase() + o.what.slice(1) : o.said), o.heard ? el("small", "", "They " + o.heard) : o.over ? el("small", "hot", "No answer yet. Follow up?") : o.told ? el("small", "", "You’ll be told when they write") : null)); });
   if (L.length > 5) c.appendChild(btn("more", allOwed ? "Show fewer" : "Show " + (L.length - 5) + " more", function () { allOwed = !allOwed; draw(); }, "allowed"));
   return c;
 }
@@ -423,7 +429,7 @@ function board(m) {
     if (q[0] === "today" && S.doneToday) c.appendChild(add(el("div", "donebar"), el("span", "", S.doneToday + " done today"), btn("link", "See them", function () { setTab("ava", true); })));
     c.ondragover = function (e) { e.preventDefault(); c.classList.add("over"); }; c.ondragleave = function () { c.classList.remove("over"); };
     c.ondrop = function (e) { e.preventDefault(); c.classList.remove("over"); var x = find(e.dataTransfer.getData("text/plain")); if (!x || x.list || lane(x) === q[0]) return; if (q[0] === "today") pull(x); else open({ s: "when", k: x.k }); };
-    col.appendChild(c); if (q[0] === "today") add(col, withHer(), filter == null ? people() : null, filter == null ? others() : null); G.appendChild(col);
+    col.appendChild(c); if (q[0] === "today") add(col, withHer(), filter == null ? mails() : null, filter == null ? people() : null, filter == null ? others() : null); G.appendChild(col);
   });
   m.appendChild(G);
 }
@@ -523,7 +529,7 @@ function grow(ta) { var fit = function () { ta.style.height = "auto"; ta.style.h
 function logList(L) { return L.reduce(function (u, q) { return add(u, add(el("li"), el("time", "", q.d), add(el("span", "", q.e), q.s ? el("small", "", q.s) : null))); }, el("ul", "log")); }
 function onePage(m, p) {
   var L = openIn(p.id), sub = el("div", "sub"), h = lh("Tasks", L.length), ta = el("textarea", "notes");
-  if (p.goal) m.appendChild(el("p", "lead", p.goal));
+  if (p.goal) m.appendChild(el("p", "lead", p.goal)); var ab = aboutIt("project:" + p.id, p.name); ab.style.margin = "0 0 12px"; m.appendChild(ab);
   if (p.people) add(sub, el("span", "", "With"), el("div", "", p.people)); if (p.target) add(sub, el("span", "", "Finish"), el("div", "", say(p.target))); if (sub.childNodes.length) m.appendChild(sub);
   h.appendChild(btn("link", "Add a task", function () { open({ s: "add", text: "", p: p.id }); }, "addp")); m.appendChild(add(el("section", "card"), h, L.length ? listOf(L, false) : el("div", "none", "No tasks yet.")));
   ta.value = p.notes; ta.rows = 1; ta.placeholder = "What matters about this project. " + S.name + " keeps it current, and you can write here too."; ta.setAttribute("aria-label", "Where it stands"); ta.onchange = function () { p.notes = ta.value; change("", null, { a: "project_notes", id: p.id, text: ta.value }); };
@@ -619,8 +625,12 @@ function message(r, gap, last) {
   if (old && old.sig === sig) return old.n; var n = drawMessage(r, gap, last); drawn[r.id] = { sig: sig, n: n }; return n;
 }
 var drawn = {};
+/** The last thing they said before this one: a card is named once, not over every message about it. */
+function before2(r) { for (var i = C.rows.indexOf(r) - 1; i >= 0; i--) if (C.rows[i].mine) return C.rows[i]; return null; }
+function openCard(k) { if (!S) return; if (/^project:/.test(k)) { var id = +k.slice(8); if (!P(id)) return toast("That project is finished."); setTab("projects"); proj = id; draw(); return up(); } if (find(k)) return open({ s: "task", k: k }); if (R(k)) return open({ s: "reply", k: k }); toast("That is no longer on your board."); }
 function drawMessage(r, gap, last) {
   var w = el("div", "m" + (r.mine ? " me" : "") + (gap ? " gap" : "")), asks = r.btns.length > 0, b = el("div", "bub" + (asks ? " ask" : "")), words = r.b.length ? rich(el("div", "rich"), r.b, "") : null, src = "/chat/file?id=" + r.id;
+  if (r.about && (C.found || !before2(r) || !before2(r).about || before2(r).about.k !== r.about.k)) w.appendChild(btn("re abt", "About: " + r.about.t, function () { openCard(r.about.k); }));
   if (r.re) { var to = C.rows.filter(function (x) { return x.tg === r.re; })[0]; if (to) w.appendChild(el("div", "re", (plainOf(to.b) || to.txt || "").slice(0, 120))); }
   if (r.file && r.kind === "photo") { b.className = "bub pic2"; var im = el("img"); im.alt = "Picture"; im.loading = "lazy"; im.src = src; add(b, add(btn("", "", function () { open({ s: "pic", src: src }); }), im), words); }
   else if (r.file && r.kind === "voice") add(b, player(r, src), words);
@@ -672,6 +682,7 @@ function box(focus) {
   if (C.rec) { var time = el("b", "", secs(C.rec.n)); C.rec.show = time; add(w, add(el("div", "rec"), el("i"), time, el("span", "cap", "Recording"), el("span", "gap"), btn("btn", "Cancel", function () { stopRec(false); }), btn("btn p", "Send", function () { stopRec(true); }))); return size(); }
   if (C.menu) w.appendChild([["Photo", function () { pickFile("image/*"); }], ["Take a picture", function () { pickFile("image/*", true); }], ["File", function () { pickFile(".pdf,.txt,.md,.csv,.json,.log,application/pdf,text/*"); }], ["Where I am now", place]].reduce(function (u, q) { return add(u, btn("", q[0], function () { C.menu = false; q[1](); box(); })); }, el("div", "menu")));
   if (/^\/\w*$/.test(C.text)) { var hits = C.commands.filter(function (c) { return ("/" + c[0]).indexOf(C.text.toLowerCase()) === 0; }); if (hits.length) w.appendChild(hits.reduce(function (u, c) { return add(u, add(btn("", "", function () { C.text = "/" + c[0] + (/^(connect|bug|idea)$/.test(c[0]) ? " " : ""); if (/ $/.test(C.text)) box(true); else sendIt(); }), el("b", "", "/" + c[0]), el("small", "", c[1]))); }, el("div", "menu"))); }
+  if (C.about && !C.att) w.appendChild(add(el("div", "att"), icon("chat"), el("span", "", "About: " + C.about.t), gone(function () { C.about = null; box(true); })));
   if (C.re) w.appendChild(add(el("div", "att"), el("span", "", "Replying to: " + (plainOf(C.re.b) || C.re.txt || "")), gone(function () { C.re = null; box(true); })));
   if (C.att) { var a = el("div", "att"); if (C.att.url) { var im = el("img"); im.src = C.att.url; im.alt = ""; a.appendChild(im); } add(w, add(a, el("span", "", C.att.name), gone(function () { C.att = null; box(); }))); }
   var plus = btn("rnd", "", function () { C.menu = !C.menu; box(); }), t = el("textarea"), can = function () { return Boolean(C.text.trim() || C.att); }, go = el("button", "rnd"); plus.setAttribute("aria-label", "Add a photo, a file or your place"); plus.appendChild(icon(C.menu ? "x" : "plus")); go.type = "button";
@@ -704,12 +715,12 @@ function lift() {
 if (vv) { vv.addEventListener("resize", lift); vv.addEventListener("scroll", lift); window.addEventListener("orientationchange", function () { tallest = 0; setTimeout(lift, 350); }); lift(); }
 function pending(text, go) { var p = { text: text, go: go }; C.pend.push(p); C.found = null; C.q = null; feed(); toEnd(); return p; }
 function settle(p, q) { return q.then(function (a) { if (a.error) p.bad = "Not sent. " + a.error; else p.id = a.id; feed(); fresh2(); if (a.error) toEnd(); }).catch(function () { p.bad = "Not sent: your Mac can't be reached."; feed(); toEnd(); }); }
-function say2(text, re) { var p = pending(text, function () { say2(text, re); }); settle(p, tell({ a: "chat_say", text: text, re: re })); }
-function upload(kind, blob, name, caption, more2) { var p = pending(kind === "photo" ? "Photo" + (caption ? ": " + caption : "") : kind === "voice" ? "Voice note, " + secs(more2) : name + (caption ? ": " + caption : ""), function () { upload(kind, blob, name, caption, more2); }); settle(p, fetch("/send?kind=" + kind + "&name=" + encodeURIComponent(name) + "&type=" + encodeURIComponent((blob.type || "").split(";")[0]) + "&secs=" + (more2 || 0) + "&caption=" + encodeURIComponent(caption || ""), { method: "POST", headers: { "X-Board": "1", "Content-Type": "application/octet-stream" }, body: blob }).then(function (r) { return r.json(); })); }
+function say2(text, re, about) { var p = pending(text, function () { say2(text, re, about); }); settle(p, tell({ a: "chat_say", text: text, re: re, about: about ? about.k : undefined }).then(function (a) { if (a.gone && C.about === about) { C.about = null; box(typing()); } return a; })); }
+function upload(kind, blob, name, caption, more2) { var p = pending(kind === "photo" ? "Photo" + (caption ? ": " + caption : "") : kind === "voice" ? "Voice note, " + secs(more2) : name + (caption ? ": " + caption : ""), function () { upload(kind, blob, name, caption, more2); }); settle(p, fetch("/send?kind=" + kind + "&name=" + encodeURIComponent(name) + "&type=" + encodeURIComponent((blob.type || "").split(";")[0]) + "&secs=" + (more2 || 0) + "&caption=" + encodeURIComponent(caption || "") + (kind === "voice" && C.about ? "&about=" + encodeURIComponent(C.about.k) : ""), { method: "POST", headers: { "X-Board": "1", "Content-Type": "application/octet-stream" }, body: blob }).then(function (r) { return r.json(); })); }
 function sendIt() {
   var text = C.text.trim(), a = C.att, re = C.re, had = document.activeElement && document.activeElement.getAttribute("data-k") === "talk"; if (!text && !a) return;
   C.text = ""; C.att = null; C.re = null; C.menu = false; try { localStorage.removeItem("draft"); } catch (e) {}
-  if (a) upload(a.kind, a.blob, a.name, text); else say2(text, re ? re.tg : 0); box(had);
+  if (a) upload(a.kind, a.blob, a.name, text); else say2(text, re ? re.tg : 0, C.about); box(had);
 }
 function pickFile(accept, camera) { var i = el("input"); i.type = "file"; i.accept = accept; if (camera) i.setAttribute("capture", "environment"); i.onchange = function () { if (i.files[0]) attach(i.files[0]); }; i.style.display = "none"; document.body.appendChild(i); i.click(); setTimeout(function () { i.remove(); }, 60000); }
 /** A picture is made a JPEG of a sensible size here, before it leaves the phone. */
@@ -813,10 +824,10 @@ function whenSheet(c, x) {
 function taskSheet(c, x, ft) {
   if (x.list) return listSheet(c, x, ft);
   var t = grow(el("textarea", "big")), cl = btn("x", "", shut); t.rows = 1; t.value = x.title; t.setAttribute("aria-label", "Task"); t.onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); t.blur(); } }; t.onchange = function () { var v = t.value.trim(); if (v && v !== x.title) change("", function () { x.title = v; }, { a: "title", k: x.k, text: v }); };
-  cl.setAttribute("aria-label", "Close"); cl.appendChild(icon("x")); c.appendChild(add(el("div", "top"), t, cl));
+  cl.setAttribute("aria-label", "Close"); cl.appendChild(icon("x")); c.appendChild(add(el("div", "top"), t, cl)); c.appendChild(aboutIt(x.k, x.title));
   var v = el("span", "v", x.due ? (away(x.due) < 0 ? some(-away(x.due), "day") + " late" : say(x.due).replace(/^./, function (q) { return q.toUpperCase(); })) : x.fyi ? "Not needed" : "Set a date"); if (x.due && Math.abs(away(x.due)) < 7) v.appendChild(el("small", "", md(x.due))); if (x.why) v.appendChild(el("small", "", "A guess. " + x.why));
   c.appendChild(add(el("div", "facts"), add(btn("", "", function () { open({ s: "when", k: x.k }); }, "due"), el("span", "k", "Due"), v), kv("Reminder", remSel(x), x.rt), kv("Project", sel(S.projects.map(function (p) { return [p.id, p.name]; }).concat([[0, "No project"]]), x.p, "Project", function (y) { change("Moved to " + pname(+y), function () { x.p = +y; }, { a: "project", k: x.k, p: +y }); }))));
-  if (x.r) c.appendChild(add(el("div", "note"), el("span", "", x.r.inv ? "Not answered yet: " + x.r.inv.title : x.r.who + (x.r.draft && x.r.draft.st === "ready" ? ": a draft is ready" : " is waiting for your reply")), btn("btn p", x.r.inv ? "Answer" : x.r.draft && x.r.draft.st === "ready" ? "Read it" : "Reply", function () { open({ s: "reply", k: x.r.k, from: x.k }); })));
+  if (x.r) c.appendChild(add(el("div", "note"), el("span", "", x.r.inv ? "Not answered yet: " + x.r.inv.title : x.r.who + (ready(x.r) ? ": a draft is ready" : " is waiting for your reply")), btn("btn p", x.r.inv ? "Answer" : ready(x.r) ? "Read it" : "Reply", function () { open({ s: "reply", k: x.r.k, from: x.k }); })));
   c.appendChild(x.job ? add(el("div", "note"), el("span", "", "With " + S.name + ": " + x.job.line), btn("btn p", "Open", function () { goJob(x.k); })) : add(el("div", "note"), el("span", "", x.can ? S.name + " can do most of this" : "See what " + S.name + " could do here"), btn("btn" + (x.can ? " p" : ""), "Get a plan", function () { handOver(x); })));
   if (x.asked) c.appendChild(add(el("div", "note"), el("span", "", "You " + x.asked.t + ", and there is no answer yet"), btn("btn", "See it", function () { open({ s: "reply", k: x.asked.k }); })));
   if (x.wrote) c.appendChild(add(el("div", "note"), el("span", "", "You wrote back on " + x.wrote + ". Is this done?"), btn("btn p", "Yes", function () { finish(x); })));
@@ -834,7 +845,7 @@ function stepsBox(x, cap) {
   a.type = "text"; a.placeholder = x.list ? "Add an item" : "Add a step"; a.enterKeyHint = "done"; a.setAttribute("aria-label", a.placeholder); a.setAttribute("data-k", "addstep"); a.onkeydown = function (e) { if (e.key === "Enter" && a.value.trim()) { var v = a.value.trim(); a.value = ""; a.blur(); change("", function () { x.steps.push({ i: 0, t: v, d: false }); }, { a: "addstep", k: x.k, text: v }, function () { focusOn("addstep"); }); } };
   return add(s, sl, a);
 }
-function listSheet(c, x, ft) { c.appendChild(head(x.title)); c.appendChild(stepsBox(x, "Items")); add(ft, el("span", "gap"), btn("btn p", "Close the list", function () { finish(x); })); }
+function listSheet(c, x, ft) { c.appendChild(head(x.title)); c.appendChild(aboutIt(x.k, x.title)); c.appendChild(stepsBox(x, "Items")); add(ft, el("span", "gap"), btn("btn p", "Close the list", function () { finish(x); })); }
 // The conversation is read when it is opened, and again when something newer has come. What is typed is kept here, and on the Mac a moment later.
 var threads = {}, typed = {};
 function thread(r) {
@@ -872,12 +883,17 @@ function said(r, T, all) {
   var from = all ? 0 : newFrom(T), box = el("div", "msgs"); if (from) box.appendChild(btn("link q", "Show " + some(from, "earlier message"), function () { sheet.all = true; draw(); }));
   T.m.slice(from).forEach(function (m) { box.appendChild(oneSaid(m, r.k)); }); if (T.error) box.appendChild(el("p", "cap", T.error)); return box;
 }
-function ready(r) { return !r.inv && r.draft && r.draft.st === "ready"; }
+/** What is being written to them. A box they opened themselves and left empty is nothing yet. */
+function begun(r) { var d = r.draft; return d && (d.st !== "ready" || !d.own || d.text || d.note) ? d : null; }
+function ready(r) { return !r.inv && r.draft && r.draft.st === "ready" && Boolean(begun(r) || (sheet && sheet.own && sheet.k === r.k)); }
+/** Take a card to the chat: what is written there next is about it. */
+function aboutIt(k, title) { var b = btn("about", "", function () { C.about = { k: k, t: title }; C.re = null; setTab("ava"); box(true); }, "about"); return add(b, icon("chat"), el("span", "", "Chat about this")); }
 function replySheet(sh, c, r, ft) {
   if (r.inv) return inviteSheet(c, r, ft); if (ready(r)) return writeSheet(sh, c, r);
-  if (r.k.indexOf("wait:") === 0) { add(c, head(r.who, "Watching by " + r.where + " since " + r.at), r.what ? el("p", "", r.what) : null, el("p", "", "You’ll be told the moment they write.")); add(ft, btn("btn", "Stop watching", function () { sheet = null; change("Stopped", off(r), { a: "owed_drop", k: r.k }); })); return; }
-  var s = sheet, first = r.who.split(" ")[0], T = thread(r), busy = r.draft && r.draft.st === "writing"; c.appendChild(head(r.who, (T && T.subject ? T.subject : r.where + ", " + r.at) + (r.due ? ". Due " + say(r.due) : ""))); add(c, r.owed ? owedNote(r) : gist(r, T), said(r, T, s.all));
+  if (r.k.indexOf("wait:") === 0) { add(c, head(r.who, "Watching by " + r.where + " since " + r.at), aboutIt(r.k, r.who), r.what ? el("p", "", r.what) : null, el("p", "", "You’ll be told the moment they write.")); add(ft, btn("btn", "Stop watching", function () { sheet = null; change("Stopped", off(r), { a: "owed_drop", k: r.k }); })); return; }
+  var s = sheet, first = r.who.split(" ")[0], T = thread(r), busy = r.draft && r.draft.st === "writing"; c.appendChild(head(r.who, (T && T.subject ? T.subject : r.where + ", " + r.at) + (r.due ? ". Due " + say(r.due) : ""))); add(c, aboutIt(r.k, r.who), r.owed ? owedNote(r) : gist(r, T), said(r, T, s.all));
   if (busy) { c.appendChild(add(el("div", "note"), el("span", "", S.name + " is writing " + (r.owed ? "a follow-up" : "a reply") + ". You can close this; it will be here."), btn("link q", "Stop", function () { change("", function () { r.draft = null; }, { a: "reply_drop", k: r.k }); }))); return; }
+  c.appendChild(btn("f phd", r.owed ? "Write a follow-up yourself" : "Write a reply yourself", function () { s.own = true; delete typed[r.k]; change("", function () { r.draft = { st: "ready", text: "", note: "", own: true }; }, { a: "reply_own", k: r.k }); focusOn("write"); }, "own"));
   if (r.owed) { add(ft, btn("btn", "Stop waiting", function () { sheet = null; change("No longer waiting on " + first, off(r), { a: "owed_drop", k: r.k }); }), el("span", "gap"), btn("btn p", "Draft a follow-up", function () { change("", function () { r.draft = { st: "writing" }; }, { a: "reply_draft", k: r.k }); })); return; }
   add(ft, btn("btn", "No reply needed", function () { sheet = null; change("Cleared. " + first + " is back here if they write again", off(r), { a: "reply_none", k: r.k }); }), btn("btn", "Later", function () { open({ s: "later", k: r.k }); }), el("span", "gap"), btn("btn p", "Draft reply", function () { change("", function () { r.draft = { st: "writing" }; }, { a: "reply_draft", k: r.k }); }));
   if (!r.need) c.appendChild(add(el("div", "row"), btn("btn", "This one does need a reply", function () { sheet = null; change("Moved up", function () { r.need = true; }, { a: "reply_need", k: r.k }); })));
@@ -886,13 +902,14 @@ function replySheet(sh, c, r, ft) {
 function owedNote(r) { return add(el("div", "gist"), el("p", "", (r.what ? "You asked for " + r.what : "You wrote last") + "."), r.heard ? el("small", "", r.who.split(" ")[0] + " " + r.heard + ", which may be the answer.") : null, r.told ? el("small", "", "You’ll be told the moment they write.") : null); }
 /** The draft, to read, change and send. Who it goes to is said by the Mac, never by the draft. */
 function writeSheet(sh, c, r) {
-  var s = sheet, d = r.draft, T = thread(r), ta = el("textarea", "f write"), mine = typed[r.k] && typed[r.k].at === d.at ? typed[r.k] : (typed[r.k] = { at: d.at, v: d.text }), can = function () { return Boolean(T && T.to && !T.error && ta.value.trim()); };
+  var s = sheet, d = r.draft, T = thread(r), ta = el("textarea", "f write"), which = d.own ? "own" : d.at, mine = typed[r.k] && typed[r.k].at === which ? typed[r.k] : (typed[r.k] = { at: which, v: d.text }), can = function () { return Boolean(T && T.to && !T.error && ta.value.trim() && !mine.busy); };
   var H = bar(r.owed ? "Follow up" : "Reply", "Send", function () {
-    if (!can()) return; clearTimeout(mine.t); sheet = null;
+    if (!can()) return; clearTimeout(mine.t); sheet = null; delete typed[r.k]; d.text = ta.value;
     change("To " + r.who.split(" ")[0] + (S.hold ? ", going out in " + S.hold + " seconds" : ""), off(r), { a: "reply_send", k: r.k, text: ta.value, to: T.print, all: Boolean(s.copy), from: s.from });
   }, false); H[0].firstChild.textContent = "Close"; H[0].firstChild.onclick = shut; sh.appendChild(H[0]);
   ta.value = mine.v; ta.setAttribute("aria-label", "Your reply"); ta.setAttribute("data-k", "write"); ta.placeholder = "Your reply";
-  ta.oninput = function () { mine.v = ta.value; H[1].disabled = !can(); clearTimeout(mine.t); mine.t = setTimeout(function () { d.text = mine.v; fetch("/do", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ a: "reply_text", k: r.k, text: mine.v }) }).catch(function () {}); }, 900); };
+  var keepIt = function () { clearTimeout(mine.t); d.text = mine.v; tell({ a: "reply_text", k: r.k, text: mine.v }).catch(function () {}); }, E = enhancer(mine, "v", function () { return { a: "enhance", k: r.k, text: mine.v }; }, keepIt, function () { return typed[r.k] === mine; });
+  ta.disabled = Boolean(mine.busy); ta.oninput = function () { mine.v = ta.value; H[1].disabled = !can(); E.face(); clearTimeout(mine.t); mine.t = setTimeout(keepIt, 900); };
   var to = add(el("div", "facts"), kv("To", el("span", "v w", T ? T.to || r.who : r.who))); if (T && T.subject) to.appendChild(kv("Subject", el("span", "v w", T.subject)));
   if (T && T.others && T.others.length) { var cp = add(btn("copy", "", function () { s.copy = !s.copy; draw(); }, "copy"), el("span", "", (s.copy ? "Copying " : "Not copying ") + T.others.join(", ")), el("i", "", s.copy ? "Leave out" : "Copy them")); to.appendChild(cp); }
   var theirs = el("div"), last = T && T.m ? T.m[T.m.length - 1] : null, more = null;
@@ -903,12 +920,59 @@ function writeSheet(sh, c, r) {
     if (!s.full) { more = btn("link q", "Show all of it", function () { s.full = true; draw(); }); more.hidden = true; theirs.appendChild(more); var fit = function () { if (box.scrollHeight > 230) { box.classList.add("clip"); more.hidden = false; } }; setTimeout(fit); box.addEventListener("load", fit, true); }
   } else theirs = said(r, T, false);
   var before = last && i > 0 ? (s.all ? T.m.slice(0, i).reverse().reduce(function (u, m) { return add(u, oneSaid(m, r.k)); }, add(el("div", "msgs"), el("p", "cap", "Before that, newest first"))) : btn("link q", "Show " + some(i, "earlier message"), function () { s.all = true; draw(); })) : null;
-  add(c, to, r.owed ? owedNote(r) : gist(r, T), theirs, T && T.error ? el("p", "cap", T.error + (T.tries < 6 ? " Trying again." : "")) : null, add(el("div"), d.note ? el("p", "cap", d.note) : el("span", "cap", d.text ? S.name + "\u2019s draft, yours to change" : "Your reply"), grow(ta)),
-    add(el("div", "row"), btn("btn", d.text ? "Draft it again" : "Draft it for me", function () { var had = ta.value.trim(); clearTimeout(mine.t); delete typed[r.k]; change(had ? "Writing another" : "", function () { r.draft = { st: "writing" }; }, { a: "reply_draft", k: r.k }); }), btn("btn", "Throw away", function () { sheet = null; delete typed[r.k]; change("Draft thrown away", function () { r.draft = null; }, { a: "reply_drop", k: r.k }); })), before); H[1].disabled = !can();
+  add(c, to, r.owed ? owedNote(r) : gist(r, T), theirs, T && T.error ? el("p", "cap", T.error + (T.tries < 6 ? " Trying again." : "")) : null, add(el("div"), d.note ? el("p", "cap", d.note) : el("span", "cap", d.text && !d.own ? S.name + "\u2019s draft, yours to change" : r.owed ? "Your follow-up" : "Your reply"), grow(ta)),
+    add(el("div", "row"), E.b, btn("btn", d.text ? "Draft it again" : "Draft it for me", function () { var had = ta.value.trim(); clearTimeout(mine.t); delete typed[r.k]; change(had ? "Writing another" : "", function () { r.draft = { st: "writing" }; }, { a: "reply_draft", k: r.k }); }), btn("btn", "Throw away", function () { sheet = null; delete typed[r.k]; change("Draft thrown away", function () { r.draft = null; }, { a: "reply_drop", k: r.k }); }), aboutRow(r.k, r.who)), before); H[1].disabled = !can();
+}
+function aboutRow(k, t) { var b = aboutIt(k, t); b.className = "btn"; b.textContent = "Chat about this"; return b; }
+/** "Enhance with AI": their words, better, in the same box. Their own come back with Undo. */
+function enhancer(mine, f, ask, keepIt, still) {
+  var b = btn("btn", mine.busy ? "Enhancing\u2026" : "Enhance with AI", function () {
+    if (mine.busy || !(mine[f] || "").trim()) return; if (document.activeElement) document.activeElement.blur(); clearTimeout(mine.t); keepIt();
+    var was = mine[f], sub = mine.subject, back = function () { mine.busy = false; if (still() && sheet) draw(); }; mine.busy = true; draw();
+    tell(ask()).then(function (a) {
+      if (a.error || !still()) { back(); if (a.error) toast(a.error); return; } mine[f] = a.text; if (a.subject && !sub) mine.subject = a.subject; keepIt(); back();
+      toast("Enhanced", function () { if (!still()) return; mine[f] = was; if (sub !== undefined) mine.subject = sub; keepIt(); if (sheet) draw(); }, 12);
+    }).catch(function () { back(); toast("That did not reach your Mac. Your words are as they were."); });
+  }, "enhance"), face = function () { b.disabled = Boolean(mine.busy) || !(mine[f] || "").trim(); }; face(); return { b: b, face: face };
+}
+// ---- a new mail: who it goes to, what it is about, and the words, all theirs. Kept on the Mac as they type.
+var letters = {}, MAIL = /^[^\s@()<>"',;:\\[\]{}]+@[^\s@()<>"',;:\\[\]{}]+\.[a-z]{2,}$/i;
+function newMail(d) {
+  var id = d ? d.id : "m" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), m = letters[id];
+  if (!m || (d && !m.t && !m.busy)) letters[id] = { id: id, to: d ? d.to.replace(/[\s,;]+$/, "") : "", cc: d ? d.cc.replace(/[\s,;]+$/, "") : "", from: (d && d.from) || S.from[0].id, subject: d ? d.subject : "", text: d ? d.text : "", note: d ? d.note : "" };
+  open({ s: "mail", id: id }); if (!d) focusOn("to");
+}
+function mailSheet(sh, c) {
+  var m = letters[sheet.id], s = sheet, parts = function (v) { return v.split(/[,;]/).map(function (x) { return x.trim(); }).filter(Boolean); }, wrong = function (v) { return parts(v).filter(function (x) { return !MAIL.test(x); }); };
+  var full = function (a) { return { a: a, id: m.id, to: m.to, cc: m.cc, from: m.from, subject: m.subject, text: m.text }; }, any = function () { return Boolean((m.to + m.cc + m.subject + m.text).trim()); }, keepIt = function () { clearTimeout(m.t); m.t = 0; if (any()) { if (!S.mails.some(function (x) { return x.id === m.id; })) S.mails.unshift({ id: m.id }); S.mails.forEach(function (x) { if (x.id === m.id) { x.to = m.to; x.cc = m.cc; x.from = m.from; x.subject = m.subject; x.text = m.text; } }); tell(full("mail_keep")).catch(function () {}); } };
+  var can = function () { return Boolean(parts(m.to).length && !wrong(m.to).length && !wrong(m.cc).length && m.text.trim() && !m.busy); };
+  var H = bar("New email", "Send", function () {
+    if (!can()) return; if (!m.subject.trim()) { toast("Give it a subject first."); return focusOn("subject"); } clearTimeout(m.t); m.t = 0; sheet = null; delete letters[m.id];
+    change("Your email" + (S.hold ? " is going out in " + S.hold + " seconds" : " is on its way"), function () { S.mails = S.mails.filter(function (x) { return x.id !== m.id; }); }, full("mail_send"));
+  }, false), done = function () { if (m.t) keepIt(); shut(); }; H[0].firstChild.textContent = "Close"; H[0].firstChild.onclick = done; sh.appendChild(H[0]);
+  var E = enhancer(m, "text", function () { return { a: "enhance", text: m.text, to: m.to, subject: m.subject }; }, keepIt, function () { return letters[m.id] === m; });
+  var changed = function () { H[1].disabled = !can(); E.face(); clearTimeout(m.t); m.t = setTimeout(keepIt, 900); };
+  var who = function (label, f) {
+    var i = el("input", "f"), sug = el("div", "menu sug"), hint = el("p", "cap"), last = 0, wait; i.type = "text"; i.value = m[f]; i.setAttribute("data-k", f); i.setAttribute("aria-label", label); i.autocapitalize = "off"; i.autocomplete = "off"; i.spellcheck = false; i.placeholder = f === "to" ? "A name in your contacts, or an address" : ""; i.inputMode = "email"; sug.hidden = hint.hidden = true; hint.style.margin = "6px 0 0";
+    i.oninput = function () {
+      m[f] = i.value; hint.hidden = true; changed(); clearTimeout(wait); var q = i.value.split(/[,;]/).pop().trim(), n = ++last; if (q.length < 2 || MAIL.test(q)) { sug.hidden = true; return; }
+      wait = setTimeout(function () { fetch("/people?q=" + encodeURIComponent(q), { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (a) {
+        if (n !== last) return; sug.textContent = ""; sug.hidden = !a.people.length;
+        a.people.forEach(function (p) { var b = add(btn("", "", function () { last++; i.value = m[f] = parts(i.value.replace(/[^,;]*$/, "")).concat([p.address]).join(", ") + ", "; sug.hidden = true; changed(); i.focus(); }), el("span", "", p.name), el("small", "", p.address)); b.onpointerdown = function (e) { e.preventDefault(); }; sug.appendChild(b); });
+      }).catch(function () {}); }, 180);
+    };
+    i.onblur = function () { last++; setTimeout(function () { sug.hidden = true; }, 200); if (/[\s,;]+$/.test(i.value)) i.value = m[f] = i.value.replace(/[\s,;]+$/, ""); var w = wrong(i.value); hint.hidden = !w.length; hint.textContent = w.length ? "Not an address yet: " + w.join(", ") : ""; };
+    return add(el("div"), el("span", "cap", label), i, sug, hint);
+  };
+  var su = el("input", "f"), ta = el("textarea", "f write"); su.type = "text"; su.value = m.subject; su.setAttribute("data-k", "subject"); su.setAttribute("aria-label", "Subject"); su.oninput = function () { m.subject = su.value; changed(); };
+  ta.value = m.text; ta.disabled = Boolean(m.busy); ta.setAttribute("data-k", "words"); ta.setAttribute("aria-label", "Your email"); ta.placeholder = "Your email, or a few rough notes to enhance"; ta.oninput = function () { m.text = ta.value; changed(); };
+  add(c, m.note ? el("p", "", m.note) : null, who("To", "to"), m.cc || s.cc ? who("Cc", "cc") : null, add(el("label"), el("span", "cap", "Subject"), su), S.from.length > 1 ? add(el("div", "facts"), kv("From", sel(S.from.map(function (f) { return [f.id, f.name]; }), m.from, "From", function (v) { m.from = v; keepIt(); }))) : null, add(el("div"), grow(ta)),
+    add(el("div", "row"), E.b, m.cc || s.cc ? null : btn("btn", "Add Cc", function () { s.cc = true; draw(); focusOn("cc"); }), btn("btn", "Throw away", function () { var had = S.mails.some(function (x) { return x.id === m.id; }); clearTimeout(m.t); sheet = null; delete letters[m.id]; if (!had) return draw(); change("Thrown away", function () { S.mails = S.mails.filter(function (x) { return x.id !== m.id; }); }, { a: "mail_drop", id: m.id }); })));
+  H[1].disabled = !can();
 }
 function inviteSheet(c, r, ft) {
   var i = r.inv, s = sheet, go = function (how, w) { return function () { if (!caught) return toast(WAIT); sheet = null; change(w + (S.hold ? ", going out in " + S.hold + " seconds" : ""), off(r), { a: "invite", k: r.k, how: how, from: s.from }); }; };
-  c.appendChild(head(i.title, "Invitation from " + r.who)); if (r.draft && r.draft.note) c.appendChild(el("p", "", r.draft.note));
+  c.appendChild(head(i.title, "Invitation from " + r.who)); c.appendChild(aboutIt(r.k, i.title)); if (r.draft && r.draft.note) c.appendChild(el("p", "", r.draft.note));
   var f = add(el("div", "facts"), kv("When", el("span", "v w", i.when))); if (i.repeats) f.appendChild(kv("Repeats", el("span", "v", "Your answer covers every date"))); if (i.place) f.appendChild(kv("Where", el("span", "v w", i.place))); f.appendChild(kv("Invited", el("span", "v", some(i.guests, "person", "people")))); c.appendChild(f);
   c.appendChild(add(el("div", "row"), btn("btn", "Later", function () { open({ s: "later", k: r.k }); }), btn("btn", "Leave it unanswered", function () { sheet = null; change("Off the board, not answered", off(r), { a: "reply_none", k: r.k }); })));
   add(ft, btn("btn", "No", go("no", "Declining")), btn("btn", "Maybe", go("maybe", "Answering maybe")), el("span", "gap"), btn("btn p", "Yes", go("yes", "Accepting")));
@@ -970,7 +1034,7 @@ function topbar() {
   if (tab === "projects") return add(b, el("h1", "", "Projects"), mk("New project", function () { open({ s: "proj" }); }, "newp"));
   if (tab === "ava" && more) { back("Back to the chat", function () { setTab("ava"); }); return add(b, el("h1", "", "Behind the chat")); }
   if (tab === "ava") { var f = btn("ib", "", function () { C.q = C.q === null ? "" : null; C.found = null; draw(); feed(); if (C.q === null) toEnd(); else { up(); var i = C.top.querySelector("input"); if (i) i.focus(); } }, "find"); f.setAttribute("aria-label", C.q === null ? "Search the chat" : "Close the search"); f.appendChild(icon(C.q === null ? "find" : "x")); var p2 = S.chat && S.chat.call && !call ? add(btn("ib", "", startCall, "call"), icon("call")) : null; if (p2) p2.setAttribute("aria-label", "Call " + S.name); return add(b, el("h1", "", S.name), btn("link q", "Behind the chat", function () { setTab("ava", true); }, "more"), p2, f); }
-  add(b, el("h1", "", "Board"), mk("Add", function () { open({ s: "add", text: "", p: filter || 0 }); }, "plus"));
+  add(b, el("h1", "", "Board"), S.from && S.from.length ? btn("link", "New email", function () { newMail(); }, "newmail") : null, mk("Add", function () { open({ s: "add", text: "", p: filter || 0 }); }, "plus"));
 }
 
 // ---- drawing
@@ -989,11 +1053,11 @@ function let_go() { clearTimeout(held); held = 0; if (stale && !typing()) { stal
 function draw() {
   if (!S) return; if (held) { stale = true; return; } var a = document.activeElement, k = a && a.getAttribute && a.getAttribute("data-k"), o = $("over"), old = o.querySelector(".sc"), y = old ? old.scrollTop : 0; page(); o.textContent = "";
   if (sheet) {
-    var x = /^(when|task)$/.test(sheet.s) ? find(sheet.k) : /^(reply|later)$/.test(sheet.s) ? R(sheet.k) : true; if (!x) { sheet = null; } else {
+    var x = /^(when|task)$/.test(sheet.s) ? find(sheet.k) : /^(reply|later)$/.test(sheet.s) ? R(sheet.k) : sheet.s === "mail" ? letters[sheet.id] : true; if (!x) { sheet = null; } else {
       if (sheet.s === "pic") { var full = btn("", "", function () { sheet = null; draw(); }), big = el("img"); full.setAttribute("aria-label", "Close the picture"); full.style.cssText = "position:fixed;inset:0;z-index:20;background:#000;display:grid;place-items:center;width:100%"; big.src = sheet.src; big.alt = "Picture"; big.style.cssText = "max-width:100%;max-height:100%;object-fit:contain"; o.appendChild(add(full, big)); return; }
-      var shade = btn("shade", "", function () { sheet = null; draw(); }), tall = sheet.s === "add" || sheet.s === "proj" || (sheet.s === "reply" && ready(x)), s = el("div", "sheet" + (tall ? " tall" : "") + (sheet.fresh ? " in" : "")), c = el("div", "sc"), f = el("div", "ft"); shade.setAttribute("aria-label", "Close"); shade.tabIndex = -1;
-      s.setAttribute("role", "dialog"); s.setAttribute("aria-modal", "true"); s.setAttribute("aria-label", x.title || x.who || { add: "New task", proj: "Project", day: "Day", go: "Dates to go through" }[sheet.s]); s.tabIndex = -1;
-      ({ when: whenSheet, task: function () { taskSheet(c, x, f); }, reply: function () { replySheet(s, c, x, f); }, later: laterSheet, day: function () { daySheet(c, f); }, go: function () { goSheet(c, f); }, add: function () { addSheet(s, c); }, proj: function () { projSheet(s, c); } })[sheet.s](c, x);
+      var shade = btn("shade", "", function () { sheet = null; draw(); }), tall = sheet.s === "add" || sheet.s === "proj" || sheet.s === "mail" || (sheet.s === "reply" && ready(x)), s = el("div", "sheet" + (tall ? " tall" : "") + (sheet.fresh ? " in" : "")), c = el("div", "sc"), f = el("div", "ft"); shade.setAttribute("aria-label", "Close"); shade.tabIndex = -1;
+      s.setAttribute("role", "dialog"); s.setAttribute("aria-modal", "true"); s.setAttribute("aria-label", x.title || x.who || { add: "New task", mail: "New email", proj: "Project", day: "Day", go: "Dates to go through" }[sheet.s]); s.tabIndex = -1;
+      ({ when: whenSheet, task: function () { taskSheet(c, x, f); }, reply: function () { replySheet(s, c, x, f); }, later: laterSheet, day: function () { daySheet(c, f); }, go: function () { goSheet(c, f); }, add: function () { addSheet(s, c); }, proj: function () { projSheet(s, c); }, mail: function () { mailSheet(s, c); } })[sheet.s](c, x);
       s.appendChild(c); if (f.childNodes.length) s.appendChild(f); else if (!tall) c.style.paddingBottom = "calc(20px + var(--bot))"; add(o, shade, s); if (!sheet.fresh) c.scrollTop = y; sheet.fresh = false;
     }
   }

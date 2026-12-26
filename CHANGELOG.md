@@ -14,6 +14,15 @@ still ahead.
 
 ### Added
 
+- **You can write mail and replies yourself on the board, and have them enhanced.** Open a
+  conversation and write the reply in your own words, or start a mail with "New email", with names from
+  your contacts. "Enhance with AI" gives your text back in better words, in the same box, with Undo.
+  What it gives back is checked by the program: with a link or an address you did not write, it is
+  refused. Send on a mail you wrote yourself is your approval, as it is on a reply. A mail sent
+  from an account in the Mac's Mail app has not been tried for real.
+- **"Chat about this" on every card of the board**: a task, a list, a conversation, an invitation
+  or a project. It opens the chat with that card beside what you write, read as it stands at that moment, until you
+  take it off. Tapping its name in the chat opens the card.
 - **It can leave you a voice note**, in the voice it has on calls, with the words written under it.
   Ask for one ("send me that as a voice note"), or have a reminder or the morning plan come as one.
   A call you do not pick up now leaves one, where it used to become a text. It is spoken on this

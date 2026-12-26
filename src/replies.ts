@@ -290,18 +290,20 @@ export interface Draft {
   note: string;
   /** When it was written, which tells one draft from the next. */
   at: number;
+  /** The owner is writing it themselves: nothing was drafted for them. */
+  own?: boolean;
 }
 const CANT = "I couldn't write this one. You can write it here yourself.";
 export function draftOf(key: string, now = Date.now()): Draft | undefined {
   const d = get("SELECT * FROM reply_drafts WHERE key = ?", key.toLowerCase());
   if (!d) return undefined;
   if (d.state === "writing" && now - Number(d.at) > 6 * 60_000) return { state: "ready", text: "", note: CANT, at: Number(d.at) };
-  return { state: d.state as Draft["state"], text: String(d.text), note: String(d.note), at: Number(d.at) };
+  return { state: d.state as Draft["state"], text: String(d.text), note: String(d.note), at: Number(d.at), own: Boolean(d.own) };
 }
 export function setDraft(key: string, d: Partial<Draft>, now = Date.now()): void {
   const was = draftOf(key, now) ?? { state: "ready", text: "", note: "", at: now };
   const is = { ...was, ...d };
-  run("INSERT INTO reply_drafts (key, state, text, note, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET state = excluded.state, text = excluded.text, note = excluded.note, at = excluded.at", key.toLowerCase(), is.state, is.text, is.note, is.at);
+  run("INSERT INTO reply_drafts (key, state, text, note, at, own) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET state = excluded.state, text = excluded.text, note = excluded.note, at = excluded.at, own = excluded.own", key.toLowerCase(), is.state, is.text, is.note, is.at, is.own ? 1 : 0);
 }
 export const dropDraft = (key: string) => void run("DELETE FROM reply_drafts WHERE key = ?", key.toLowerCase());
 /** Writing ended. Whatever was asked for and did not come leaves an empty box, never one that waits for ever. */

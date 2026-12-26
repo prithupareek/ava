@@ -33,6 +33,8 @@ export interface ChatRow {
   /** An approval card, taken apart. */
   card?: CardView;
   replyTo?: number;
+  /** What on the board it was said about. */
+  about?: { k: string; t: string };
   /** Sent without a sound. */
   silent: boolean;
   /** What the other side left on it. */
@@ -83,7 +85,7 @@ const shape = (r: Record<string, any>): ChatRow => ({
   id: Number(r.id), tg: Number(r.tg), mine: Boolean(r.mine), kind: r.kind, text: String(r.text), marks: parse(r.marks, []), buttons: parse(r.buttons, []),
   ...(r.file_id ? { file: { name: String(r.file_name || "file"), mime: String(r.file_mime || ""), ...(r.seconds ? { seconds: Number(r.seconds) } : {}) } } : {}),
   ...(r.card ? { card: parse<CardView | undefined>(r.card, undefined) } : {}),
-  ...(r.reply_to ? { replyTo: Number(r.reply_to) } : {}), silent: Boolean(r.silent), reaction: String(r.reaction), via: r.via, at: Number(r.at), edited: Boolean(r.edited), rev: Number(r.rev),
+  ...(r.reply_to ? { replyTo: Number(r.reply_to) } : {}), ...(r.about ? { about: parse<ChatRow["about"]>(r.about, undefined) } : {}), silent: Boolean(r.silent), reaction: String(r.reaction), via: r.via, at: Number(r.at), edited: Boolean(r.edited), rev: Number(r.rev),
 });
 
 /** The newest messages, oldest first; those before one already shown; or everything new or changed since a page last looked. */
@@ -135,13 +137,14 @@ interface New {
   file?: { id: string; name?: string; mime?: string; seconds?: number };
   replyTo?: number;
   card?: CardView;
+  about?: ChatRow["about"];
   silent?: boolean;
   via?: "telegram" | "web";
 }
 function keep(m: New, now = Date.now()): number {
   const r = run(
-    "INSERT INTO chat_log (tg, mine, kind, text, marks, buttons, file_id, file_name, file_mime, seconds, reply_to, card, silent, via, at, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    m.tg, m.mine ? 1 : 0, m.kind ?? "text", m.text ?? "", m.marks ? JSON.stringify(m.marks) : null, m.buttons ? JSON.stringify(m.buttons) : null, m.file?.id ?? null, m.file?.name ?? null, m.file?.mime ?? null, m.file?.seconds ?? null, m.replyTo ?? null, m.card ? JSON.stringify(m.card) : null, m.silent ? 1 : 0, m.via ?? "telegram", now, nextRev(),
+    "INSERT INTO chat_log (tg, mine, kind, text, marks, buttons, file_id, file_name, file_mime, seconds, reply_to, card, about, silent, via, at, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    m.tg, m.mine ? 1 : 0, m.kind ?? "text", m.text ?? "", m.marks ? JSON.stringify(m.marks) : null, m.buttons ? JSON.stringify(m.buttons) : null, m.file?.id ?? null, m.file?.name ?? null, m.file?.mime ?? null, m.file?.seconds ?? null, m.replyTo ?? null, m.card ? JSON.stringify(m.card) : null, m.about ? JSON.stringify(m.about) : null, m.silent ? 1 : 0, m.via ?? "telegram", now, nextRev(),
   );
   tell({ type: "changed" });
   return Number(r.lastInsertRowid);
@@ -258,9 +261,9 @@ export async function chatFile(id: number): Promise<{ bytes: Buffer; name: strin
 // ---- what the owner does somewhere other than Telegram ---------------------------------------------
 
 export type FromOwner =
-  | { kind: "text"; text: string; replyTo?: number; /** Passed on from another app: somebody else's words, not the owner's. */ passedOn?: boolean; /** What the page shared says, for the assistant to read. The chat shows only the text. */ page?: string }
+  | { kind: "text"; text: string; replyTo?: number; /** Passed on from another app: somebody else's words, not the owner's. */ passedOn?: boolean; /** What the page shared says, for the assistant to read. The chat shows only the text. */ page?: string; about?: ChatRow["about"] }
   | { kind: "photo"; bytes: Buffer; caption?: string }
-  | { kind: "voice"; bytes: Buffer; mime: string; seconds: number }
+  | { kind: "voice"; bytes: Buffer; mime: string; seconds: number; about?: ChatRow["about"] }
   | { kind: "file"; bytes: Buffer; name: string; mime: string; caption?: string }
   | { kind: "location"; latitude: number; longitude: number };
 
@@ -312,12 +315,14 @@ export async function ownerSays(m: FromOwner): Promise<number> {
     : m.kind === "voice" ? { voice: { ...file_, duration: Math.round(m.seconds), mime_type: m.mime } }
     : m.kind === "file" ? { document: { ...file_, file_name: m.name.replace(/[\u0000-\u001f/\\<>"]/g, " ").trim().slice(0, 120) || "file", mime_type: m.mime, file_size: m.bytes.length }, ...(text ? { caption: text } : {}) }
     : { location: { latitude: m.latitude, longitude: m.longitude } };
-  const row = keep({ tg, mine: true, via: "web", ...holds(body), ...(m.kind === "text" && m.replyTo ? { replyTo: m.replyTo } : {}) });
+  // Which card on the board it is about. Only this code can say so: nothing Telegram sends has it.
+  const about = (m.kind === "text" && !m.passedOn && !text.startsWith("/")) || m.kind === "voice" ? m.about : undefined;
+  const row = keep({ tg, mine: true, via: "web", ...(about ? { about } : {}), ...holds(body), ...(m.kind === "text" && m.replyTo ? { replyTo: m.replyTo } : {}) });
   madeHere.add(tg);
   // A link shared by itself is the owner's own choice, like one they paste, and is said apart from what its page says.
   const link = m.kind === "text" && m.passedOn && /^https?:\/\/\S+$/i.test(text) ? { shared_link: text } : {};
   const read = m.kind === "text" && m.page ? { text: `${text}\n\nWhat that page says:\n${m.page}` } : {};
-  await b.handleUpdate({ update_id: 0, message: { message_id: tg, ...person(), ...body, ...read, ...link } } as any);
+  await b.handleUpdate({ update_id: 0, message: { message_id: tg, ...person(), ...body, ...read, ...link, ...(about ? { about_card: about.k } : {}) } } as any);
   return row;
 }
 

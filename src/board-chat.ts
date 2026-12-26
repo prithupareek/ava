@@ -3,6 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { cardTitle } from "./board";
 import { ChatRow, FromOwner, chatFile, chatRows, chatSearch, onChat, ownerReacts, ownerSays, ownerTaps } from "./chat";
 import { config, today } from "./config";
 import { kv, setKv } from "./db";
@@ -43,7 +44,7 @@ function shape(r: ChatRow) {
   return {
     id: r.id, mine: r.mine, kind: r.kind, card, b: fromText(said) as Rich[], ...(links.length ? { links, txt: main } : {}), more: fold ? fromText(r.text.slice(fold.offset, fold.offset + fold.length).replace(/^Details\n/, "")) : null,
     btns: r.buttons.map((row) => row.map((x) => ({ t: x.text, d: x.data ?? "", u: x.url ?? "" }))), file: r.file ? { name: r.file.name, secs: r.file.seconds ?? 0, pdf: r.file.mime === "application/pdf" } : null,
-    re: r.replyTo ?? 0, tg: r.tg, on: r.reaction, at: label(r.at), day: today(r.at), rev: r.rev, quiet: r.silent,
+    re: r.replyTo ?? 0, about: r.about ?? null, tg: r.tg, on: r.reaction, at: label(r.at), day: today(r.at), rev: r.rev, quiet: r.silent,
   };
 }
 
@@ -157,7 +158,7 @@ export async function chatUpload(url: URL, bytes: Buffer): Promise<{ id: number 
   const q = (k: string, max = 200) => String(url.searchParams.get(k) ?? "").slice(0, max);
   const kind = q("kind");
   const m: FromOwner | undefined =
-    kind === "photo" ? { kind, bytes, caption: q("caption", 4000) } : kind === "voice" ? { kind, bytes, mime: /^audio\/[\w.+-]+$/.test(q("type")) ? q("type") : "audio/mp4", seconds: Math.max(0, Math.min(3600, Number(q("secs")) || 0)) } : kind === "file" ? { kind, bytes, name: q("name") || "file", mime: q("type") || "application/octet-stream", caption: q("caption", 4000) } : undefined;
+    kind === "photo" ? { kind, bytes, caption: q("caption", 4000) } : kind === "voice" ? { kind, bytes, mime: /^audio\/[\w.+-]+$/.test(q("type")) ? q("type") : "audio/mp4", seconds: Math.max(0, Math.min(3600, Number(q("secs")) || 0)), about: about(q("about", 230)) } : kind === "file" ? { kind, bytes, name: q("name") || "file", mime: q("type") || "application/octet-stream", caption: q("caption", 4000) } : undefined;
   if (!m) throw new ToolError("That can't be sent.");
   return { id: await ownerSays(m) };
 }
@@ -194,11 +195,16 @@ export async function chatShare(bytes: Buffer): Promise<string> {
   return "That is with";
 }
 
+/** The card on the board that something is said about, called what the board calls it. None when it is no longer there. */
+const about = (k: unknown) => ((t) => (t ? { k: String(k), t } : undefined))(typeof k === "string" && k.length <= 230 ? cardTitle(k) : undefined);
+
 /** What the owner did in the chat, by name. Undefined when it is not one of these. */
 export async function chatAction(a: Record<string, unknown>): Promise<Record<string, unknown> | undefined> {
   switch (a.a) {
-    case "chat_say":
-      return { id: await ownerSays({ kind: "text", text: String(a.text ?? ""), ...(Number(a.re) ? { replyTo: Number(a.re) } : {}) }) };
+    case "chat_say": {
+      const card = a.about ? about(a.about) : undefined;
+      return { id: await ownerSays({ kind: "text", text: String(a.text ?? ""), ...(Number(a.re) ? { replyTo: Number(a.re) } : {}), ...(card ? { about: card } : {}) }), ...(a.about && !card ? { gone: true } : {}) };
+    }
     case "chat_tap":
       return { said: await ownerTaps(Number(a.id), String(a.d ?? "")) };
     case "chat_react":

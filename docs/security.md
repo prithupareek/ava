@@ -132,8 +132,13 @@ assumes the model *can* be fooled and limits what a fooled model is able to do:
    HTML; pictures are made again on your Mac as JPEGs, and those a mail would fetch from the
    web, which tell the sender it was opened, are left out.
    Almost everything on it touches only the assistant's own records, by key; an answer you type
-   is handed over as words to read. Two things on it do reach another person, and pressing them
-   is your approval: **Send** on a reply, and **Yes, No or Maybe** to an invitation. For a reply
+   is handed over as words to read. Three things on it do reach another person, and pressing them
+   is your approval: **Send** on a reply, **Send** on a new mail you have written there, and **Yes,
+   No or Maybe** to an invitation. A new mail is yours alone: you type who it goes to, and the
+   assistant can neither start one, address one nor send one. "Enhance with AI" hands your text to
+   a model that has no tools, with the conversation it answers as outside material, and what comes
+   back goes only into the box in front of you. The program refuses it if it holds a link or an
+   address you had not written. For a reply
    the assistant can only put words in the box, and only after you asked for a draft in that
    conversation. Who it goes to is worked out by the program from the conversation itself,
    never by a model, and is shown above the words; others on a mail thread are copied only if
@@ -152,6 +157,10 @@ assumes the model *can* be fooled and limits what a fooled model is able to do:
    any other, with the same rules for what needs your okay. Its sound goes between your device and
    your Mac inside your private network, and is not kept. The page may load one script for it, from
    your Mac, and connect to one address.
+   **"Chat about this"** sends the key of a card along with your message. The card is read by the
+   program when the answer begins, and shown to the assistant apart from your words. If any of it
+   was written by somebody else, that turn counts as having read outside content, with the
+   same limits as after opening the mail itself.
 14. **The chat on the board is the same chat.** What you write, record or press there is handed to
    the code that handles Telegram's messages, in the same shape, so the same rules hold: a photo
    or a file is outside content, a card is answered only by a button that is on it, a command

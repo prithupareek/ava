@@ -1,3 +1,4 @@
+import { aboutCard } from "./about";
 import { begun, ended } from "./inbox";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
@@ -125,6 +126,11 @@ export function sharedLink(link: string): string {
 }
 
 const forwarded = (m: { forward_origin?: unknown }) => Boolean(m.forward_origin);
+/** Said about a card on their board (see ownerSays): the card's key goes in front, and what is on it is put beside the message by code when the turn begins. */
+const withCard = (m: object, said: string) => {
+  const key = (m as { about_card?: string }).about_card;
+  return key ? `${aboutCard(key)}\n${said}` : said;
+};
 /**
  * The words that came with a photo or a file. On something forwarded they were written by
  * whoever sent it first, so they are outside content like the thing itself, and are not kept
@@ -719,7 +725,8 @@ export function buildTelegram(bot: Bot, owner = config.telegramOwnerId) {
     // A reply to one message says which it is to: "yes, that one" means nothing without it.
     const to = ctx.message.reply_to_message;
     const answered = to && "text" in to ? neutralize(String(to.text ?? "")).replace(/\s+/g, " ").trim().slice(0, 240) : "";
-    const typed = answered ? `[In reply to this message in the chat: "${answered}"]\n${ctx.message.text}` : ctx.message.text;
+    const typed_ = answered ? `[In reply to this message in the chat: "${answered}"]\n${ctx.message.text}` : ctx.message.text;
+    const typed = withCard(ctx.message, typed_);
     if (config.messageGapMs <= 0) return handle(ctx, typed);
     void ctx.replyWithChatAction("typing").catch(() => {});
     if (droppable && !held) {
@@ -759,7 +766,7 @@ export function buildTelegram(bot: Bot, owner = config.telegramOwnerId) {
         console.log(`[telegram] voice note, ${seconds} s`);
         // Someone else's voice note, passed on, is outside content like any forwarded message.
         if (ctx.message.forward_origin) return handle(ctx, `The user forwarded you a voice note. This is what it says:\n<forwarded_message>\n${neutralize(said)}\n</forwarded_message>`, true, "[The user forwarded a voice note here. Its words are not kept between turns.]");
-        handle(ctx, `[Sent as a voice note and turned into text by speech recognition, so read through any mishearings.]\n${said}`);
+        handle(ctx, withCard(ctx.message, `[Sent as a voice note and turned into text by speech recognition, so read through any mishearings.]\n${said}`));
       } catch (e) {
         console.error("[telegram] voice note failed:", e);
         showDoing();
