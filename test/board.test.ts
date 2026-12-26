@@ -543,7 +543,7 @@ test("answering from the board: the assistant only writes the draft; what is sen
     });
     act({ a: "reply_draft", k: "email:t1" });
     assert.equal((await row("email:t1"))!.draft!.st, "writing");
-    await later(60);
+    for (let i = 0; i < 500 && (await row("email:t1"))!.draft!.st === "writing"; i++) await later(10);
     assert.match(handed, /Ada Finch: Can you come on Friday\?/);
     assert.deepEqual([(await row("email:t1"))!.draft!.text, (await row("email:t1"))!.draft!.note], ["Friday works.", "Say which train."]);
     assert.throws(() => put("email:t1", "And bring money"), /have not asked/, "not once it is theirs to read");
