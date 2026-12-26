@@ -1,4 +1,5 @@
 import { config, quietNow } from "../config";
+import { canSendVoice, sendVoice } from "../notify";
 import { ToolDef, ToolError, requireString } from "./types";
 
 export interface CallSpec {
@@ -88,6 +89,23 @@ export const callTools: ToolDef[] = [
       }
       await callOwner.dial(requireString(input, "opening"), { retries: Number(input.retries) || 0, everyMin: Number(input.retry_minutes) || 10, why: "they asked to be called" });
       return "Calling them now. Reply with a few words at most (\"Calling you now.\"); the conversation continues on the phone.";
+    },
+  },
+  {
+    name: "leave_voice_note",
+    description:
+      "Leave the user a voice note in the chat: your words said aloud in your voice, with the same words written under it. It goes to them and nobody else. Only when they ask to hear something that way (\"send me that as a voice note\"), never because they sent you one: those are answered in writing. For one at a later time use schedule_task with deliver 'voice'; for the morning plan, set_daily_messages.",
+    risk: "safe",
+    available: (ctx) => canSendVoice() && ctx.agent === "main",
+    input_schema: {
+      type: "object",
+      properties: { words: { type: "string", description: "Everything it says, written the way a person talks: short plain sentences, no headings, lists, links or emoji. Under a minute unless they asked for more: a hundred and fifty words is a minute." } },
+      required: ["words"],
+    },
+    async run(input, ctx) {
+      if (ctx.unattended) throw new ToolError("Nobody has asked for a voice note just now. Write it in your reply.");
+      if (!(await sendVoice(requireString(input, "words"), { silent: quietNow() }))) throw new ToolError("The voice note could not be made. Say it in writing instead.");
+      return ctx.channel === "voice" ? "It is in the chat. Say so in a few words." : 'It is in the chat, with its words under it. Do not repeat any of it. Reply with exactly "Done".';
     },
   },
   {

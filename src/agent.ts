@@ -5,7 +5,7 @@ import { connectorTools, connectorStatus, offerTools } from "./connectors";
 import { conversationSummary, historyTools, indexMessage, loadWindow, rollOver, startFresh } from "./context";
 import { all, get, run } from "./db";
 import { Block, describeError, keepWarm, limitedUntilNow, loop, Msg, overCeiling } from "./llm";
-import { leadCard, markCard, notify } from "./notify";
+import { canSendVoice, leadCard, markCard, notify, notifyVoice } from "./notify";
 import { approvalClosers, approvalPending, approvalWatchers, policySummary, approvalsWaiting } from "./policy";
 import { callOwner, callTools, unaskedRing } from "./tools/calls";
 import { googleEnabled, googleTools } from "./tools/google";
@@ -194,13 +194,16 @@ const VOICE_STYLE = `You are on a live phone call with ${them}. Everything you w
 /** For a message that will be spoken as the opening of a call the assistant places to them. */
 const CALL_OPENING = `What you write now will be spoken aloud as the opening of a phone call you are placing to ${them}, before they have said anything. Write two or three short spoken sentences: say hi, give the headline of what you found or what this is about, and stop. No lists, numbers only where they matter and said the way people say them, no web addresses. They will key in their PIN and then you can go through the details together.`;
 
+/** For a message that is left in the chat as a voice note. */
+const NOTE_STYLE = `What you write now will be spoken aloud, in your voice, as a voice note left in the chat for ${them}, with the same words written under it. Write it the way a person talks in a voice note: start with what matters, short plain sentences, no headings, lists, links or emoji, times and numbers the way people say them. Keep it under a minute: about a hundred and twenty words at the most.`;
+
 /**
  * The part of the instructions that changes as their life does, in two pieces: what is the same
  * for every kind of turn, and then the few lines that depend on the kind of turn (typed, on a
  * call, started by the system). Kept apart so that going from one kind to another leaves the
  * long first piece exactly as it was, and what the model service has kept of it still fits.
  */
-function dynamicSystem(ctx: TurnContext, spoken = false): string[] {
+function dynamicSystem(ctx: TurnContext, spoken: boolean | "note" = false): string[] {
   const parts = [
     `What you know about them (memory ids in brackets):\n${memoryBlock()}`,
     `Their active projects (ids in brackets):\n${projectsBlock()}`,
@@ -222,7 +225,7 @@ function dynamicSystem(ctx: TurnContext, spoken = false): string[] {
     const names = knownNames().slice(0, 80);
     if (names.length) parts.push(`Names in their life, spelled correctly. On a call, a name you do not recognise is most likely one of these heard wrong:\n${names.join(", ")}`);
   }
-  parts.push(ctx.channel === "voice" ? VOICE_STYLE : spoken ? CALL_OPENING : TEXT_STYLE);
+  parts.push(ctx.channel === "voice" ? VOICE_STYLE : spoken === "note" ? NOTE_STYLE : spoken ? CALL_OPENING : TEXT_STYLE);
   return [same, parts.join("\n\n")];
 }
 
@@ -323,8 +326,8 @@ interface TurnOptions {
   looksOnly?: boolean;
   /** When this run ends with nothing to tell the owner ("NOTHING_TO_REPORT"), keep no record of it. */
   quietIfNothing?: boolean;
-  /** The reply will be spoken as the opening of a call placed to the owner. */
-  spoken?: boolean;
+  /** The reply will be spoken: as the opening of a call placed to the owner, or as a voice note. */
+  spoken?: boolean | "note";
   /**
    * Phone calls: asked when the turn is cut short by the caller. Returns what they had
    * already heard of the reply ("" for nothing), or null when what they said is being carried
@@ -486,19 +489,20 @@ async function saidOnItsCard(turn: number, reply: string): Promise<boolean> {
 
 /**
  * Hand the main assistant something that happened in the background, and send the owner its
- * reply: as a text, or by phoning them when they asked for a call.
+ * reply: as a text, as a voice note, or by phoning them when they asked for a call.
  * Resolves to whether the owner was told anything.
  */
-export async function reportToMain(content: string, storeAs: string, tainted = true, deliver: "text" | "call" = "text", onFail?: () => void): Promise<boolean> {
+export async function reportToMain(content: string, storeAs: string, tainted = true, deliver: "text" | "voice" | "call" = "text", onFail?: () => void): Promise<boolean> {
   // A call-back nobody is waiting up for is not worth waking them: in their quiet hours it is a text.
   // If they are on the phone with the assistant already, it is said there and nobody is rung.
   const byCall = deliver === "call" && (callOwner.onTheLine() || (callOwner.available() && !quietNow()));
+  const asNote = deliver === "voice" && canSendVoice();
   let reply: string;
   let turnId = 0;
   let usedTools = false;
   try {
     // A turn that ended with nothing to say gave its number back; whatever it raised is not this turn's.
-    reply = await runTurn({ channel: "system", unattended: true, tainted, content, storeAs, spoken: byCall, quietIfNothing: true, throwOnError: true, onTurn: (n) => void (raisedBy.delete(n), (turnId = n)), onTool: () => void (usedTools = true) });
+    reply = await runTurn({ channel: "system", unattended: true, tainted, content, storeAs, spoken: asNote ? "note" : byCall, quietIfNothing: true, throwOnError: true, onTurn: (n) => void (raisedBy.delete(n), (turnId = n)), onTool: () => void (usedTools = true) });
   } catch (e) {
     // Nobody asked for this turn, so an apology for it would arrive out of nowhere. What it was
     // for is kept, the owner gets one plain line (the ceiling says its own piece, once a day),
@@ -542,7 +546,7 @@ export async function reportToMain(content: string, storeAs: string, tainted = t
   const now = Date.now();
   const soonAfter = now - lastUnasked < FOLLOW_UP_QUIET_MS;
   lastUnasked = now;
-  await notify(reply, soonAfter ? { quiet: true } : {});
+  await (asNote ? notifyVoice : notify)(reply, soonAfter ? { quiet: true } : {});
   return true;
 }
 /** How long after one unasked message the next arrives silently. Urgent ones always sound. */

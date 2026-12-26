@@ -23,8 +23,9 @@ import { spentThisMonth } from "./tools/browser";
 import { Answer, answerApproval, approvalClosers, approvalWatchers, loadPolicy, policySummary, setAlwaysAllow, setApprover, setUndoer } from "./policy";
 import { subscriptionStatus, usageBreakdown, usageToday } from "./llm";
 import { plainText } from "./text";
-import { ReminderNotice, setCardLeader } from "./notify";
+import { ReminderNotice, VoiceNoteOptions, setCardLeader } from "./notify";
 import { answerReminder } from "./scheduler";
+import { voiceNote } from "./voicenote";
 import { keepPdf } from "./tools/pdf";
 import { saveLocation } from "./tools/reach";
 import { firstLine, neutralize } from "./tools/types";
@@ -186,13 +187,28 @@ export function buildTelegram(bot: Bot, owner = config.telegramOwnerId) {
     await bot.api.sendMessage(owner, parts.at(-1)!, { disable_notification: true, reply_markup: keyboard });
   };
 
+  const reminderButtons = (taskId: number) => new InlineKeyboard().text("Done", `rm:${taskId}:done`).text("In an hour", `rm:${taskId}:hour`).text("Tomorrow", `rm:${taskId}:tomorrow`);
   /** A reminder, with buttons to say it is done or to be reminded again later. */
   const sendReminder = async (text: string, taskId: number) => {
     if (!owner) return console.log(`[telegram] no TELEGRAM_OWNER_ID set; would have sent:\n${text}`);
     const parts = chunk(plainText(text));
     for (const part of parts.slice(0, -1)) await bot.api.sendMessage(owner, part);
-    const keyboard = new InlineKeyboard().text("Done", `rm:${taskId}:done`).text("In an hour", `rm:${taskId}:hour`).text("Tomorrow", `rm:${taskId}:tomorrow`);
-    await bot.api.sendMessage(owner, parts.at(-1)!, { reply_markup: keyboard });
+    await bot.api.sendMessage(owner, parts.at(-1)!, { reply_markup: reminderButtons(taskId) });
+  };
+
+  /** Something said rather than written, with its words under it. More words than fit there follow as a message of their own, without a sound. */
+  const sendVoiceNote = async (text: string, o: VoiceNoteOptions = {}) => {
+    if (!owner) throw new Error("no TELEGRAM_OWNER_ID set");
+    const words = plainText(o.caption ?? text);
+    const fits = words.length <= 1000;
+    const note = await voiceNote(text);
+    const markup = o.taskId === undefined ? {} : { reply_markup: reminderButtons(o.taskId) };
+    const sent = await bot.api.sendVoice(owner, new InputFile(note.bytes, "voice.ogg"), { duration: note.seconds, disable_notification: Boolean(o.silent), ...(fits ? { caption: words, ...markup } : {}) });
+    remember(sent, words);
+    if (fits) return;
+    // The note has arrived: words that cannot follow it must not send it all a second time.
+    const parts = chunk(words);
+    for (const [i, part] of parts.entries()) await bot.api.sendMessage(owner, part, { disable_notification: true, ...(i === parts.length - 1 ? markup : {}) }).catch((e) => console.error("[telegram] could not send the words of a voice note:", (e as Error).message));
   };
 
   /** Whether reminders set by another clock are moved to this one (see zone.ts). */
@@ -860,7 +876,7 @@ export function buildTelegram(bot: Bot, owner = config.telegramOwnerId) {
     if (state !== "running") progressMessages.delete(taskId);
   };
 
-  return { send, askZone, sendReminder, announceReminder, sendPhoto, sendFile, showProgress, markCard, stop: () => bot.stop() };
+  return { send, askZone, sendReminder, sendVoiceNote, announceReminder, sendPhoto, sendFile, showProgress, markCard, stop: () => bot.stop() };
 }
 
 export function startTelegram() {

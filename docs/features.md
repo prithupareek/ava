@@ -71,6 +71,10 @@ Everything here works by text in Telegram and, unless it says otherwise, on a ph
   your calendar in one go and tells you what needs you.
 - Send a voice note in Telegram and it is answered like a typed message. The words are
   recognised on your Mac (needs `ffmpeg`, which `brew install ffmpeg` provides).
+- It can leave you a voice note, in the voice it has on calls, with the words written under it:
+  when you ask for one ("send me that as a voice note"), for a reminder or a morning plan you want
+  spoken, and when it calls and you do not pick up. Everything else stays in writing, and it sends
+  voice notes to nobody but you. Needs the speech models (`npm run voice-setup`) and `ffmpeg`.
 - Reminders arrive with buttons: Done, In an hour, Tomorrow. Say "keep reminding me until I do
   it" and it comes back every so often until you press Done.
 - After it sends something for you that asks a question, it quietly waits. If the answer comes
@@ -359,6 +363,7 @@ with "import this".
 - "Wake me at 8 and keep calling every ten minutes until I answer."
 - "Send me my packing list as a page."
 - "Keep me posted on cycling news, weekly."
+- "Send me the morning plan as a voice note from now on."
 - "Move my morning plan to 9." / "Stop the evening wrap."
 - "Log a bug: you asked me twice for the same approval."
 - Send a voice note, a photo, a PDF form to fill in, or your location.

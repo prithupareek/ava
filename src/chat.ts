@@ -212,12 +212,12 @@ export function keepChat(b: Bot, owner: number) {
     if (method === "answerCallbackQuery" && String(p.callback_query_id).startsWith(WEB)) return presses.set(String(p.callback_query_id), String(p.text ?? "")), { ok: true, result: true } as any;
     // When their own app rings, Telegram can be told not to: the message still arrives there. How loud it was meant to be is kept.
     const loud = !p.disable_notification;
-    if (loud && /^send(?:Message|Photo|Document)$/.test(method) && Number(p.chat_id) === owner && kv("telegram_quiet") === "yes" && get("SELECT 1 FROM push_devices LIMIT 1")) payload = { ...p, disable_notification: true } as typeof payload;
+    if (loud && /^send(?:Message|Photo|Document|Voice)$/.test(method) && Number(p.chat_id) === owner && kv("telegram_quiet") === "yes" && get("SELECT 1 FROM push_devices LIMIT 1")) payload = { ...p, disable_notification: true } as typeof payload;
     const out = await prev(method, payload, signal);
     if (!out.ok || Number(p.chat_id) !== owner || repeating.getStore()) return out;
     safely(method, () => {
       const m = out.result as any;
-      if (method === "sendMessage" || method === "sendPhoto" || method === "sendDocument") keep({ tg: Number(m.message_id), mine: false, ...holds({ text: p.text, caption: p.caption, photo: m.photo, document: m.document }), marks: p.entities, buttons: buttonsOf(p.reply_markup), card: cardOn(p.reply_markup), replyTo: p.reply_parameters?.message_id, silent: !loud });
+      if (method === "sendMessage" || method === "sendPhoto" || method === "sendDocument" || method === "sendVoice") keep({ tg: Number(m.message_id), mine: false, ...holds({ text: p.text, caption: p.caption, photo: m.photo, document: m.document, voice: m.voice }), marks: p.entities, buttons: buttonsOf(p.reply_markup), card: cardOn(p.reply_markup), replyTo: p.reply_parameters?.message_id, silent: !loud });
       else if (method === "editMessageText") change(Number(p.message_id), { text: String(p.text), marks: p.entities ? JSON.stringify(p.entities) : null, buttons: buttonsOf(p.reply_markup) ? JSON.stringify(buttonsOf(p.reply_markup)) : null, edited: 1 });
       else if (method === "editMessageReplyMarkup") change(Number(p.message_id), { buttons: buttonsOf(p.reply_markup) ? JSON.stringify(buttonsOf(p.reply_markup)) : null });
       else if (method === "setMessageReaction") change(Number(p.message_id), { reaction: String(p.reaction?.[0]?.emoji ?? "") });

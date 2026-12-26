@@ -142,7 +142,7 @@ Taking turns on a call:
 
 Call-backs: if what you ask on a call will take a while, the assistant says it will call you
 back, hangs up, and phones you when it has the answer. If you do not pick up and give your
-PIN, what it was going to say is sent to you as a text instead.
+PIN, what it was going to say is left in the chat as a voice note, with its words under it.
 
 Approving on a call: once you have given your PIN, an action that needs approval is read out
 on the call as well as sent to the chat as a card. Say "approve" or "decline", or press 1 or

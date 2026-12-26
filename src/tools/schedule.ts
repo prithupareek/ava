@@ -3,7 +3,7 @@ import { Cron } from "croner";
 import { config, formatTime, today, voiceEnabled, NAGS_PER_DAY } from "../config";
 import { all, get, run } from "../db";
 import { refreshPage } from "../documents";
-import { announceReminder, notify, setUnannounced } from "../notify";
+import { announceReminder, canSendVoice, notify, setUnannounced } from "../notify";
 import { incident } from "../feedback";
 import { DUE_SOURCE, REMINDER_DAY, adoptReminder, changeTodo, daysTo, timeOf } from "../todo";
 import { relatedOpen, sameOpen } from "./open";
@@ -118,8 +118,8 @@ export const scheduleTools: ToolDef[] = [
         },
         deliver: {
           type: "string",
-          enum: ["telegram", "call"],
-          description: "How to deliver the result. 'call' phones the user and speaks it; use only when they ask for a call. Default telegram.",
+          enum: ["telegram", "voice", "call"],
+          description: "How to deliver the result. 'voice' leaves it in the chat as a voice note, in your voice, with the words under it; 'call' phones the user and speaks it. Use either only when they ask for it. Default telegram.",
         },
         nag_minutes: { type: "integer", description: "For a one-off reminder they must not miss (\"keep reminding me until I do it\"): send it again every this many minutes until they press Done. It comes back up to six times in a day; if they still have not pressed Done it starts again the next morning, for up to three days." },
         call_retries: { type: "integer", description: "With deliver 'call': how many more times to ring if they do not pick up (0 to 6). Use for wake-up calls and anything they said to keep calling about. A call counts as answered once they key in their PIN." },
@@ -131,7 +131,8 @@ export const scheduleTools: ToolDef[] = [
     run(input, ctx) {
       const name = requireString(input, "name");
       const prompt = requireString(input, "prompt");
-      const deliver = input.deliver === "call" ? "call" : "telegram";
+      const deliver = input.deliver === "call" ? "call" : input.deliver === "voice" ? "voice" : "telegram";
+      if (deliver === "voice" && !canSendVoice()) throw new ToolError("Voice notes are not set up on this Mac (npm run voice-setup), so deliver must be 'telegram'.");
       if (deliver === "call" && !voiceEnabled()) throw new ToolError("Phone calls are not set up, so deliver must be 'telegram'.");
       const hasRunAt = typeof input.run_at === "string" && input.run_at.trim();
       const hasCron = typeof input.cron === "string" && input.cron.trim();

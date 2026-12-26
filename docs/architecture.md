@@ -79,6 +79,7 @@ the summary or in search either; the assistant's own replies about them are.
 | `src/voice.ts` | Twilio webhook, your line, the local line for `npm run talk`, calls to other people |
 | `src/speech.ts`, `src/localrelay.ts`, `src/names.ts` | Hearing and speaking on this computer; whose turn it is to talk; putting misheard names right |
 | `src/speech-worker.ts`, `src/mel.ts` | On a thread of its own: judging by the sound whether someone has finished talking |
+| `src/voicenote.ts` | A voice note from the assistant: its words, spoken on this computer |
 | `src/talk.ts` | Microphone and speakers in place of a phone (`npm run talk`) |
 | `src/telegram.ts` | Chat, approval cards, buttons, commands, voice notes, files |
 | `src/scheduler.ts`, `src/tools/schedule.ts` | Reminders and recurring tasks |
@@ -168,7 +169,7 @@ Adopted from it:
 | Audit log of tool calls, approvals and rule changes | `audit` table, `/log`; standing-permission changes are recorded |
 | Files in chat | PDFs and text files in, treated as outside content; PDF forms filled in and returned |
 | Spending limit | `SPEND_LIMIT_EACH` and `SPEND_LIMIT_MONTH`, read from the checkout page; every purchase still asks |
-| Voice notes | Telegram voice notes, recognised on this computer |
+| Voice notes | Yours, recognised on this computer; its own, spoken on this computer |
 
 Stricter here than there:
 

@@ -142,7 +142,8 @@ export function loadSpeech(): Promise<Engines> {
 
 // ---- the thread that speaks and judges turns ------------------------------------------------
 
-const VOICE_RATE = 24000;
+/** The rate the voice is made at. */
+export const SPEECH_RATE = 24000;
 type Answer = { id?: number; ready?: boolean; piece?: Float32Array; end?: boolean; finished?: number; error?: string };
 interface Helper {
   /** Ask for something; `on` gets every answer to it, and an error if the thread ends first. Returns its number. */
@@ -194,7 +195,7 @@ function helper(): Promise<Helper> {
 
 /**
  * Text to audio, handed over piece by piece as it is made (the first within a few hundredths of
- * a second), at `VOICE_RATE`. Resolves when all of it has been handed over, or once `cancelled`
+ * a second), at `SPEECH_RATE`. Resolves when all of it has been handed over, or once `cancelled`
  * says it is no longer wanted.
  */
 export async function speakInPieces(text: string, onPiece: (samples: Float32Array) => void, o: { voice?: string; cancelled?: () => boolean } = {}): Promise<void> {
@@ -225,12 +226,12 @@ export async function speak(text: string, o: { voice?: string } = {}): Promise<{
     samples.set(p, at);
     at += p.length;
   }
-  return { samples, rate: VOICE_RATE };
+  return { samples, rate: SPEECH_RATE };
 }
 
 /** The same, piece by piece as phone audio, with the silence the model opens on left out. */
 export async function speakToPhone(text: string, onPiece: (bytes: Buffer) => void, o: { voice?: string; cancelled?: () => boolean } = {}): Promise<void> {
-  const down = await resampler(VOICE_RATE, PHONE_RATE);
+  const down = await resampler(SPEECH_RATE, PHONE_RATE);
   let started = false;
   await speakInPieces(
     text,
@@ -239,7 +240,7 @@ export async function speakToPhone(text: string, onPiece: (bytes: Buffer) => voi
         const first = piece.findIndex((v) => Math.abs(v) > 0.01);
         if (first < 0) return;
         started = true;
-        piece = piece.subarray(Math.max(0, first - VOICE_RATE * 0.02));
+        piece = piece.subarray(Math.max(0, first - SPEECH_RATE * 0.02));
       }
       const bytes = toPhone(down(piece));
       if (bytes.length) onPiece(bytes);

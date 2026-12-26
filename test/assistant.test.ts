@@ -8815,6 +8815,77 @@ test("calls: a line that cuts off at ten minutes says so a minute before, a call
   await idle();
 });
 
+test("voice notes: a call nobody picks up, a reminder and a morning plan set to be spoken, and one they ask for; in writing when one cannot be made", async () => {
+  const notes = await import("../src/notify");
+  const { callTools } = await import("../src/tools/calls");
+  const { scheduleTools } = await import("../src/tools/schedule");
+  const { proactiveTools } = await import("../src/proactive");
+  const { reportToMain } = await import("../src/agent");
+  const { tick } = await import("../src/scheduler");
+  const main = mkctx({ agent: "main", unattended: false, channel: "telegram" });
+  const inWords = { name: "Ferns", prompt: "Remind them to water the ferns", run_at: new Date(Date.now() + 3600_000).toISOString(), deliver: "voice" };
+  // Without a chat to leave one in there is no tool for it, and nothing can be set to come as one.
+  assert.equal(callTools.find((t) => t.name === "leave_voice_note")!.available!(main), false);
+  assert.match(String((await runTool(scheduleTools, "schedule_task", inWords, main)).content), /not set up/);
+  assert.match(String((await runTool(proactiveTools, "set_daily_messages", { morning_as: "voice" }, main)).content), /not set up/);
+
+  const left: Array<[string, any]> = [];
+  let broken = false;
+  notes.setVoiceNotifier(async (text, o) => {
+    if (broken) throw new Error("no sound was made");
+    left.push([text, o]);
+  });
+  const deliver = { text: async (m: string) => void notified.push(m), reminder: async (m: string) => void notified.push(m), voice: notes.sendVoice };
+  try {
+    // A missed call says what it was for, as it would have on the line.
+    const texts = notified.length;
+    await post(`/twilio/status?g=${registerOwnerCall("The dentist can do Friday at nine.")}`, { CallStatus: "no-answer" });
+    assert.deepEqual([left.at(-1)![0], left.at(-1)![1].caption], ["I tried calling but couldn't reach you. The dentist can do Friday at nine.", "I tried calling but couldn't reach you. The dentist can do Friday at nine."]);
+    // What was written to them as the call was placed is not written a second time.
+    await post(`/twilio/status?g=${registerOwnerCall("The dentist can do Friday at nine.", undefined, { texted: true })}`, { CallStatus: "no-answer" });
+    assert.match(left.at(-1)![0], /Friday at nine/);
+    assert.match(left.at(-1)![1].caption, /in my last message/);
+    assert.equal(notified.length, texts);
+
+    // One they ask for. Never one nobody asked for.
+    assert.match(String((await runTool(callTools, "leave_voice_note", { words: "Two meetings today." }, main)).content), /exactly "Done"/);
+    assert.equal(left.at(-1)![0], "Two meetings today.");
+    assert.ok((await runTool(callTools, "leave_voice_note", { words: "Hello." }, mkctx({ agent: "main" }))).is_error);
+
+    // A reminder set to be spoken is written to be heard, and keeps its buttons.
+    assert.match(String((await runTool(scheduleTools, "schedule_task", inWords, main)).content), /Scheduled task/);
+    const task = get("SELECT * FROM tasks WHERE name = 'Ferns' ORDER BY id DESC LIMIT 1")!;
+    scripts.main = [text("Time to water the ferns.")];
+    await tick(deliver, Number(task.next_run) + 1);
+    assert.deepEqual(left.at(-1), ["Time to water the ferns.", { taskId: Number(task.id) }]);
+    assert.match(lastRequest("main").system.map((p: any) => p.text).join("\n"), /as a voice note left in the chat/);
+    assert.equal(notified.length, texts);
+
+    // The morning plan, once they have asked for it that way.
+    assert.match(String((await runTool(proactiveTools, "set_daily_messages", { morning_as: "voice" }, main)).content), /comes as a voice note/);
+    scripts.main = [text("Morning. Two things today.")];
+    await reportToMain("Write the plan.", "[You sent them their morning plan.]", true, "voice");
+    assert.equal(left.at(-1)![0], "Morning. Two things today.");
+    assert.equal(notified.length, texts);
+
+    // It cannot be made: the words arrive in writing.
+    broken = true;
+    const n = left.length;
+    await post(`/twilio/status?g=${registerOwnerCall("Your table is booked.")}`, { CallStatus: "no-answer" });
+    assert.equal(notified.at(-1), "I tried calling but couldn't reach you. Your table is booked.");
+    run("UPDATE tasks SET enabled = 1, next_run = 1 WHERE id = ?", task.id);
+    scripts.main = [text("Water the ferns.")];
+    await tick(deliver);
+    assert.equal(notified.at(-1), "Water the ferns.");
+    assert.ok((await runTool(callTools, "leave_voice_note", { words: "Hello." }, main)).is_error);
+    assert.equal(left.length, n);
+  } finally {
+    notes.setVoiceNotifier(undefined);
+    run("DELETE FROM kv WHERE key = 'plan_morning_voice'");
+    run("UPDATE tasks SET enabled = 0 WHERE name = 'Ferns'");
+  }
+});
+
 test("the chat in a second place: what passes through the bot is kept as it passes, and what the owner does elsewhere runs the same code", async () => {
   const { Bot } = await import("grammy");
   const tg = await import("../src/telegram");

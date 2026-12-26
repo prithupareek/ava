@@ -10,7 +10,8 @@ import path from "node:path";
 import { config, voiceEnabled } from "./config";
 import { connectorReport } from "./connectors";
 import { closeMcp } from "./connectors/mcp";
-import { setCardMarker, setFileNotifier, setReminderAnnouncer, setNotifier, setPhotoNotifier, setProgressSink } from "./notify";
+import { sendVoice, setCardMarker, setFileNotifier, setReminderAnnouncer, setNotifier, setPhotoNotifier, setProgressSink, setVoiceNotifier } from "./notify";
+import { canLeaveNotes } from "./voicenote";
 import { Delivery, recoverLostRuns, startScheduler } from "./scheduler";
 import { recoverEvents } from "./inbox";
 import { startTelegram } from "./telegram";
@@ -64,6 +65,7 @@ const telegram = config.telegramToken ? startTelegram() : undefined;
 if (telegram) {
   setNotifier(telegram.send);
   setPhotoNotifier(telegram.sendPhoto);
+  if (canLeaveNotes()) setVoiceNotifier(telegram.sendVoiceNote);
   setFileNotifier(telegram.sendFile);
   setProgressSink(telegram.showProgress);
   setCardMarker(telegram.markCard);
@@ -91,6 +93,7 @@ const deliver: Delivery = {
   text: async (m, o) => (telegram ? telegram.send(m, o) : console.log(`[scheduled message]\n${m}`)),
   reminder: telegram ? telegram.sendReminder : undefined,
   call: voice?.call,
+  voice: sendVoice,
 };
 // Before anything new is started: what was begun before a crash and never finished is picked up again (see inbox.ts).
 recoverLostRuns();

@@ -132,6 +132,32 @@ export const remindersAnnounced = async () => {
   await announcing;
 };
 
+/**
+ * Something said to the owner as a voice note, with its words under it. When one cannot be made
+ * or sent, or there is no chat to put it in, the words go as an ordinary message instead.
+ */
+let speaker: ((text: string, o?: VoiceNoteOptions) => Promise<void>) | undefined;
+export interface VoiceNoteOptions {
+  silent?: boolean;
+  /** A reminder, which has its buttons under it. */
+  taskId?: number;
+  /** What is written under it, when that is not simply what it says. */
+  caption?: string;
+}
+export const setVoiceNotifier = (fn: typeof speaker) => void (speaker = fn);
+export const canSendVoice = () => Boolean(speaker);
+/** Resolves to whether it went as a voice note. */
+export const sendVoice = (text: string, o?: VoiceNoteOptions): Promise<boolean> =>
+  speaker
+    ? speaker(text, o).then(
+        () => true,
+        (e) => (console.error("[notify] could not leave a voice note, so it is sent in writing:", (e as Error)?.message ?? String(e)), false),
+      )
+    : Promise.resolve(false);
+export async function notifyVoice(text: string, o: { loud?: boolean; quiet?: boolean; caption?: string } = {}): Promise<boolean> {
+  return (await sendVoice(text, { silent: Boolean(o.quiet) || (!o.loud && quietNow()), caption: o.caption })) || notify(o.caption ?? text, { loud: o.loud, quiet: o.quiet });
+}
+
 /** A picture for the owner (a confirmation page, say). Falls back to saying there was one. */
 let photographer: ((jpeg: Buffer, caption: string) => Promise<void>) | undefined;
 export const setPhotoNotifier = (fn: typeof photographer) => void (photographer = fn);

@@ -12,6 +12,13 @@ still ahead.
 
 ## [Unreleased]
 
+### Added
+
+- **It can leave you a voice note**, in the voice it has on calls, with the words written under it.
+  Ask for one ("send me that as a voice note"), or have a reminder or the morning plan come as one.
+  A call you do not pick up now leaves one, where it used to become a text. It is spoken on this
+  computer and goes to you alone. If one cannot be made, the words arrive in writing.
+
 ### Changed
 
 - **Calls have a new voice, which starts speaking almost at once.** Kokoro is replaced by

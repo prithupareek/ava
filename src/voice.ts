@@ -10,7 +10,7 @@ import { incident } from "./feedback";
 import { Msg, complete, loop } from "./llm";
 import { FILLER, LocalRelay } from "./localrelay";
 import { trace } from "./log";
-import { notify } from "./notify";
+import { notify, notifyVoice } from "./notify";
 import { Ask, answerApproval, approvalClosers, approvalPending, approvalWatchers, audit } from "./policy";
 import { judgesTurns, loadSpeech, seemsFinished, sentences, speakable, speechInstalled, voiceNamed } from "./speech";
 import { saysItAll } from "./text";
@@ -144,7 +144,7 @@ async function onStatusWebhook(req: http.IncomingMessage, res: http.ServerRespon
   res.end();
   const query = new URL(req.url!, "http://x").searchParams;
   // A call placed to the owner has ended. If they never picked up and gave their PIN, what the
-  // call was going to tell them goes to them as a text, so nothing is lost.
+  // call was going to tell them is left as a voice note with its words under it, so nothing is lost.
   const g = query.get("g");
   const placed = g ? ownerCalls.get(g) : undefined;
   if (g && placed) {
@@ -160,8 +160,9 @@ async function onStatusWebhook(req: http.IncomingMessage, res: http.ServerRespon
       setTimeout(() => void again(placed.message, { retries: placed.retries - 1, everyMin: placed.everyMin, why: placed.why, texted: placed.texted }).catch((e) => (console.error("[voice] could not call again:", e.message), notify(unreached))), placed.everyMin * 60_000);
       return;
     }
-    console.log(`[voice] the call to the owner was not picked up (${params.CallStatus ?? "unknown"}); sending it as a text`);
-    await notify(unreached);
+    console.log(`[voice] the call to the owner was not picked up (${params.CallStatus ?? "unknown"}); leaving it as a voice note`);
+    // Said as it would have been on the call. Under it, the words; or, when they were sent as the call was placed, where they are.
+    await notifyVoice(`I tried calling but couldn't reach you. ${placed.message}`, { caption: unreached });
     return;
   }
   // The owner's leg of a hand-over has ended. If they never picked up, the person who was

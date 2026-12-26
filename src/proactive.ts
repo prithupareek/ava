@@ -1,4 +1,4 @@
-import { notify } from "./notify";
+import { canSendVoice, notify } from "./notify";
 import { waitLine, waitsNow } from "./waiting-on";
 import { modelWorkedSince } from "./health";
 import { plainWords } from "./tools/schedule";
@@ -334,7 +334,7 @@ async function dayPlan(now: number) {
         `It is the time they chose for their morning plan (${formatTime(now)}). Look at today's calendar (agenda), then write them one message for the start of the day: what is on today in a line, the two or three things that most deserve their attention, and who is waiting on them. Their list is below, built by code just now, in its parts (Today with what is late, who is waiting for a reply, This week, Soon, Low / FYI): use it as it is, and do not call open_items, needs_reply or catch_up again. Anything late or due today gets a line, by name; from This week the first one or two; Soon and Low / FYI are left out. Open a conversation only when you need to see whether it really needs an answer. Leave out what is listed as waiting on others, your own jobs or closed, and anyone they said not to nudge. A due date is a deadline; a reminder only the moment they are told, and it arrives by itself. A date marked as a guess is not theirs yet: do not press them on it. A card still waiting for their okay gets a line. Five short lines at the most, no headings. If there is truly nothing on and nothing waiting, say so in one line. ${URGENCY}${remindedToday(now)}\n\n${lists}`,
         "[You sent them their morning plan.]",
         true,
-        "text",
+        kv("plan_morning_voice") === "yes" ? "voice" : "text",
         failed("plan_morning_done"),
       );
     }
@@ -553,7 +553,7 @@ export function routinesBlock(): string {
   const onOff = (on: unknown, text: string, what: string) => (on ? `- ${text}` : `- ${what}: switched off.`);
   return [
     onOff(config.inboxWatchMinutes, `Their mail, texts and WhatsApp are read as they come in and as they send them: every ${config.inboxWatchMinutes} minutes, and sooner when a text conversation goes quiet. You are woken only when something there may call for action, and then you close what is plainly done (close_as_done), put calendar changes and new reminders up for their approval, and write to them only when you add something they would not see by reading it themselves (a clash, a changed plan, a deadline today, money or safety, mail from a person that could get lost). They read their own texts; you do not retell them. Most rounds are silent. In their quiet hours only what cannot wait until morning is looked at; the rest is read when the quiet hours end.`, "Reading mail and messages as they arrive"),
-    onOff(morning, `A morning plan is sent at ${morning}.`, "The morning plan"),
+    onOff(morning, `A morning plan is sent at ${morning}${kv("plan_morning_voice") === "yes" ? ", as a voice note" : ""}.`, "The morning plan"),
     onOff(evening, `An evening wrap is sent at ${evening}.`, "The evening wrap"),
     onOff(config.meetingPrepMinutes, `A short brief is sent about ${config.meetingPrepMinutes} minutes before a meeting.`, "The meeting brief"),
     "- Your memory is tidied by itself about once a week: notes that overlap are joined, nothing is dropped unless another note already says it, and they are told in one quiet line. Never tidy memory yourself in the middle of other work. undo_memory_tidy puts the last tidy-up back.",
@@ -661,13 +661,14 @@ export const proactiveTools: ToolDef[] = [
   },
   {
     name: "set_daily_messages",
-    description: "Set or stop the two messages you send on your own each day: the morning plan (calendar, priorities, who is waiting on them) and the evening wrap (what is still open). Use when they ask to change the time of either, or to stop or start one.",
+    description: "Set or stop the two messages you send on your own each day: the morning plan (calendar, priorities, who is waiting on them) and the evening wrap (what is still open). Use when they ask to change the time of either, to stop or start one, or to hear the morning plan as a voice note.",
     risk: "safe",
-    describe: (i) => `Daily messages: ${[i.morning && `morning plan ${i.morning}`, i.evening && `evening wrap ${i.evening}`].filter(Boolean).join(", ")}`,
+    describe: (i) => `Daily messages: ${[i.morning && `morning plan ${i.morning}`, typeof i.morning_as === "string" && `morning plan ${i.morning_as === "voice" ? "as a voice note" : "in writing"}`, i.evening && `evening wrap ${i.evening}`].filter(Boolean).join(", ")}`,
     input_schema: {
       type: "object",
       properties: {
         morning: { type: "string", description: 'Time for the morning plan as HH:MM in 24-hour time, or "off".' },
+        morning_as: { type: "string", enum: ["voice", "text"], description: "Whether the morning plan comes as a voice note, in your voice with its words under it, or in writing. Only when they ask for one." },
         evening: { type: "string", description: 'Time for the evening wrap as HH:MM in 24-hour time, or "off".' },
       },
     },
@@ -679,6 +680,11 @@ export const proactiveTools: ToolDef[] = [
         if (v !== "off" && !TIME.test(v)) throw new ToolError(`${key} must be a time like 08:30, or "off".`);
         setKv(`plan_${key}`, v === "off" ? "" : v.padStart(5, "0"));
         done.push(v === "off" ? `the ${label} is off` : `the ${label} is at ${v.padStart(5, "0")}`);
+      }
+      if (input.morning_as === "voice" || input.morning_as === "text") {
+        if (input.morning_as === "voice" && !canSendVoice()) throw new ToolError("Voice notes are not set up on this Mac: `npm run voice-setup` sets them up.");
+        setKv("plan_morning_voice", input.morning_as === "voice" ? "yes" : "");
+        done.push(input.morning_as === "voice" ? "the morning plan comes as a voice note" : "the morning plan comes in writing");
       }
       if (!done.length) throw new ToolError("Give a time for morning, evening, or both.");
       return `Set: ${done.join("; ")}.`;

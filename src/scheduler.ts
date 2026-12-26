@@ -13,6 +13,8 @@ export interface Delivery {
   reminder?: (message: string, taskId: number) => Promise<void>;
   /** Phone the owner and speak the message. Undefined when voice is not configured. */
   call?: (message: string, o?: { retries?: number; everyMin?: number }) => Promise<void>;
+  /** Leave it as a voice note, with a reminder's buttons when it is one. Resolves to whether it went; when not, it is sent in writing. */
+  voice?: (message: string, o?: { taskId?: number }) => Promise<boolean>;
 }
 
 const TICK_MS = 20_000;
@@ -137,7 +139,7 @@ export async function tick(deliver: Delivery, now = Date.now()): Promise<void> {
         let reply = await runTurn({
           channel: "scheduler",
           unattended: true,
-          spoken: task.deliver === "call" && Boolean(deliver.call),
+          spoken: task.deliver === "voice" && deliver.voice ? "note" : task.deliver === "call" && Boolean(deliver.call),
           quietIfNothing: true,
           throwOnError: true,
           // A task worded in a run that had read outside content is not the owner's own words: it
@@ -168,7 +170,8 @@ export async function tick(deliver: Delivery, now = Date.now()): Promise<void> {
             });
           }
           // A one-off is a reminder: it comes with Done / later buttons.
-          if (!task.cron && deliver.reminder) await deliver.reminder(reply, task.id);
+          if (task.deliver === "voice" && (await deliver.voice?.(reply, task.cron ? {} : { taskId: task.id }))) console.log(`[scheduler] task ${task.id} was left as a voice note`);
+          else if (!task.cron && deliver.reminder) await deliver.reminder(reply, task.id);
           else await deliver.text(reply);
         } catch (e) {
           console.error(`[scheduler] could not deliver task ${task.id}:`, e);

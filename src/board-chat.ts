@@ -69,7 +69,7 @@ export function startRinging() {
     unread += loud.length;
     for (const r of loud.slice(-3)) {
       const asks = r.buttons.flat().some((b) => /^ap:/.test(b.data ?? ""));
-      const text = (r.text || (r.kind === "photo" ? "Sent a picture" : r.file ? `Sent ${r.file.name}` : "")).replace(/\s+/g, " ");
+      const text = (`${r.kind === "voice" ? "Voice note: " : ""}${r.text}` || (r.kind === "photo" ? "Sent a picture" : r.file ? `Sent ${r.file.name}` : "")).replace(/\s+/g, " ");
       void push({ title: asks ? `${config.assistantName} needs your okay` : config.assistantName, body: text, tag: `chat-${r.id}`, count: unread });
     }
   });

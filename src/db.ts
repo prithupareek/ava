@@ -46,7 +46,7 @@ db.exec(`
     prompt TEXT NOT NULL,
     cron TEXT,               -- recurring tasks; NULL for one-off
     next_run INTEGER,        -- epoch ms
-    deliver TEXT NOT NULL DEFAULT 'telegram',  -- 'telegram' | 'call'
+    deliver TEXT NOT NULL DEFAULT 'telegram',  -- 'telegram' | 'voice' | 'call'
     enabled INTEGER NOT NULL DEFAULT 1,
     last_run INTEGER,
     created_at INTEGER NOT NULL

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -259,6 +260,33 @@ test("local speech: a call is locked by the PIN, hears the caller, answers aloud
     assert.match(await third.hear(), i < 2 ? /try again/i : /goodbye/i);
   }
   await until(() => third.closed(), "the call to be hung up");
+});
+
+const ffmpeg = !spawnSync("ffmpeg", ["-version"]).error;
+test("a voice note says its words, and arrives in the chat with them under it", { skip: !(installed && ffmpeg) && "speech models or ffmpeg not installed", timeout: 120_000 }, async () => {
+  const { Bot } = await import("grammy");
+  const { keepChat, chatRows } = await import("../src/chat");
+  const { buildTelegram, heard } = await import("../src/telegram");
+  const sent: Array<{ method: string; payload: any }> = [];
+  let n = 0;
+  const bot = new Bot("1:test", { botInfo: { id: 1, is_bot: true, first_name: "Ava", username: "a_bot" } as any });
+  bot.api.config.use((async (_p: unknown, method: string, payload: any) => (sent.push({ method, payload }), { ok: true, result: { message_id: ++n, date: 0, chat: { id: 7, type: "private" }, ...(method === "sendVoice" ? { voice: { file_id: "v1", duration: payload.duration, mime_type: "audio/ogg" } } : {}) } })) as any);
+  keepChat(bot, 7);
+  const front = buildTelegram(bot, 7);
+  await front.sendVoiceNote("The dentist can see you on Friday.\nIt's at 240 Maple Street, and the cleaning is $85.", { taskId: 5 });
+  const [{ method, payload }] = sent;
+  assert.equal(method, "sendVoice");
+  const bytes = Buffer.from(await (payload.voice as any).toRaw());
+  assert.equal(bytes.subarray(0, 4).toString(), "OggS");
+  assert.match(await heard(bytes), /dentist can see you on Friday.*240 Maple Street.*85/i);
+  assert.ok(payload.duration >= 4 && payload.duration <= 12, `${payload.duration} seconds`);
+  const row = chatRows().at(-1)!;
+  assert.deepEqual([row.kind, row.mine, /^The dentist can see you/.test(row.text), row.file!.seconds, row.buttons.flat().length], ["voice", false, true, payload.duration, 3]);
+  // More words than fit under it follow in writing, without a sound, and carry the buttons.
+  sent.length = 0;
+  await front.sendVoiceNote("Done.", { taskId: 6, caption: "All of it. ".repeat(120) });
+  assert.deepEqual(sent.map((s) => [s.method, Boolean(s.payload.reply_markup), Boolean(s.payload.disable_notification)]), [["sendVoice", false, false], ["sendMessage", true, true]]);
+  await assert.rejects(front.sendVoiceNote("word ".repeat(900)), /too long/);
 });
 
 test("turn-taking: the sound decides, and the handler gets a head start", { timeout: 60_000 }, async () => {
