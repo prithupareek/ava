@@ -1,98 +1,99 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { kv } from "./db";
+import { MailAccount, MailMessage, MailQuery, plainAddress } from "./mailbox";
 import { on, openReadOnly } from "./tools/mac";
-import { MailAccount, boxOf, decodeWords, indexFile, mailAccounts, mailRoot } from "./tools/mail";
+import { boxOf, decodeWords, indexFile, mailAccounts, mailRoot } from "./tools/mail";
 import { ToolError } from "./tools/types";
 
 /**
- * Mail from every account signed in on this Mac, as conversations. The Mail app keeps them all
- * in one index, so an account the owner adds in the Mac's own settings is followed from then on
- * with nothing to set up here. One that the connected mail service already reads (the same
- * address) is left to it, so nothing is seen twice.
+ * Mail from the accounts signed in on this Mac. The Mail app keeps them all in one index, so an
+ * account the owner adds in the Mac's own settings is read from then on with nothing to set up
+ * here. This file only knows how that index and its files are laid out: what comes out is the
+ * same as from any other account (mailbox.ts), and which mail matters is not decided here.
  */
 
-/** The accounts followed through the Mail app: all of them but the one the connected service is signed in to. */
-export function followedAccounts(): MailAccount[] {
-  if (!on("mail")) return [];
-  const connected = (kv("connected_mail") ?? "").toLowerCase();
-  return mailAccounts().filter((a) => !connected || a.address.toLowerCase() !== connected);
-}
-
-export interface MacThread {
-  account: MailAccount;
-  conversation: number;
-  /** Its newest message that is not the owner's, and how many came since they last wrote. */
-  id: number;
-  at: number;
-  from: string;
-  subject: string;
-  preview: string;
-  count: number;
-  /** Whether the owner has written in it before. */
-  wroteIn: boolean;
-}
-
-const hasLabels = (db: ReturnType<typeof openReadOnly>) => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'labels'").get());
 const one = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim();
-const subjectOf = (r: any) => one(`${one(r.prefix)} ${one(r.subject)}`) || "(no subject)";
-/** Every conversation in these accounts, its messages newest first, each marked with whether it is the owner's. `pick` is given them while the index is open. */
-function threadsIn<T>(days: number, now: number, accounts: MailAccount[], pick: (list: any[], account: MailAccount, db: ReturnType<typeof openReadOnly>) => T | undefined): T[] {
-  if (!accounts.length) return [];
+/** Letters without their case or accents, so "Renee" finds "Ren\u00e9e" as it does in any mail service. */
+const fold = (v: unknown) => String(v ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+const like = (v: string) => `%${fold(v).replace(/[%_\\]/g, "\\$&")}%`;
+
+/** Mail in these accounts that fits, newest first. */
+export async function macMessages(q: MailQuery, accounts: MailAccount[]): Promise<MailMessage[]> {
   const db = openReadOnly(indexFile());
+  const out: MailMessage[] = [];
+  const numbers = new Map<string, number>();
   try {
-    // A Google account keeps everything in one mailbox and says what is in the inbox with a label.
-    const labelled = hasLabels(db) ? "OR m.ROWID IN (SELECT l.message_id FROM labels l JOIN mailboxes lb ON lb.ROWID = l.mailbox_id WHERE lb.url LIKE '%/INBOX')" : "";
+    db.function("fold", { deterministic: true }, fold);
+    const has = (table: string) => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table));
+    const columns = new Set((db.prepare("PRAGMA table_info(messages)").all() as any[]).map((c) => String(c.name)));
+    // A Google account keeps everything in one mailbox, and says with a label what is in the inbox and what was sent.
+    const box = (name: string) => `(mb.url LIKE '%/${name}'${has("labels") ? ` OR m.ROWID IN (SELECT l.message_id FROM labels l JOIN mailboxes lb ON lb.ROWID = l.mailbox_id WHERE lb.url LIKE '%/${name}')` : ""})`;
+    const own = accounts.map((a) => a.address.toLowerCase()).filter(Boolean);
+    const mine = `(${box("Sent%")}${own.length ? ` OR lower(a.address) IN (${own.map((a) => `'${a.replace(/'/g, "''")}'`).join(", ")})` : ""})`;
+    const sentTo = (test: string) => (has("recipients") ? `EXISTS (SELECT 1 FROM recipients r JOIN addresses ra ON ra.ROWID = r.address WHERE r.message = m.ROWID AND ${test})` : "0");
+    const where = ["m.deleted = 0", `(${accounts.map(() => "mb.url LIKE ?").join(" OR ")})`];
+    const params: Array<string | number> = accounts.map((a) => `%://${a.id}/%`);
+    const and = (sql: string, ...values: Array<string | number>) => (where.push(sql), params.push(...values));
+    for (const not of ["Drafts", "Junk", "Spam", "Outbox", "SendLater", ...(q.box === "anywhere" ? [] : ["Trash", "Deleted"])]) where.push(`mb.url NOT LIKE '%/${not}%'`);
+    if (q.box === "inbox") where.push(box("INBOX"));
+    if (q.box === "sent") where.push(mine);
+    if (q.box === "received") where.push(`NOT ${mine}`);
+    if (q.since) and("m.date_received >= ?", Math.floor(q.since / 1000));
+    if (q.unread) where.push("m.read = 0");
+    const everything = "fold(COALESCE(s.subject, '') || ' ' || COALESCE(a.address, '') || ' ' || COALESCE(a.comment, '') || ' ' || COALESCE(su.summary, ''))";
+    const person = "fold(COALESCE(comment, '') || ' ' || COALESCE(address, ''))";
+    for (const w of (q.words ?? "").split(/\s+/).filter(Boolean).slice(0, 8)) and(`(${everything} LIKE ? ESCAPE '\\' OR ${sentTo(`${person.replace(/comment|address/g, "ra.$&")} LIKE ? ESCAPE '\\'`)})`, like(w), ...(has("recipients") ? [like(w)] : []));
+    for (const w of (q.who ?? "").split(/\s+/).filter(Boolean).slice(0, 6)) and(`${person.replace(/comment|address/g, "a.$&")} LIKE ? ESCAPE '\\'`, like(w));
+    if (q.from) {
+      const each = q.from.filter((f) => f.trim());
+      and(each.length ? `(${each.map((f) => (plainAddress(f) ? "lower(a.address) = ?" : `${person.replace(/comment|address/g, "a.$&")} LIKE ? ESCAPE '\\'`)).join(" OR ")})` : "0", ...each.map((f) => (plainAddress(f) ? f.toLowerCase() : like(f))));
+    }
+    if (q.to) and(sentTo(`${person.replace(/comment|address/g, "ra.$&")} LIKE ? ESCAPE '\\'`), ...(has("recipients") ? [like(q.to)] : []));
+    // The index says of some mail that it came from a list. The rest is told by the message itself, below.
+    if (q.people && columns.has("list_id_hash")) where.push(`(m.list_id_hash IS NULL OR m.list_id_hash = 0 OR ${mine})`);
     const rows = db
       .prepare(
-        `SELECT m.ROWID AS id, m.conversation_id AS conversation, m.date_received AS at, m.subject_prefix AS prefix, s.subject AS subject, a.address AS address, a.comment AS name, su.summary AS summary, mb.url AS url,
-                (mb.url LIKE '%/INBOX' ${labelled}) AS inbox
+        `SELECT m.ROWID AS id, ${columns.has("conversation_id") ? "m.conversation_id" : "0"} AS conversation, m.date_received AS at, m.read AS read, m.subject_prefix AS prefix, s.subject AS subject, a.address AS address, a.comment AS name, su.summary AS summary, mb.url AS url, ${mine} AS mine
          FROM messages m LEFT JOIN addresses a ON a.ROWID = m.sender LEFT JOIN subjects s ON s.ROWID = m.subject LEFT JOIN summaries su ON su.ROWID = m.summary JOIN mailboxes mb ON mb.ROWID = m.mailbox
-         WHERE m.deleted = 0 AND m.date_received >= ? AND mb.url NOT LIKE '%Drafts%' AND mb.url NOT LIKE '%Trash%' AND mb.url NOT LIKE '%Junk%' AND mb.url NOT LIKE '%Spam%' AND mb.url NOT LIKE '%Deleted%'
-         ORDER BY m.date_received DESC LIMIT 6000`,
+         WHERE ${where.join(" AND ")} ORDER BY m.date_received DESC LIMIT ?`,
       )
-      .all(Math.floor((now - days * 24 * 3600_000) / 1000)) as any[];
-    const own = new Set(accounts.map((a) => a.address.toLowerCase()).filter(Boolean));
-    const threads = new Map<string, any[]>();
+      .all(...params, q.limit * 3) as any[];
+    const people = has("recipients") ? db.prepare("SELECT a.address AS address, a.comment AS name FROM recipients r JOIN addresses a ON a.ROWID = r.address WHERE r.message = ? ORDER BY r.type, r.position LIMIT 60") : undefined;
+    const written = (name: unknown, address: unknown) => [one(name), one(address) && `<${one(address)}>`].filter(Boolean).join(" ");
+    // The same message is often in several of an account's mailboxes.
+    const seen = new Set<string>();
     for (const r of rows) {
-      const account = boxOf(r.url).account;
-      if (!accounts.some((a) => a.id === account)) continue;
-      const key = Number(r.conversation) ? `${account}|${r.conversation}` : `${account}|m${r.id}`;
-      threads.set(key, [...(threads.get(key) ?? []), { ...r, account, mine: own.has(String(r.address ?? "").toLowerCase()) || /\/[^/]*Sent[^/]*$/i.test(String(r.url)) }]);
+      const account = accounts.find((a) => a.id === boxOf(r.url).account);
+      const same = `${account?.id}|${r.at}|${r.subject}|${r.address}`;
+      if (!account || seen.has(same)) continue;
+      seen.add(same);
+      const id = `mac-${r.id}`;
+      numbers.set(id, Number(r.id));
+      out.push({
+        id, thread: Number(r.conversation) ? `mac-c${r.conversation}-${account.id.slice(0, 8)}` : `mac-m${r.id}`, account, at: Number(r.at) * 1000,
+        from: written(r.name, r.address) || "unknown", to: ((people?.all(Number(r.id)) ?? []) as any[]).filter((p) => p.address).map((p) => written(p.name, p.address)),
+        subject: one(`${one(r.prefix)} ${one(r.subject)}`) || "(no subject)", preview: one(r.summary).slice(0, 240), text: String(r.summary ?? ""), unread: !Number(r.read), mine: Boolean(r.mine),
+      });
     }
-    return [...threads.values()].flatMap((list) => pick(list, accounts.find((a) => a.id === list[0].account)!, db) ?? []);
+  } finally {
+    db.close();
+  }
+  const many = q.people ? await sentToMany(out.filter((m) => !m.mine).map((m) => numbers.get(m.id)!)) : undefined;
+  return out.filter((m) => m.mine || !many?.has(numbers.get(m.id)!)).slice(0, q.limit);
+}
+
+/** The key of the conversation a message is in, by its number. */
+export function macThreadOf(id: number): string | undefined {
+  if (!on("mail")) return undefined;
+  const db = openReadOnly(indexFile());
+  try {
+    const r = db.prepare("SELECT m.conversation_id AS c, mb.url AS url FROM messages m JOIN mailboxes mb ON mb.ROWID = m.mailbox WHERE m.ROWID = ?").get(id) as any;
+    return r && (Number(r.c) ? `mac-c${r.c}-${boxOf(r.url).account.slice(0, 8)}` : `mac-m${id}`);
   } finally {
     db.close();
   }
 }
-
-/** Conversations in an inbox where the last word is not the owner's. */
-export const macWaiting = (days: number, now = Date.now(), accounts = followedAccounts()): MacThread[] =>
-  threadsIn(days, now, accounts, (list, account) => {
-    if (list[0].mine) return undefined;
-    const since = list.findIndex((r) => r.mine);
-    const theirs = (since < 0 ? list : list.slice(0, since)).filter((r) => r.inbox);
-    const r = theirs[0];
-    return r && { account: account, conversation: Number(r.conversation), id: Number(r.id), at: Number(r.at) * 1000, from: [one(r.name), one(r.address) && `<${one(r.address)}>`].filter(Boolean).join(" ") || "unknown", subject: subjectOf(r), preview: one(r.summary).slice(0, 600), count: theirs.length, wroteIn: since >= 0 };
-  });
-
-/** Conversations where the owner had the last word, and who that went to. */
-export const macUnreplied = (days: number, now = Date.now(), accounts = followedAccounts()): Array<{ account: MailAccount; conversation: number; id: number; at: number; to: string[]; subject: string; preview: string }> =>
-  threadsIn(days, now, accounts, (list, account, db) => {
-    const r = list[0];
-    if (!r.mine) return undefined;
-    const own = new Set(accounts.map((a) => a.address.toLowerCase()));
-    let to: string[] = [];
-    try {
-      to = (db.prepare("SELECT a.address AS address, a.comment AS name FROM recipients r JOIN addresses a ON a.ROWID = r.address WHERE r.message = ? ORDER BY r.type, r.position").all(BigInt(r.id)) as any[]).filter((p) => p.address && !own.has(String(p.address).toLowerCase())).map((p) => [one(p.name), `<${one(p.address)}>`].filter(Boolean).join(" "));
-    } catch {
-      // An index that does not say who a mail went to: the other side of the conversation is who wrote in it.
-    }
-    const other = list.find((x) => !x.mine);
-    if (!to.length && other) to = [[one(other.name), `<${one(other.address)}>`].filter(Boolean).join(" ")];
-    return to.length ? { account, conversation: Number(r.conversation), id: Number(r.id), at: Number(r.at) * 1000, to, subject: subjectOf(r), preview: one(r.summary).slice(0, 500) } : undefined;
-  });
 
 /** What a conversation's key on the list stands for now: its account, and the newest message in it that is not the owner's. */
 export function macConversation(key: string): { account: MailAccount; id: number } {
@@ -212,13 +213,18 @@ export async function macThreadJson(account: MailAccount, id: number): Promise<s
   return JSON.stringify({ messages });
 }
 
+/** What each message said of itself: that does not change, so it is read once. */
+const toMany = new Map<number, boolean>();
 /** Of these messages, the ones sent to many at once: a newsletter, a list, a machine. Told from what the message says of itself. */
 export async function sentToMany(ids: number[]): Promise<Set<number>> {
-  const many = new Set<number>();
-  for (const [id, file] of await filesOf(ids.slice(0, 80))) {
-    const raw = messageIn(file);
-    const head = raw.slice(0, Math.max(0, raw.search(/\r?\n\r?\n/)));
-    if (/^(?:list-unsubscribe|list-id|precedence:\s*(?:bulk|list|junk)|auto-submitted:\s*auto|x-auto-response-suppress|feedback-id)\b/im.test(head)) many.add(id);
+  const fresh = ids.filter((id) => !toMany.has(id));
+  if (toMany.size > 20_000) toMany.clear();
+  for (let i = 0; i < fresh.length; i += 100) {
+    for (const [id, file] of await filesOf(fresh.slice(i, i + 100))) {
+      const raw = messageIn(file);
+      const head = raw.slice(0, Math.max(0, raw.search(/\r?\n\r?\n/)));
+      toMany.set(id, /^(?:list-unsubscribe|list-id|precedence:\s*(?:bulk|list|junk)|auto-submitted:\s*auto|x-auto-response-suppress|feedback-id)\b/im.test(head));
+    }
   }
-  return many;
+  return new Set(ids.filter((id) => toMany.get(id)));
 }

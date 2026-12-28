@@ -8,11 +8,10 @@ import { all, get, run } from "./db";
 import { incident } from "./feedback";
 import { audit } from "./policy";
 import { runTool, setAfterSend } from "./tools";
-import { mailQueryInput, mailTool, whatsappReader } from "./tools/brief";
-import { googleTools } from "./tools/google";
-import { followedAccounts } from "./mac-mail";
+import { macNumber, mailLine, plainAddress, readMail } from "./mailbox";
+import { macThreadOf } from "./mac-mail";
 import { newTextsFrom, on } from "./tools/mac";
-import { renderMail, searchMail } from "./tools/mail";
+import { remembered } from "./tools/mail";
 import { answeredIn } from "./tools/open";
 import { ToolDef, ToolError, neutralize, parseUntil, requireString, systemCtx } from "./tools/types";
 import { notify } from "./notify";
@@ -40,28 +39,14 @@ async function look(w: { where: Where; who: string; address: string | null; sinc
     const rows = newTextsFrom(w.address || w.who, w.since);
     return rows.map((t) => `${formatTime(t.at)} | ${t.who}: ${maskCodes(t.text.slice(0, 1500))}`).join("\n");
   }
-  const tools = [...googleTools, ...(await connectorTools())];
   if (w.where === "email") {
-    // Everyone the message went to counts: a reply from the person copied in is an answer too.
+    // Everyone the message went to counts (a reply from the person copied in is an answer too), and an answer can come to any of their accounts.
     const from = (w.address ?? "").split(",").map((a) => a.trim()).filter(Boolean);
-    const query = `from:(${from.length > 1 ? from.filter(plainAddress).join(" OR ") : mailFrom(w.address, w.who)}) after:${Math.floor(w.since / 1000)}`;
-    // Every other account signed in on this Mac is looked in as well: an answer can come to any of them.
-    if (on("mail")) {
-      const accounts = followedAccounts().map((a) => a.id);
-      const names = from.length ? from : [w.who];
-      const rows = names.flatMap((n) => searchMail({ from: n, sinceMs: w.since, inboxOnly: true, limit: 5, accounts }));
-      if (rows.length) return maskCodes(renderMail(rows)).slice(0, 6000);
-    }
-    const tool = mailTool(tools);
-    if (!tool && on("mail")) return "";
-    if (!tool) throw new ToolError("no email connection to look in");
-    const r = await runTool([tool], tool.name, mailQueryInput(tool, query, 5), ctx());
-    if (r.is_error) throw new Error(String(r.content).slice(0, 200));
-    const text = String(r.content);
-    // A service answers with a list; an empty one means nothing has arrived.
-    const count = text.match(/"messages"\s*:\s*\[\s*\]/) ? 0 : (text.match(/"messageId"|"subject"|^\[?\w{10,}\]? /gm) ?? []).length;
-    if (!count || /no (?:messages|emails|results)|nothing found/i.test(text.slice(0, 300))) return "";
-    return text.slice(0, 6000);
+    const r = await readMail({ box: "received", from: from.length > 1 ? from.filter(plainAddress) : [w.address || w.who], since: w.since, limit: 5 }, "watch");
+    if (r.messages.length) return maskCodes(r.messages.map((m) => mailLine(m, { chars: 1500 })).join("\n")).slice(0, 6000);
+    if (!r.there.length) throw new ToolError("no email connection to look in");
+    if (r.missed.length) throw new Error(`${r.missed[0].name}: ${r.missed[0].why}`);
+    return "";
   }
   // WhatsApp is read from the assistant's own index, where a person is one conversation whichever id a reply arrives under.
   if (!whatsappOn()) throw new ToolError("WhatsApp is not connected");
@@ -70,14 +55,6 @@ async function look(w: { where: Where; who: string; address: string | null; sinc
   const got = waRepliesSince(waAddress(chat), w.since);
   return got?.lines.length ? `${got.who}\n${got.lines.join("\n")}`.slice(0, 6000) : "";
 }
-
-/**
- * Who to search mail from. What goes into the search is one plain address, or the name in
- * quotes with anything that could end the quotes or the brackets taken out: a watch can never
- * be worded so that it matches mail from anyone else.
- */
-export const plainAddress = (a: string) => /^[^\s@()<>"',;:\\[\]{}]+@[^\s@()<>"',;:\\[\]{}]+\.[a-z]{2,}$/i.test(a);
-export const mailFrom = (address: string | null, who: string) => (address && plainAddress(address) ? address : `"${(address || who).replace(/[^\p{L}\p{N} .'@_+-]/gu, " ").replace(/\s+/g, " ").trim()}"`);
 
 let looker = look;
 /** Tests stand in for the places that are looked in. */
@@ -195,7 +172,10 @@ export function sentTo(tool: string, input: unknown): void {
     const jid = [i.recipient, i.chat_jid, i.jid].find((v) => typeof v === "string" && /@/.test(v));
     // A WhatsApp conversation is keyed on the list by the person behind the address, not by the address a send names.
     const chat = jid && /whatsapp/i.test(tool) ? waChatFor(String(jid).trim())?.key : undefined;
-    const keys = [thread && /gmail|e?mail/i.test(tool) ? `email:${String(thread).trim()}` : "", jid && /whatsapp/i.test(tool) ? `whatsapp:${String(jid).trim()}` : "", chat ? `whatsapp:${chat}` : ""].filter(Boolean);
+    // Through the assistant's own mail tools a reply names the message it answers: its conversation is what is on the list.
+    const mac = tool === "mail_send" ? macNumber(i.reply_to_id) : undefined;
+    const answers = tool === "mail_send" && i.reply_to_id ? (mac !== undefined ? macThreadOf(mac) : remembered(String(i.reply_to_id))?.thread) : undefined;
+    const keys = [answers ? `email:${answers}` : "", thread && /gmail|e?mail/i.test(tool) ? `email:${String(thread).trim()}` : "", jid && /whatsapp/i.test(tool) ? `whatsapp:${String(jid).trim()}` : "", chat ? `whatsapp:${chat}` : ""].filter(Boolean);
     const closed = keys.length ? answeredIn(keys) : [];
     if (closed.length) void notify(`Closed on your list, since your reply went out: ${closed.join("; ")}.\nIf that's wrong, tell me and I'll put it back.`, { quiet: true }).catch(() => {});
   } catch (e) {

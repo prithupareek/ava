@@ -705,7 +705,7 @@ test("writing it themselves: a reply or a new mail goes out as they wrote it, to
     await over();
     assert.deepEqual(sends[1], { recipient_email: "sam@example.org", extra_recipients: ["bo@example.org"], cc: ["cy@example.org"], subject: "The ladder Bcc: x@evil.example", body: "Can I have it back?", is_html: false });
     assert.equal((await mails()).length, 0);
-    assert.equal(all("SELECT 1 FROM audit WHERE tool = 'GMAIL_SEND_EMAIL' AND outcome = 'approved on the board and ran'").length, 1);
+    assert.equal(all("SELECT 1 FROM audit WHERE tool = 'mail_send' AND outcome = 'approved on the board and ran'").length, 1);
     // Thrown away, and had back.
     act({ a: "mail_keep", ...mail });
     r = act({ a: "mail_drop", id: mail.id });
@@ -882,6 +882,8 @@ test("mail from every account on the Mac: found by itself, left to the connected
   const { setKv, run, kv } = await import("../src/db");
   const mac = await import("../src/tools/mac");
   const m = await import("../src/mac-mail");
+  const { accounts: every, macAccounts } = await import("../src/mailbox");
+  const { forgetMail, lastWords } = await import("../src/conversations");
   const accounts = await import("../src/accounts");
   const { conversationOf } = await import("../src/replies");
   const { words } = await import("../src/rich");
@@ -925,18 +927,23 @@ test("mail from every account on the Mac: found by itself, left to the connected
   setNotifier(async (t) => void told.push(t));
   try {
     // Both accounts, though nobody listed them; the Google one's inbox by its label, and what is only filed there is not in the inbox.
-    assert.deepEqual(m.macWaiting(14, now).map((x) => [x.account.name, x.id, x.wroteIn]), [["Cloud", 13, true], ["Cloud", 21, false], ["Work", 31, false]]);
+    const inbox = async () => (await m.macMessages({ box: "inbox", limit: 50 }, macAccounts())).map((x) => [x.account.name, x.id]);
+    assert.deepEqual(await inbox(), [["Cloud", "mac-13"], ["Cloud", "mac-21"], ["Work", "mac-31"], ["Cloud", "mac-11"]]);
+    // Who is waiting: the newest since they last wrote, and not the shop's advertising.
+    assert.deepEqual((await lastWords(14, now)).rows.map((x) => [x.key, x.who, x.known, x.count, x.mine]), [["email:mac-c900-AAAA1111", "Ada Finch", true, 1, false], ["email:mac-c902-BBBB2222", "Bo", false, 1, false]]);
+    forgetMail();
     assert.deepEqual([...(await m.sentToMany([13, 21, 31]))], [21]);
     // The connected service reads the work account itself: it is left to it.
     setKv("connected_mail", "sam@work.example");
-    assert.deepEqual([...new Set(m.macWaiting(14, now).map((x) => x.account.name))], ["Cloud"]);
+    assert.deepEqual([...new Set((await inbox()).map((x) => x[0]))], ["Cloud"]);
+    assert.deepEqual(every().map((a) => [a.id, a.name, a.via]), [["connected", "Work", "connected"], ["AAAA1111-0", "Cloud", "mail-app"]]);
 
     // The whole conversation, with its formatting; the answer goes from the account it came to, to who wrote, and copies nobody unless told to.
     const c = await conversationOf(waiting({ key: "email:mac-c900-AAAA1111", where: "email", who: "Ada Finch" }));
     assert.deepEqual(c.messages.map((x) => [x.mine, words(x.rich!)]), [[false, "Would you like some?"], [true, "Yes please"], [false, "Caf\u00e9 on Friday?"]]);
     assert.deepEqual([c.to, c.others, c.messages[2].files], ["Ada Finch, ada@orchard.example", ["cy@orchard.example"], ["map.pdf"]]);
     assert.equal(c.tool.name, "mail_send");
-    assert.deepEqual(c.input("Lovely", false), { reply_to_id: 13, to: "ada@orchard.example", body: "Lovely" });
+    assert.deepEqual(c.input("Lovely", false), { reply_to_id: "mac-13", to: "ada@orchard.example", body: "Lovely" });
     await assert.rejects(conversationOf(waiting({ key: "email:mac-c900-BBBB2222", where: "email" })), /no longer in the Mail app/);
 
     // Closed for a while: said, by account, with since when. Never opened unless they asked for that.
@@ -946,7 +953,7 @@ test("mail from every account on the Mac: found by itself, left to the connected
     assert.equal(opened.length, 0);
     assert.deepEqual((await accounts.mailStopped())!.names, ["Cloud"]);
     const seen = await accounts.accountsSeen();
-    assert.deepEqual(seen.filter((a) => /mail/.test(a.detail)).map((a) => [a.name, a.ok]), [["Cloud, sam@cloud.example", false], ["Work, sam@work.example", true]]);
+    assert.deepEqual(seen.filter((a) => /mail/.test(a.detail)).map((a) => [a.name, a.ok]), [["Work, sam@work.example", true], ["Cloud, sam@cloud.example", false]]);
     await accounts.keepMailOpen(true);
     assert.equal(opened.length, 1);
     assert.equal(await accounts.mailStopped(), undefined);
@@ -1336,4 +1343,139 @@ test("the phone opens its own copy of the page: with the Mac out of reach, a new
   assert.equal(store.size, 0);
   assert.equal(await open("/"), "Not allowed.");
   assert.equal(store.size, 0);
+});
+
+test("one kind of account: the same mail, in an account read directly and in one from the Mail app, is treated the same everywhere", { skip: process.platform !== "darwin" }, async () => {
+  await empty();
+  const { DatabaseSync } = await import("node:sqlite");
+  const { config } = await import("../src/config");
+  const { setKv, run, get } = await import("../src/db");
+  const mac = await import("../src/tools/mac");
+  const box = await import("../src/mailbox");
+  const mail = await import("../src/tools/mail");
+  const { setConnectorTools } = await import("../src/connectors");
+  const { forgetMail, lastWords } = await import("../src/conversations");
+  const { maskCodes } = await import("../src/mask");
+  const { sentTo } = await import("../src/watch");
+  const { createTodo } = await import("../src/todo");
+  const home = fs.mkdtempSync(path.join(dir, "onemail-"));
+  const saved = { ...mac.macPaths };
+  const apps = config.macApps;
+  Object.assign(mac.macPaths, { mail: path.join(home, "Mail"), accounts: path.join(home, "Accounts.sqlite") });
+  (config as any).macApps = ["mail"];
+  const root = path.join(home, "Mail", "V10");
+  fs.mkdirSync(path.join(root, "MailData"), { recursive: true });
+  const now = Date.now();
+  // The same five mails in each account: from a person who writes from hello@ their own name, a machine, a shop's list, one they answered, and the answer.
+  const people = [["Renée Marsh", "hello@reneemarsh.example"], ["Parcel Service", "no-reply@parcel.example"], ["The Shop", "hello@shop.example"], ["Bo", "bo@club.example"]];
+  const subjects = ["Meet my friend Cy", "Your parcel", "Sale", "Ladder"];
+  const hours = [2, 3, 4, 30];
+  const index = new DatabaseSync(path.join(root, "MailData", "Envelope Index"));
+  index.exec(`
+    CREATE TABLE messages (ROWID INTEGER PRIMARY KEY, conversation_id INTEGER, sender INTEGER, subject_prefix TEXT, subject INTEGER, summary INTEGER, date_received INTEGER, mailbox INTEGER, read INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0, list_id_hash INTEGER);
+    CREATE TABLE addresses (ROWID INTEGER PRIMARY KEY, address TEXT, comment TEXT); CREATE TABLE subjects (ROWID INTEGER PRIMARY KEY, subject TEXT); CREATE TABLE summaries (ROWID INTEGER PRIMARY KEY, summary TEXT);
+    CREATE TABLE recipients (message INTEGER, address INTEGER, type INTEGER, position INTEGER); CREATE TABLE mailboxes (ROWID INTEGER PRIMARY KEY, url TEXT);
+    INSERT INTO mailboxes VALUES (1, 'imap://AAAA1111-0/INBOX'), (2, 'imap://AAAA1111-0/Sent%20Messages'), (3, 'imap://BBBB2222-0/INBOX');
+    INSERT INTO addresses VALUES (9, 'sam@cloud.example', 'Sam');`);
+  people.forEach(([name, address], i) => {
+    index.prepare("INSERT INTO addresses VALUES (?, ?, ?)").run(i + 1, address, name);
+    index.prepare("INSERT INTO subjects VALUES (?, ?)").run(i + 1, subjects[i]);
+    index.prepare("INSERT INTO messages VALUES (?, ?, ?, NULL, ?, NULL, ?, 1, 0, 0, ?)").run(1201 + i, 900 + i, i + 1, i + 1, Math.floor((now - hours[i] * 3600_000) / 1000), i === 2 ? 77 : null);
+  });
+  index.prepare("INSERT INTO messages VALUES (1210, 903, 9, 'Re:', 4, NULL, ?, 2, 1, 0, NULL)").run(Math.floor((now - 3600_000) / 1000));
+  index.exec("INSERT INTO recipients VALUES (1210, 4, 0, 0)");
+  index.close();
+  const signedIn = new DatabaseSync(mac.macPaths.accounts);
+  signedIn.exec(`CREATE TABLE ZACCOUNT (Z_PK INTEGER PRIMARY KEY, ZPARENTACCOUNT INTEGER, ZACCOUNTDESCRIPTION VARCHAR, ZUSERNAME VARCHAR, ZIDENTIFIER VARCHAR);
+    INSERT INTO ZACCOUNT VALUES (1, NULL, 'Cloud', 'sam@cloud.example', 'AAAA1111-0'), (2, NULL, 'Direct', 'sam@direct.example', 'BBBB2222-0');`);
+  signedIn.close();
+  const theirs = people.map(([name, address], i) => ({ messageId: `aa0000000000000${i}`, threadId: `bb0000000000000${i}`, sender: `${name} <${address}>`, to: "sam@direct.example", subject: subjects[i], messageText: subjects[i], messageTimestamp: new Date(now - hours[i] * 3600_000).toISOString(), labelIds: ["INBOX", "UNREAD"] }));
+  const own = { messageId: "aa00000000000009", threadId: "bb00000000000003", sender: "Sam <sam@direct.example>", to: "Bo <bo@club.example>", subject: "Re: Ladder", messageText: "Re: Ladder", messageTimestamp: new Date(now - 3600_000).toISOString(), labelIds: ["SENT"] };
+  const sends: any[] = [];
+  let down = false;
+  const tool = (name: string, risk: "read" | "write" | "redline", run: (i: any) => string) => ({ name, risk, description: name, input_schema: { type: "object" as const, properties: {} }, service: "gmail", run });
+  setConnectorTools([
+    // The service leaves its own advertising out when it is asked to, as the real one does.
+    tool("GMAIL_FETCH_EMAILS", "read", (i) => {
+      if (down) throw new Error("the service is down");
+      const q = String(i.query);
+      if (q.includes("in:sent")) return JSON.stringify({ messages: [own] });
+      const all = theirs.filter((_, n) => !(q.includes("-category:promotions") && n === 2));
+      const from = [...q.matchAll(/[\w.]+@[\w.]+/g)].map((m) => m[0]);
+      return JSON.stringify({ messages: q.startsWith("from:") ? all.filter((m) => from.some((f) => m.sender.includes(f))) : all });
+    }),
+    tool("GMAIL_SEND_EMAIL", "redline", (i) => (sends.push(["GMAIL_SEND_EMAIL", i]), "ok")),
+    tool("GMAIL_REPLY_TO_THREAD", "redline", (i) => (sends.push(["GMAIL_REPLY_TO_THREAD", i]), "ok")),
+    tool("GMAIL_CREATE_EMAIL_DRAFT", "write", (i) => (sends.push(["GMAIL_CREATE_EMAIL_DRAFT", i]), "ok")),
+  ]);
+  mail.setMailRunner(async (args) => (sends.push(["Mail", args.slice(args.indexOf("--") + 1)]), "sent\tsam@cloud.example"));
+  const use = (name: string) => mail.mailTools.find((t) => t.name === name)!;
+  const ctx = {} as any;
+  try {
+    setKv("connected_mail", "sam@direct.example");
+    // Who is waiting: the person who writes from hello@, in both accounts and in nothing else than which account it is alike; the machine, the shop and the one already answered in neither.
+    forgetMail();
+    const rows = (await lastWords(14, now)).rows;
+    const shape = (own: (key: string) => boolean) => rows.filter((r) => own(r.key)).map((r) => [r.who, r.mine, r.known, r.count, r.preview]);
+    const isMac = (k: string) => k.startsWith("email:mac-");
+    assert.deepEqual(shape(isMac).map((r) => r.slice(0, 4)), [["Renée Marsh", false, false, 1], ["Bo", true, true, 1]]);
+    assert.deepEqual(shape((k) => !isMac(k)).map((r) => r.slice(0, 4)), shape(isMac).map((r) => r.slice(0, 4)));
+
+    // One search looks in both, without regard to accents, and each line says which account; or in one, when that is asked.
+    const found = String(await use("mail_search").run({ from: "renee marsh" }, ctx));
+    assert.match(found, /\| Cloud \| unread \| Renée Marsh <hello@reneemarsh\.example>: Meet my friend Cy \[mac-1201\]/);
+    assert.match(found, /\| Direct \| unread \| Renée Marsh <hello@reneemarsh\.example>: Meet my friend Cy \[aa00000000000000\]/);
+    assert.doesNotMatch(String(await use("mail_search").run({ account: "cloud" }, ctx)), /Direct/);
+    assert.match(String(await use("mail_search").run({ box: "sent", to: "Bo", account: "Cloud" }, ctx)), /\| Cloud \| to Bo: Re: Ladder \[mac-1210\]$/);
+    assert.equal(await use("mail_accounts").run({}, ctx), "Direct | sam@direct.example\nCloud | sam@cloud.example");
+    await assert.rejects(async () => use("mail_search").run({ account: "Nowhere" }, ctx), /No email account is called "Nowhere"/);
+    // The id on a line is not taken for a sign-in code, and a code on it is still hidden.
+    const line = box.mailLine({ ...(await box.readMail({ limit: 20, account: "AAAA1111-0" }, "test")).messages[0], subject: "Your verification code is 482913" });
+    assert.match(maskCodes(line), /\[mac-1\d{3}\]/);
+    assert.doesNotMatch(maskCodes(line), /482913/);
+
+    assert.equal(box.addressOf('"boss@work.example" <thief@evil.example>'), "thief@evil.example");
+
+    // Writing: the same fields whichever account, each going out its own way, and the card says which.
+    const card = String(use("mail_send").describe!({ body: "Gladly.", reply_to_id: "aa00000000000000" }));
+    assert.equal(card, "Send an email\nIn reply to: Meet my friend Cy, from Renée Marsh <hello@reneemarsh.example>\nFrom: the Direct account (signed in as sam@direct.example)\nTo: hello@reneemarsh.example\nSubject: Re: Meet my friend Cy\n\nGladly.");
+    assert.match(String(use("mail_send").describe!({ body: "Gladly.", reply_to_id: "mac-1201" })), /^Send an email, through the Mail app\nIn reply to: Meet my friend Cy, from Renée Marsh <hello@reneemarsh\.example>/);
+    for (const i of [{ body: "x", reply_to_id: "aa00000000000000" }, { to: "bo@club.example", subject: "s", body: "x" }]) assert.equal((use("mail_send").risk as (i: any) => string)(i), "redline");
+    await use("mail_send").run({ body: "Gladly.", reply_to_id: "aa00000000000000" }, ctx);
+    await use("mail_send").run({ body: "Gladly.", reply_to_id: "mac-1201" }, ctx);
+    await use("mail_send").run({ to: "bo@club.example, cy@club.example", bcc: "di@club.example", subject: "Hall", body: "Free?" }, ctx);
+    await use("mail_draft").run({ to: "bo@club.example", subject: "Hall", body: "Free?" }, ctx);
+    assert.deepEqual(sends, [
+      ["GMAIL_REPLY_TO_THREAD", { thread_id: "bb00000000000000", recipient_email: "hello@reneemarsh.example", message_body: "Gladly.", is_html: false }],
+      ["Mail", ["send", "AAAA1111-0", "Cloud", "hello@reneemarsh.example", "", "", "Re: Meet my friend Cy", "Gladly.", "INBOX", "1201", "quote"]],
+      ["GMAIL_SEND_EMAIL", { recipient_email: "bo@club.example", extra_recipients: ["cy@club.example"], bcc: ["di@club.example"], is_html: false, subject: "Hall", body: "Free?" }],
+      ["GMAIL_CREATE_EMAIL_DRAFT", { recipient_email: "bo@club.example", is_html: false, subject: "Hall", body: "Free?" }],
+    ]);
+    // Never from the wrong account, and never to someone only a model has named as the sender.
+    assert.throws(() => mail.planMail({ body: "x", reply_to_id: "aa00000000000000", from_account: "Cloud" }), /goes from the account the message arrived in/);
+    assert.throws(() => mail.planMail({ body: "x", reply_to_id: "ffffffffffffffff" }), /have not read message/);
+
+    // A reply that has gone out closes the to-do about it, in either account.
+    const todos = ["email:mac-c900-AAAA1111", "email:bb00000000000000"].map((about, i) => createTodo(`Reply to Renée ${i}`, { about, now }));
+    sentTo("mail_send", { body: "Gladly.", reply_to_id: "mac-1201" });
+    assert.deepEqual(todos.map((id) => get("SELECT done FROM list_items WHERE id = ?", id)!.done), [1, 0]);
+    sentTo("mail_send", { body: "Gladly.", reply_to_id: "aa00000000000000" });
+    assert.deepEqual(todos.map((id) => get("SELECT done FROM list_items WHERE id = ?", id)!.done), [1, 1]);
+
+    // One that cannot be read is named, and does not hide the others.
+    down = true;
+    const partly = String(await use("mail_search").run({ from: "Marsh" }, ctx));
+    assert.match(partly, /\[mac-1201\][\s\S]*\(Could not read Direct: the service is down/);
+    forgetMail();
+    const some = await lastWords(14, now);
+    assert.deepEqual([some.missed, some.rows.length], [["email"], 2]);
+  } finally {
+    mail.setMailRunner();
+    setConnectorTools(undefined);
+    forgetMail();
+    run("DELETE FROM kv WHERE key = 'connected_mail'");
+    Object.assign(mac.macPaths, saved);
+    (config as any).macApps = apps;
+    await empty();
+  }
 });

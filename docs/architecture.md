@@ -94,7 +94,9 @@ the summary or in search either; the assistant's own replies about them are.
 | `src/conversations.ts` | Every conversation and who had the last word in it. A new place to follow is one entry here |
 | `src/waiting-on.ts` | Who you are waiting on: your own last words that ask for something, and when to offer a follow-up |
 | `src/needs-reply.ts` | Who is waiting on you: every conversation where the last word is not yours, and unanswered invitations |
-| `src/accounts.ts`, `src/mac-mail.ts` | Which accounts can be seen, found by looking, and whether each is current; mail from every account signed in on the Mac |
+| `src/mailbox.ts` | Every email account in one form, every message in one form, and the one reader that everything which wants mail asks. An account is never handled anywhere else by how it is reached |
+| `src/mac-mail.ts` | How the Mail app keeps its mail on the Mac, turned into that form |
+| `src/accounts.ts` | Which accounts can be seen, found by looking, and whether each is current |
 | `src/rich.ts` | What somebody wrote, with its formatting, as a small safe tree: no markup of theirs reaches a page |
 | `src/tie.ts` | Ties a to-do that is really an answer owed to its conversation |
 | `src/board-chat.ts`, `src/push.ts` | The chat on the board, and notifications sealed for one device |
@@ -114,7 +116,7 @@ the summary or in search either; the assistant's own replies about them are.
 | `src/profile.ts` | Your personal details for forms, kept apart from memory |
 | `src/logins.ts`, `src/phone.ts` | Logins to websites (passwords in the keychain); the private page on your phone where you type them |
 | `src/codes.ts`, `src/mask.ts` | Sign-in codes: read and typed by code, and taken out of anything a model is shown |
-| `src/tools/mac.ts`, `src/tools/mail.ts`, `src/tools/reach.ts` | Contacts, Messages, reading and adding to Calendar; the Mail app; location, Spotify, files, photos, Claude Code's memory |
+| `src/tools/mac.ts`, `src/tools/mail.ts`, `src/tools/reach.ts` | Contacts, Messages, reading and adding to Calendar; the mail tools, for every account; location, Spotify, files, photos, Claude Code's memory |
 | `src/tools/pdf.ts` | Filling in PDF forms |
 | `src/tools/info.ts` | Weather, exchange rates, the time elsewhere, Venmo and ride links |
 | `src/tools/memory.ts`, `notes.ts`, `skills.ts`, `tasks.ts`, `calls.ts`, `feedback.ts` | Memory; notes and lists; saved procedures; background-task tools; phone tools; logging a bug or a request |

@@ -9,6 +9,7 @@ import { complete } from "./llm";
 import type { Waiting } from "./needs-reply";
 import { lookUp } from "./tools";
 import { macConversation, macThreadJson } from "./mac-mail";
+import { accounts } from "./mailbox";
 import { mailTools } from "./tools/mail";
 import { Rich, fromHtml, fromText, words } from "./rich";
 import { attachmentFile, groupFor, macTools, textsIn, toJpeg } from "./tools/mac";
@@ -190,6 +191,9 @@ export function mailThread(text: string, own: string[] = config.ownerEmails, fet
   };
 }
 
+/** Every address that is the owner's: mail from one of their accounts in another's thread is theirs too. */
+const ownAddresses = () => [...config.ownerEmails, ...accounts().map((a) => a.address).filter(Boolean)];
+
 /** The conversation someone is waiting in, and how an answer to it goes out. */
 export async function conversationOf(w: Waiting): Promise<Conversation> {
   const finish = (c: Omit<Conversation, "print">): Conversation => ({ ...c, print: crypto.createHash("sha256").update(JSON.stringify([w.key, c.to, c.others, c.input("", true)])).digest("hex").slice(0, 24) });
@@ -240,15 +244,15 @@ export async function conversationOf(w: Waiting): Promise<Conversation> {
   if (w.key.startsWith("email:mac-")) {
     // From an account the Mail app keeps: read from this Mac, and answered through the Mail app, from the account it came to.
     const { account: box, id: number } = macConversation(id.slice(4));
-    const { address, ...t } = mailThread(await macThreadJson(box, number), [...config.ownerEmails, ...(box.address ? [box.address] : [])]);
-    return finish({ ...t, tool: mailTools.find((x) => x.name === "mail_send")!, input: (body, all) => ({ reply_to_id: number, to: address, ...(all && t.others.length ? { cc: t.others.join(", ") } : {}), body }) });
+    const { address, ...t } = mailThread(await macThreadJson(box, number), ownAddresses());
+    return finish({ ...t, tool: mailTools.find((x) => x.name === "mail_send")!, input: (body, all) => ({ reply_to_id: `mac-${number}`, to: address, ...(all && t.others.length ? { cc: t.others.join(", ") } : {}), body }) });
   }
   if (w.key.startsWith("email:")) {
     const reader = tools.find((t) => t.name === "GMAIL_FETCH_MESSAGE_BY_THREAD_ID");
     const tool = tools.find((t) => t.name === "GMAIL_REPLY_TO_THREAD");
     if (!reader || !tool) throw new ToolError("The connected mail can't answer a thread.");
     const files = tools.find((t) => t.name === "GMAIL_GET_ATTACHMENT");
-    const { address, ...t } = mailThread(await patiently(() => lookUp(reader, { thread_id: id }, "board")), undefined, files && fromMail(files), w.tied);
+    const { address, ...t } = mailThread(await patiently(() => lookUp(reader, { thread_id: id }, "board")), ownAddresses(), files && fromMail(files), w.tied);
     return finish({ ...t, tool, input: (message_body, all) => ({ thread_id: id, recipient_email: address, ...(all && t.others.length ? { cc: t.others } : {}), message_body, is_html: false }) });
   }
   throw new ToolError("That can't be answered with a message.");

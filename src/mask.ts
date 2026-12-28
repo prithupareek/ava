@@ -83,6 +83,7 @@ const LINE = 300;
 /** A year written as part of a date ("Nov 21, 2026", "21 November 2026") is never a code. */
 const DATE_BEFORE = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?,?\s+(\d{1,2}(st|nd|rd|th)?,?\s+)?$/i;
 
+const MAIL_ID = /(?<= )\[(?:mac-\d{1,12}|(?=[0-9a-f]{0,15}[a-f])[0-9a-f]{16})\](?=\n|$)/g;
 export function maskCodes(text: string): string {
   if (!text) return text;
   // The link first, so the digits inside its token are not picked at one by one.
@@ -106,6 +107,8 @@ export function maskCodes(text: string): string {
     const after = text.slice(at + url.length, at + url.length + 160);
     return pieces || SIGNS_IN.test(url) || CARRIES_SIGN_IN.test(url) || SIGNS_IN.test(line) || SIGNS_IN.test(before) || SIGNS_IN.test(after) ? `${url.match(/^https?:\/\/[^/?#]+/)![0]}/${LINK_HIDDEN}` : url;
   });
+  // The id a line about a mail ends with (see mailLine): it is ours, and what a message is opened by.
+  if (canKeep) out = out.replace(MAIL_ID, (id) => (kept.length < 0x1000 ? (kept.push(id), KEPT + String.fromCharCode(0xe100 + kept.length - 1)) : id));
   out = afterLinks(out);
   return kept.length ? out.replace(/\uE000([\uE100-\uF0FF])/g, (whole, n: string) => kept[n.charCodeAt(0) - 0xe100] ?? whole) : out;
 }

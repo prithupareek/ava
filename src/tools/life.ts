@@ -6,12 +6,12 @@ import { all, get, run } from "../db";
 import { refreshPage, setProjectPage } from "../documents";
 import { googleEnabled, googleTools } from "./google";
 import { macTools, on, photoHint } from "./mac";
-import { renderMail, searchMail } from "./mail";
+import { mailLine, missedLine, readMail } from "../mailbox";
 import { nearlyTheSameName } from "../names";
 import { isDay, projectNamed } from "../todo";
 import { lookUp } from "./index";
 import { plainWords } from "./schedule";
-import { WHATSAPP_MESSAGES, mailQueryInput, mailTool } from "./brief";
+import { WHATSAPP_MESSAGES } from "./brief";
 import { ToolDef, ToolError, TurnContext, firstLine, requireString, systemCtx } from "./types";
 
 /**
@@ -206,7 +206,7 @@ export const lifeTools: ToolDef[] = [
   {
     name: "search_everything",
     description:
-      "Search everywhere at once for something said or written: email, the Mail app, texts, WhatsApp, your notes, their projects, the people file, and your whole past conversation with them. Use it for \"what did Lena say about tomatoes\", \"where did we land on the venue\", \"find the thing about the patent\", and whenever you do not know which place something was said in. Give the few words most likely to appear; add who it was with if you know.",
+      "Search everywhere at once for something said or written: email in every account, texts, WhatsApp, your notes, their projects, the people file, and your whole past conversation with them. Use it for \"what did Lena say about tomatoes\", \"where did we land on the venue\", \"find the thing about the patent\", and whenever you do not know which place something was said in. Give the few words most likely to appear; add who it was with if you know.",
     risk: "read",
     input_schema: {
       type: "object",
@@ -242,12 +242,12 @@ export const lifeTools: ToolDef[] = [
         return /^(No |Nothing |\[\]|\{"messages":\[\])/i.test(out.trim()) ? "" : out.length > 12_000 ? `${out.slice(0, 12_000)}\n[cut; narrow the search for the rest]` : out;
       };
       const parts = await Promise.all([
-        section("Email (connected account)", () => {
-          const q = `${query}${person ? ` ${person}` : ""}${since ? ` after:${Math.floor(since / 1000)}` : ""}`;
-          const tool = mailTool(tools);
-          return tool ? run1([tool], tool.name, mailQueryInput(tool, q, 10)) : "";
+        section("Email, every account", async () => {
+          const got = await Promise.all([readMail({ words: query, ...(person ? { who: person } : {}), since, limit: 15 }, "search"), ...(person ? [readMail({ words: query, to: person, since, limit: 8 }, "search")] : [])]);
+          const seen = new Set<string>();
+          const rows = got.flatMap((r) => r.messages).filter((m) => !seen.has(m.id) && seen.add(m.id)).sort((a, b) => b.at - a.at).slice(0, 20);
+          return [...rows.map((m) => mailLine(m, { chars: 400 })), missedLine(got[0])].filter(Boolean).join("\n");
         }),
-        section("Mail app", () => (on("mail") ? renderMail(searchMail({ query, from: person || undefined, sinceMs: since, limit: 12 })) : "")),
         // Nothing in words, but the chat has pictures: the details may have been sent as a screenshot.
         section("Texts", async () => (await run1(macTools, "texts_search", { query, ...(person ? { with: person } : {}), ...(since ? { since: new Date(since).toISOString() } : {}), limit: 15 })) || (person ? photoHint(person, since) : "")),
         section("WhatsApp", () => (whatsappOn() ? [waSearch({ text: query, after: since, limit: 12 }), person ? waSearch({ from: person, after: since, limit: 10 }) : "", ...(person ? waFind(person).slice(0, 1).map((c) => waRead(c, { limit: 12, after: since })) : [])].filter((t) => t && !/^No WhatsApp message matches|^Nobody called/.test(t)).join("\n\n") : "")),

@@ -1,9 +1,9 @@
 import { config } from "./config";
-import { connectorTools } from "./connectors";
-import { all, get, kv, run } from "./db";
+import { all, get, run } from "./db";
 import { complete } from "./llm";
 import { on, findPeople } from "./tools/mac";
-import { mailAccounts, mailFields, mailTools } from "./tools/mail";
+import { accounts } from "./mailbox";
+import { mailFields, mailTools } from "./tools/mail";
 import { INVISIBLE, ToolDef, ToolError, neutralize, untrusted } from "./tools/types";
 
 /**
@@ -53,18 +53,8 @@ export const putMailBack = (m: NewMail) => void run("INSERT OR REPLACE INTO mail
 /** At start-up: one that was about to go was held in memory only, so it is back, and says so. */
 export const settleMails = () => void run("UPDATE mail_drafts SET sending = 0, note = 'I was restarted as this was about to go. Check your sent mail before sending it again.' WHERE sending = 1");
 
-/** The addresses they can send from: the connected mail first, then the accounts the Mail app keeps. */
-export function sendingFrom(): Array<{ id: string; name: string }> {
-  const connected = kv("connected_mail") ?? "";
-  const out = connected ? [{ id: "connected", name: connected }] : [];
-  if (!on("mail")) return out;
-  try {
-    for (const a of mailAccounts()) if (a.address.toLowerCase() !== connected.toLowerCase()) out.push({ id: a.id, name: a.name && a.address ? `${a.name}, ${a.address}` : a.name || a.address || "An account in Mail" });
-  } catch {
-    // The Mac's mail can't be read just now: the connected one is still there.
-  }
-  return out;
-}
+/** The accounts they can send from: every one they have, the main one first. */
+export const sendingFrom = (): Array<{ id: string; name: string }> => accounts().map((a) => ({ id: a.id, name: a.name && a.address ? `${a.name}, ${a.address}` : a.name || a.address || "An account in Mail" }));
 
 /** How a mail goes out, once it is whole: checked here, to exactly the addresses written in it. */
 export function wayOut(m: NewMail): () => Promise<{ tool: ToolDef; input: Record<string, unknown> }> {
@@ -74,14 +64,7 @@ export function wayOut(m: NewMail): () => Promise<{ tool: ToolDef; input: Record
   const from = sendingFrom().find((f) => f.id === m.from) ?? (m.from ? undefined : sendingFrom()[0]);
   if (!from) throw new ToolError("The account it was to go from is not there any more. Pick another.");
   const f = mailFields({ to: m.to, cc: m.cc, subject: m.subject, body: m.text });
-  return async () => {
-    if (from.id === "connected") {
-      const tool = (await connectorTools()).find((t) => t.name === "GMAIL_SEND_EMAIL");
-      if (!tool) throw new ToolError("The connected mail can't send just now.");
-      return { tool, input: { recipient_email: f.to[0], ...(f.to.length > 1 ? { extra_recipients: f.to.slice(1) } : {}), ...(f.cc.length ? { cc: f.cc } : {}), subject: f.subject, body: f.body, is_html: false } };
-    }
-    return { tool: mailTools.find((t) => t.name === "mail_send")!, input: { to: f.to.join(", "), ...(f.cc.length ? { cc: f.cc.join(", ") } : {}), from_account: from.id, subject: f.subject, body: f.body } };
-  };
+  return async () => ({ tool: mailTools.find((t) => t.name === "mail_send")!, input: { to: f.to.join(", "), ...(f.cc.length ? { cc: f.cc.join(", ") } : {}), from_account: from.id, subject: f.subject, body: f.body } });
 }
 
 /** People in the owner's own Contacts, for the "To" line. Only from there: a name on a mail is whatever its sender says it is. */

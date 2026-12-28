@@ -1,12 +1,7 @@
 import { config } from "./config";
-import { connectorTools } from "./connectors";
-import { kv, setKv } from "./db";
-import { macUnreplied, macWaiting, sentToMany } from "./mac-mail";
+import { MailMessage, MailQuery, Via, accounts, addressOf, fromMachine, nameOf, readMail } from "./mailbox";
 import { withoutQuoted } from "./replies";
 import { entities } from "./rich";
-import { lookUp } from "./tools";
-import { mailQueryInput, mailTool } from "./tools/brief";
-import { googleTools } from "./tools/google";
 import { on, textsUnanswered, textsUnreplied } from "./tools/mac";
 import { waUnanswered, waUnreplied, whatsappOn } from "./whatsapp";
 
@@ -50,120 +45,83 @@ interface Place {
   read: (days: number, now: number) => LastWord[] | undefined | Promise<LastWord[] | undefined>;
 }
 
-const AUTOMATED = /no-?reply|do-?not-?reply|notification|mailer|newsletter|digest|receipts?|billing|invoice|alerts?@|updates?@|news@|info@|hello@|team@|support@|marketing|bounce|calendar-notification|@.*\.(?:substack|mailchimp|sendgrid)\./i;
 /** An address nobody reads. A person can well be waiting on a support desk, so that is not one. */
 const NOBODY = /no-?reply|do-?not-?reply|calendar-notification|mailer-daemon|unsubscribe/i;
 /** Mail the calendar sends about somebody's answer, or about an invitation the calendar itself already shows. */
 const CALENDAR_MAIL = /^\s*(?:accepted|declined|tentative(?:ly accepted)?|cancell?ed(?: event)?|(?:updated )?invitation(?: from [^:]+)?)\s*:/i;
-const nameOf = (from: string) => from.replace(/\s*<[^>]*>\s*$/, "").replace(/^"|"$/g, "").trim() || from.replace(/[<>]/g, "").trim();
-const addressOf = (from: string) => from.match(/[^\s<>"',;]+@[^\s<>"',;]+/)?.[0]?.toLowerCase() ?? "";
-/** The people a mail went to, one string each: a comma inside a quoted name does not end it. */
-const peopleIn = (to: string) => (to.match(/(?:"[^"]*"|[^,"])+/g) ?? []).map((t) => t.trim()).filter((t) => addressOf(t));
 const toWhom = (people: string[]) => `${nameOf(people[0])}${people.length > 1 ? ` and ${people.length - 1} other${people.length > 2 ? "s" : ""}` : ""}`;
 
-interface Mail {
-  thread: string;
-  from: string;
-  to: string;
-  subject: string;
-  at: number;
-  preview: string;
-  gist: string;
-  full: string;
-}
-function mailsIn(json: unknown, out: Mail[] = [], depth = 0): Mail[] {
-  if (!json || typeof json !== "object" || depth > 5) return out;
-  if (Array.isArray(json)) {
-    for (const x of json) mailsIn(x, out, depth + 1);
-    return out;
-  }
-  const o = json as Record<string, any>;
-  if (typeof o.subject === "string" && (o.sender || o.from || o.to)) {
-    const when = o.messageTimestamp || o.internalDate || o.date;
-    const at = when ? (Number.isFinite(Number(when)) ? Number(when) : Date.parse(String(when))) : 0;
-    out.push({ thread: String(o.threadId ?? o.thread_id ?? o.messageId ?? o.id ?? ""), from: String(o.sender ?? o.from ?? ""), to: Array.isArray(o.to) ? o.to.join(", ") : String(o.to ?? o.recipient ?? ""), subject: o.subject, at: Number.isNaN(at) ? 0 : at, preview: String(o.preview?.body ?? o.snippet ?? o.messageText ?? "").replace(/\s+/g, " ").slice(0, 100), gist: String(o.messageText || o.preview?.body || o.snippet || "").replace(/\s+/g, " ").slice(0, 600), full: String(o.messageText ?? "").slice(0, 20_000) });
-    return out;
-  }
-  for (const v of Object.values(o)) mailsIn(v, out, depth + 1);
-  return out;
-}
-const parse = (text: string): Mail[] => {
-  const start = text.indexOf("{");
-  if (start < 0) return [];
-  try {
-    return mailsIn(JSON.parse(text.slice(start, text.lastIndexOf("}") + 1)));
-  } catch {
-    return [];
-  }
-};
-
-let mailCache: { at: number; rows: LastWord[] } | undefined;
-/** Tests start over. */
-export const forgetMail = () => void (mailCache = undefined);
+const DAY = 24 * 3600_000;
 /** How far back mail is read, whatever was asked for: one reading serves everyone who asks in the next few minutes. */
 const MAIL_DAYS = 21;
-async function connectedMail(now: number): Promise<LastWord[] | undefined> {
-  if (mailCache && now - mailCache.at < 5 * 60_000) return mailCache.rows;
-  const tool = mailTool([...googleTools, ...(await connectorTools())]);
-  if (!tool) return undefined;
-  const ask = async (query: string, max: number) => parse(await lookUp(tool, mailQueryInput(tool, query, max), "needs a reply"));
-  const inbox = await ask(`in:inbox -category:promotions -category:social -category:updates -category:forums newer_than:${MAIL_DAYS}d`, 80);
-  const sent = await ask(`in:sent newer_than:${MAIL_DAYS}d`, 100);
+const mailCache = new Map<Via, { at: number; rows: LastWord[] }>();
+/** Tests start over. */
+export const forgetMail = () => mailCache.clear();
+
+/**
+ * The last word in every mail conversation of the accounts reached one way. The two ways are asked
+ * apart only so that one that cannot be read does not hide the other; what is done with the mail,
+ * and which of it is left out, is the same for both.
+ */
+async function mail(via: Via, now: number): Promise<LastWord[] | undefined> {
+  const had = mailCache.get(via);
+  // The connected service is asked over the network, and seldom; the Mac's own index is always at hand.
+  if (via === "connected" && had && now - had.at < 5 * 60_000) return had.rows;
+  const ask = async (q: Omit<MailQuery, "via" | "since">): Promise<MailMessage[] | undefined> => {
+    const r = await readMail({ ...q, via, since: now - MAIL_DAYS * DAY }, "needs a reply");
+    if (r.missed.length) throw new Error(r.missed[0].why);
+    return r.there.length ? r.messages : undefined;
+  };
+  const inbox = await ask({ box: "inbox", people: true, letters: true, limit: 80 });
+  if (!inbox) return undefined;
+  const sent = (await ask({ box: "sent", limit: 100 })) ?? [];
+  const me = new Set([...accounts().map((a) => a.address.toLowerCase()), ...config.ownerEmails.map((a) => a.toLowerCase())].filter(Boolean));
   const answered = new Map<string, number>();
-  // Which address this service is signed in to, so the same account in the Mac's Mail app is not read a second time.
-  const own = addressOf(sent[0]?.from ?? "") || undefined;
-  if (own && kv("connected_mail") !== own) setKv("connected_mail", own);
-  for (const m of sent) if (m.thread) answered.set(m.thread, Math.max(answered.get(m.thread) ?? 0, m.at));
-  const newest = new Map<string, Mail & { count: number }>();
+  for (const m of sent) answered.set(m.thread, Math.max(answered.get(m.thread) ?? 0, m.at));
+  const newest = new Map<string, MailMessage & { count: number }>();
   for (const m of inbox) {
-    if (!m.thread || AUTOMATED.test(m.from) || CALENDAR_MAIL.test(m.subject)) continue;
-    const had = newest.get(m.thread);
-    if (!had || m.at > had.at) newest.set(m.thread, { ...m, count: (had?.count ?? 0) + 1 });
-    else had.count++;
+    // Whoever they have written to in it is not a machine, whatever the address looks like.
+    if (m.mine || !m.thread || me.has(addressOf(m.from)) || CALENDAR_MAIL.test(m.subject) || (fromMachine(m.from) && !answered.has(m.thread))) continue;
+    const before = newest.get(m.thread);
+    const count = m.at > (answered.get(m.thread) ?? 0) ? 1 : 0;
+    if (!before || m.at > before.at) newest.set(m.thread, { ...m, count: (before?.count ?? 0) + count });
+    else before.count += count;
   }
   const rows: LastWord[] = [];
   for (const m of newest.values()) {
     const mine = answered.get(m.thread);
     if (mine !== undefined && mine >= m.at) continue;
-    rows.push({ key: `email:${m.thread}`, where: "email", mine: false, who: nameOf(m.from) || m.from, at: m.at, preview: `${m.subject}${m.preview ? `: ${m.preview}` : ""}`.slice(0, 140), count: m.count, known: mine !== undefined, gist: `${m.subject}: ${m.gist}`, full: m.full });
+    rows.push({ key: `email:${m.thread}`, where: "email", mine: false, who: nameOf(m.from) || m.from, at: m.at, preview: `${m.subject}${m.preview ? `: ${m.preview.slice(0, 100)}` : ""}`.slice(0, 140), count: m.count, known: mine !== undefined, gist: `${m.subject}: ${m.text.replace(/\s+/g, " ").slice(0, 600)}`, full: m.text });
   }
 
   // Where the last word is the owner's. An answer may have been filed away, or have come as a mail of
   // its own, so whoever was written to is looked for everywhere, and anything newer from them ends it.
-  const me = new Set([own, ...config.ownerEmails.map((a) => a.toLowerCase())].filter(Boolean));
-  const last = new Map<string, { m: Mail; people: string[] }>();
+  const last = new Map<string, { m: MailMessage; people: string[] }>();
   for (const m of sent) {
-    const people = peopleIn(m.to).filter((p) => !me.has(addressOf(p)) && !NOBODY.test(p));
+    const people = m.to.filter((p) => !me.has(addressOf(p)) && addressOf(p) !== addressOf(m.from) && !NOBODY.test(p));
     if (!m.thread || !people.length || CALENDAR_MAIL.test(m.subject) || (newest.get(m.thread)?.at ?? 0) > m.at || (last.get(m.thread)?.m.at ?? 0) >= m.at) continue;
     last.set(m.thread, { m, people });
   }
   const out = [...last.values()].sort((a, b) => b.m.at - a.m.at).slice(0, 50);
   const plain = (a: string) => /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+$/.test(a);
   const who = [...new Set(out.flatMap((r) => r.people.map(addressOf)))].filter(plain);
-  const back: Mail[] = [...inbox];
-  for (let i = 0; i < who.length; i += 25) back.push(...(await ask(`from:(${who.slice(i, i + 25).join(" OR ")}) -in:spam -in:trash newer_than:${MAIL_DAYS}d`, 100)));
+  const back = [...inbox, ...(who.length ? ((await ask({ box: "received", from: who, limit: 100 })) ?? []) : [])];
   // Many a mail is addressed to a bare address: whoever has written from it has said their name.
   const names = new Map(back.filter((b) => !nameOf(b.from).includes("@")).map((b) => [addressOf(b.from), nameOf(b.from)]));
   for (const { m, people } of out) {
     const to = new Set(people.map(addressOf));
     if (back.some((b) => b.at > m.at && !me.has(addressOf(b.from)) && !CALENDAR_MAIL.test(b.subject) && (b.thread === m.thread || to.has(addressOf(b.from))))) continue;
-    const said = withoutQuoted(entities(m.full || m.gist)).replace(/\s+/g, " ").slice(0, 600);
+    const said = withoutQuoted(entities(m.text || m.preview)).replace(/\s+/g, " ").slice(0, 600);
     rows.push({ key: `email:${m.thread}`, where: "email", mine: true, who: toWhom(people.map((p) => (nameOf(p).includes("@") && names.get(addressOf(p))) || p)), at: m.at, preview: `${m.subject}: ${said}`.slice(0, 700), count: 1, known: true });
   }
-  mailCache = { at: now, rows };
+  mailCache.set(via, { at: now, rows });
   return rows;
 }
-
-/** Every other account signed in on this Mac, from the Mail app's own index. */
-async function mailApp(days: number, now: number): Promise<LastWord[]> {
-  const key = (m: { conversation: number; id: number; account: { id: string } }) => `email:mac-${m.conversation ? `c${m.conversation}-${m.account.id.slice(0, 8)}` : `m${m.id}`}`;
-  const theirs = macWaiting(days, now).filter((m) => !AUTOMATED.test(m.from) && !CALENDAR_MAIL.test(m.subject));
-  const many = await sentToMany(theirs.filter((m) => !m.wroteIn).map((m) => m.id));
-  return [
-    ...theirs.filter((m) => !many.has(m.id)).map((m): LastWord => ({ key: key(m), where: "email", mine: false, who: nameOf(m.from) || m.from, at: m.at, preview: `${m.subject}${m.preview ? `: ${m.preview}` : ""}`.slice(0, 140), count: m.count, known: m.wroteIn, gist: `${m.subject}: ${m.preview}` })),
-    ...macUnreplied(days, now).filter((m) => !m.to.some((t) => NOBODY.test(t)) && !CALENDAR_MAIL.test(m.subject)).map((m): LastWord => ({ key: key(m), where: "email", mine: true, who: toWhom(m.to), at: m.at, preview: `${m.subject}${m.preview ? `: ${m.preview}` : ""}`.slice(0, 700), count: 1, known: true })),
-  ];
-}
+/** The same, for as many days as were asked for. What was known a little while ago is better than nothing. */
+const mailPlace = (via: Via) => async (days: number, now: number) => {
+  const rows = await mail(via, now).catch((e) => ((had) => (had && now - had.at < 2 * 3600_000 ? had.rows : Promise.reject(e)))(mailCache.get(via)));
+  return rows?.filter((r) => r.at >= now - days * DAY);
+};
 
 const PLACES: Place[] = [
   {
@@ -180,8 +138,8 @@ const PLACES: Place[] = [
       ...waUnreplied(days, now).map((u): LastWord => ({ key: `whatsapp:${u.key}`, where: "WhatsApp", mine: true, who: u.who, at: u.at, preview: u.said, count: u.count, known: true })),
     ],
   },
-  { name: "email", keys: "email:", there: () => true, read: async (days, now) => (await connectedMail(now).catch((e) => (mailCache && now - mailCache.at < 2 * 3600_000 ? mailCache.rows : Promise.reject(e))))?.filter((r) => r.at >= now - days * 24 * 3600_000) },
-  { name: "the Mail app", keys: "email:mac-", there: () => on("mail"), read: mailApp },
+  { name: "email", keys: "email:", there: () => true, read: mailPlace("connected") },
+  { name: "the Mail app", keys: "email:mac-", there: () => on("mail"), read: mailPlace("mail-app") },
 ];
 
 /** The last word in every conversation of the last so many days. A place that cannot be read just now is left out, and named in `missed`; the ones that were read are named in `read`. */

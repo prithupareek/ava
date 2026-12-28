@@ -1,16 +1,19 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { formatTime } from "../config";
 import { connectorTools } from "../connectors";
+import { MailAccount, MailMessage, accountName, accounts as allAccounts, addressOf, isAccount, macNumber, mailLine, missedLine, readMail as readEvery, serviceId, serviceMessage } from "../mailbox";
+import { formatTime } from "../config";
+import { kv } from "../db";
 import { loadPolicy, onlyToOwner } from "../policy";
+import { googleEnabled, googleTools } from "./google";
 import { NEEDS_DISK_ACCESS, macPaths, on, openReadOnly } from "./mac";
-import { ToolDef, ToolError, neutralize, requireString } from "./types";
+import { ToolDef, ToolError, TurnContext, firstLine, neutralize } from "./types";
 
 /**
- * The Mail app on this Mac.
+ * The email tools, the same for every account (see mailbox.ts), and the Mail app on this Mac.
  *
- * Mail keeps an index of every message from every account it shows (iCloud, Gmail, work
+ * The Mail app keeps an index of every message from every account it shows (iCloud, Gmail, work
  * mail), and the messages themselves as files. Reading them here reaches accounts that no
  * connected service does, without signing in to anything. Like Contacts and Messages it needs
  * Full Disk Access, and "mail" in MAC_APPS.
@@ -30,87 +33,6 @@ export const indexFile = () => path.join(mailRoot(), "MailData", "Envelope Index
 const needOn = () => {
   if (!on("mail")) throw new ToolError("The Mail app is not switched on. Add mail to MAC_APPS in .env and restart.");
 };
-
-export interface Mail {
-  id: number;
-  at: number;
-  from: string;
-  subject: string;
-  mailbox: string;
-  unread: boolean;
-  preview: string;
-}
-
-const SQL = `
-  SELECT m.ROWID AS id, m.date_received AS at, a.address AS address, a.comment AS name, s.subject AS subject, mb.url AS mailbox, m.read AS read, su.summary AS summary
-  FROM messages m
-  LEFT JOIN addresses a ON a.ROWID = m.sender
-  LEFT JOIN subjects s ON s.ROWID = m.subject
-  LEFT JOIN mailboxes mb ON mb.ROWID = m.mailbox
-  LEFT JOIN summaries su ON su.ROWID = m.summary
-  WHERE m.deleted = 0`;
-
-const boxName = (url: string) => decodeURIComponent(String(url ?? "").replace(/^[a-z]+:\/\/?[^/]*\//i, "")) || "mailbox";
-/** Every account keeps its own copy of "All Mail", "Important" and so on; the same message shows up in each. */
-const SKIP_BOXES = /(\/|^)(All Mail|Important|Starred|Spam|Junk|Trash|Deleted Messages|Drafts|Outbox|SendLater)$/i;
-
-export function searchMail(o: { query?: string; from?: string; sinceMs?: number; unreadOnly?: boolean; inboxOnly?: boolean; sentOnly?: boolean; limit?: number; accounts?: string[] }): Mail[] {
-  needOn();
-  const db = openReadOnly(indexFile());
-  try {
-    const where: string[] = [];
-    const params: any[] = [];
-    for (const word of (o.query ?? "").split(/\s+/).filter(Boolean).slice(0, 6)) {
-      where.push("(s.subject LIKE ? OR a.address LIKE ? OR a.comment LIKE ? OR su.summary LIKE ?)");
-      params.push(...Array(4).fill(`%${word}%`));
-    }
-    if (o.from) {
-      where.push("(a.address LIKE ? OR a.comment LIKE ?)");
-      params.push(`%${o.from}%`, `%${o.from}%`);
-    }
-    if (o.sinceMs) {
-      where.push("m.date_received >= ?");
-      params.push(Math.floor(o.sinceMs / 1000));
-    }
-    if (o.unreadOnly) where.push("m.read = 0");
-    // A Google account keeps everything in one mailbox, and says what is in the inbox with a label.
-    const labels = o.inboxOnly && db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'labels'").get();
-    if (o.inboxOnly) where.push(`(mb.url LIKE '%/INBOX'${labels ? " OR m.ROWID IN (SELECT l.message_id FROM labels l JOIN mailboxes lb ON lb.ROWID = l.mailbox_id WHERE lb.url LIKE '%/INBOX')" : ""})`);
-    if (o.accounts) {
-      where.push(o.accounts.length ? `(${o.accounts.map(() => "mb.url LIKE ?").join(" OR ")})` : "0");
-      params.push(...o.accounts.map((a) => `%://${a}/%`));
-    }
-    // What they sent themselves: each account's own sent folder, whatever it calls it.
-    if (o.sentOnly) where.push("(mb.url LIKE '%/Sent%' OR mb.url LIKE '%/Sent%20Messages' OR mb.url LIKE '%Sent%20Mail')");
-    const rows = db.prepare(`${SQL} ${where.map((w) => `AND ${w}`).join(" ")} ORDER BY m.date_received DESC LIMIT ?`).all(...params, Math.min(o.limit ?? 20, 60) * 3) as any[];
-    const seen = new Set<string>();
-    const out: Mail[] = [];
-    for (const r of rows) {
-      const mailbox = boxName(r.mailbox);
-      if (SKIP_BOXES.test(mailbox) && !o.inboxOnly) {
-        // Keep it only if no other copy turns up (a message that lives only in All Mail).
-        if (rows.some((x) => x !== r && x.at === r.at && x.subject === r.subject && !SKIP_BOXES.test(boxName(x.mailbox)))) continue;
-      }
-      const key = `${r.at}|${r.subject}|${r.address}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push({ id: Number(r.id), at: Number(r.at) * 1000, from: [r.name, r.address && `<${r.address}>`].filter(Boolean).join(" ") || "unknown", subject: String(r.subject ?? "(no subject)"), mailbox, unread: Number(r.read) === 0, preview: String(r.summary ?? "").replace(/\s+/g, " ").slice(0, 240) });
-      if (out.length >= Math.min(o.limit ?? 20, 60)) break;
-    }
-    return out;
-  } catch (e) {
-    if (e instanceof ToolError) throw e;
-    throw new ToolError(/authorization|permission|not permitted/i.test((e as Error).message) ? NEEDS_DISK_ACCESS : `Could not read Mail: ${(e as Error).message}`);
-  } finally {
-    db.close();
-  }
-}
-
-/** Mail they sent from the Mail app since a time, a line each: when, what it was called, and how it began. Who it went to is not in the Mac's index. */
-export const sentMailLines = (sinceMs: number, limit: number, accounts?: string[]): string[] =>
-  searchMail({ sinceMs, sentOnly: true, limit, accounts }).map((m) => `${formatTime(m.at)} | sent: ${m.subject}${m.preview ? ` | ${m.preview.replace(/\s+/g, " ").slice(0, 200)}` : ""}`);
-
-export const renderMail = (rows: Mail[]) => rows.map((m) => `[${m.id}] ${formatTime(m.at)} | ${m.unread ? "unread | " : ""}${m.mailbox} | ${m.from}: ${m.subject}${m.preview ? `\n    ${m.preview}` : ""}`).join("\n");
 
 const find = (root: string, id: number) =>
   new Promise<string>((resolve) => execFile("find", [root, "-name", `${id}.emlx`, "-o", "-name", `${id}.partial.emlx`], { timeout: 20_000, maxBuffer: 1 << 20 }, (_e, out) => resolve(String(out ?? "").split("\n").filter(Boolean)[0] ?? "")));
@@ -193,14 +115,6 @@ async function readMail(id: number): Promise<string> {
 // index, and it is also the `id` the Mail app knows the message by; the mailbox it sits in is
 // read from the same row, so the app is asked for one message in one mailbox, not to search.
 
-export interface MailAccount {
-  /** The long id the Mail app and its index know the account by. */
-  id: string;
-  name: string;
-  /** What the account is signed in as. For iCloud this can be the Apple ID and not the address mail goes out from. */
-  address: string;
-}
-
 /** Where a mailbox is, from the address Mail's index keeps for it: "imap://<account id>/INBOX". */
 export const boxOf = (url: unknown) => {
   const m = String(url ?? "").match(/^([a-z]+):\/\/([^/]*)\/?(.*)$/i);
@@ -237,30 +151,44 @@ export function mailAccounts(): MailAccount[] {
     }
   } catch {
     // The names cannot be read: the accounts are still there, known by id.
-    return ids.map((id) => ({ id, name: "", address: "" }));
+    return ids.map((id) => ({ id, name: "", address: "", via: "mail-app" }));
   }
   // A mailbox left behind by an account that has since been removed is not an account.
   return ids.flatMap((id) => {
     const k = known.find((r) => r.id === id);
-    return k ? [{ id, name: String(k.name ?? "").trim(), address: /@/.test(String(k.user ?? "")) ? String(k.user).trim() : "" }] : [];
+    return k ? [{ id, name: String(k.name ?? "").trim(), address: /@/.test(String(k.user ?? "")) ? String(k.user).trim() : "", via: "mail-app" as const }] : [];
   });
 }
 
-const accountLabel = (a: MailAccount) => (a.name && a.name.toLowerCase() !== a.address.toLowerCase() ? `the ${a.name} account${a.address ? ` (signed in as ${a.address})` : ""}` : a.address || "an account in the Mail app that I only know by its id");
-const isAccount = (a: MailAccount, said: string) => [a.name, a.address, a.id].some((v) => v && v.toLowerCase() === said.trim().toLowerCase());
+const accountLabel = (a: MailAccount) => (a.name && a.name.toLowerCase() !== a.address.toLowerCase() ? `the ${a.name} account${a.address ? ` (signed in as ${a.address})` : ""}` : a.address || "an email account that I only know by its id");
 
-/** A message already in the Mail app, as far as a reply or a mark needs to know it. */
+/** A message already there, as far as a reply or a mark needs to know it. */
 interface Original {
-  id: number;
+  /** The Mail app's number for it; for the connected service, its own id. */
+  id: number | string;
   subject: string;
   /** "Name <address>", as mail_search shows it. Written by whoever sent it. */
   from: string;
   address: string;
   account: string;
   mailbox: string;
+  /** Of the connected service: the conversation a reply goes into. */
+  thread?: string;
 }
 
-function originalMail(id: number): Original {
+/**
+ * The messages of the connected service that code has read, by id. A reply is planned from these:
+ * who wrote the message and what it is called come from the service's own answer, never from the model.
+ */
+const read = new Map<string, Omit<MailMessage, "text">>();
+export function remember(messages: MailMessage[]): void {
+  for (const { text: _, ...m } of messages) if (m.account.via === "connected" && m.id) (read.delete(m.id), read.set(m.id, m));
+  for (const id of read.keys()) if (read.size > 3000) read.delete(id); else break;
+}
+/** A message by its own id, or the newest of a conversation by that one's. */
+export const remembered = (id: string) => read.get(id) ?? [...read.values()].filter((m) => m.thread === id).sort((a, b) => Number(a.mine) - Number(b.mine) || b.at - a.at)[0];
+
+function originalMail(id: number): Original & { id: number } {
   needOn();
   const db = openReadOnly(indexFile());
   try {
@@ -291,7 +219,7 @@ export interface MailFields {
   subject: string;
   body: string;
   from?: string;
-  replyTo?: number;
+  replyTo?: number | string;
 }
 
 /**
@@ -327,10 +255,10 @@ export function mailFields(input: any): MailFields {
   const from = line("from_account", 200);
   if (typeof input?.body !== "string" || !input.body.trim()) throw new ToolError(`"body" is required: the words of the message.`);
   if (input.body.length > MAX_BODY) throw new ToolError(`"body" is too long (at most ${MAX_BODY} characters).`);
-  let replyTo: number | undefined;
+  let replyTo: number | string | undefined;
   if (input.reply_to_id != null && input.reply_to_id !== "") {
-    replyTo = Number(input.reply_to_id);
-    if (!Number.isSafeInteger(replyTo) || replyTo <= 0) throw new ToolError(`"reply_to_id" must be the number mail_search gave for the message.`);
+    replyTo = macNumber(input.reply_to_id) ?? serviceId(input.reply_to_id);
+    if (!replyTo) throw new ToolError(`"reply_to_id" must be the id mail_search gave for the message.`);
   } else {
     if (!to.length) throw new ToolError(`"to" is required for a new message.`);
     if (!subject) throw new ToolError(`"subject" is required for a new message.`);
@@ -338,7 +266,7 @@ export function mailFields(input: any): MailFields {
   return { to, cc, bcc, subject, body: input.body.replace(/\r\n?/g, "\n").replace(/\0/g, ""), ...(from ? { from } : {}), ...(replyTo ? { replyTo } : {}) };
 }
 
-/** A message ready to hand to the Mail app: the account it leaves from is settled, and so is everyone it goes to. */
+/** A message ready to go: the account it leaves from is settled, and so is everyone it goes to. */
 export interface MailPlan {
   account: MailAccount;
   to: string[];
@@ -353,16 +281,24 @@ export interface MailPlan {
 
 /**
  * Settle the account and, for a reply, who it goes to and what it is called, from the Mac's own
- * records. Nothing is left for the Mail app to decide, so the card can say exactly what happens.
+ * records or the connected service's answer. Nothing is left open, so the card can say exactly what happens.
  */
 export function planMail(input: any): MailPlan {
-  needOn();
   const f = mailFields(input);
-  const accounts = mailAccounts();
+  const accounts = allAccounts();
   const list = () => accounts.map((a) => [a.name, a.address].filter(Boolean).join(" | ") || a.id).join("; ");
+  if (typeof f.replyTo === "string") {
+    const m = remembered(f.replyTo);
+    if (!m) throw new ToolError(`I have not read message ${f.replyTo} yet, so I cannot say who it is from. Look it up with mail_search, then reply with the id it gives.`);
+    if (f.from && !isAccount(m.account, f.from)) throw new ToolError(`A reply goes from the account the message arrived in (${accountLabel(m.account)}). Leave from_account out, or write a new message from the other account.`);
+    const theirs = (m.mine ? m.to : [m.from]).map(addressOf).filter((a) => ADDRESS.test(a));
+    if (!f.to.length && !theirs.length) throw new ToolError(`The sender of message ${m.id} has no address I can reply to. Give "to".`);
+    return { account: m.account, to: f.to.length ? f.to : theirs, cc: f.cc, bcc: f.bcc, subject: (/^\s*re\s*:/i.test(m.subject) ? m.subject : `Re: ${m.subject}`).slice(0, 400), body: f.body, reply: { id: m.id, subject: m.subject || "(no subject)", from: m.from, address: addressOf(m.from), account: m.account.id, mailbox: "", thread: m.thread } };
+  }
   if (f.replyTo) {
+    needOn();
     const reply = originalMail(f.replyTo);
-    const account = accounts.find((a) => a.id === reply.account) ?? { id: reply.account, name: "", address: "" };
+    const account = accounts.find((a) => a.id === reply.account) ?? { id: reply.account, name: "", address: "", via: "mail-app" as const };
     // A reply leaves from the account the message came in to; from another account it would be a new conversation.
     if (f.from && !isAccount(account, f.from)) throw new ToolError(`A reply goes from the account the message arrived in (${accountLabel(account)}). Leave from_account out, or write a new message from the other account.`);
     if (!f.to.length && !ADDRESS.test(reply.address)) throw new ToolError(`The sender of message ${reply.id} has no address I can reply to. Give "to".`);
@@ -372,25 +308,26 @@ export function planMail(input: any): MailPlan {
     const quote = [...to, ...f.cc, ...f.bcc].every((a) => a.toLowerCase() === reply.address.toLowerCase());
     return { account, to, cc: f.cc, bcc: f.bcc, subject: f.subject || (/^\s*re\s*:/i.test(reply.subject) ? reply.subject : `Re: ${reply.subject}`).slice(0, 400), body: f.body, reply, quote };
   }
-  if (!accounts.length) throw new ToolError("The Mail app has no mail account on this Mac to send from.");
+  if (!accounts.length) throw new ToolError("There is no email account to send from.");
   if (!f.from) {
-    // Never a guess: with more than one account, which one is theirs to say.
-    if (accounts.length > 1) throw new ToolError(`The Mail app has ${accounts.length} accounts: ${list()}. Say which one in from_account (ask them if they have not said).`);
+    // The connected account is the one they write from unless they say another. Without it, never a guess: which one is theirs to say.
+    if (accounts.length > 1 && accounts[0].via !== "connected") throw new ToolError(`There are ${accounts.length} accounts: ${list()}. Say which one in from_account (ask them if they have not said).`);
     return { account: accounts[0], to: f.to, cc: f.cc, bcc: f.bcc, subject: f.subject, body: f.body };
   }
   const hits = accounts.filter((a) => isAccount(a, f.from!));
-  if (hits.length !== 1) throw new ToolError(`${hits.length ? "More than one account in the Mail app is" : "No account in the Mail app is"} called "${f.from}". The accounts are: ${list()}.`);
+  if (hits.length !== 1) throw new ToolError(`${hits.length ? "More than one email account is" : "No email account is"} called "${f.from}". The accounts are: ${list()}.`);
   return { account: hits[0], to: f.to, cc: f.cc, bcc: f.bcc, subject: f.subject, body: f.body };
 }
 
 /** What the owner sees before a draft is saved or a message goes: the message itself. */
 export function mailCard(mode: "draft" | "send", p: MailPlan): string {
   const said = (t: string) => neutralize(t).replace(/\s+/g, " ").trim();
+  const service = p.account.via === "connected";
   return `${[
-    mode === "send" ? "Send from the Mail app" : "Save a draft in the Mail app (not sent)",
+    `${mode === "send" ? "Send an email" : "Save a draft (not sent)"}${service ? "" : ", through the Mail app"}`,
     ...(p.reply ? [`In reply to: ${said(`${p.reply.subject}, from ${p.reply.from}`).slice(0, 200)}`] : []),
     // What else travels with these words is part of what is being approved.
-    ...(p.reply ? [p.quote ? "The earlier message is quoted in full underneath these words." : "The earlier message is NOT quoted underneath: this goes to someone other than its sender."] : []),
+    ...(p.reply && !service ? [p.quote ? "The earlier message is quoted in full underneath these words." : "The earlier message is NOT quoted underneath: this goes to someone other than its sender."] : []),
     `From: ${accountLabel(p.account)}`,
     `To: ${p.to.join(", ")}`,
     ...(p.cc.length ? [`Cc: ${p.cc.join(", ")}`] : []),
@@ -621,8 +558,8 @@ const mailSchema = {
     bcc: { type: "string", description: "Bare email addresses, separated by commas." },
     subject: { type: "string", description: 'Optional for a reply: it is then "Re: " and the original subject.' },
     body: { type: "string", description: "The words of the message, as plain text. For a reply, the earlier message is quoted underneath by itself." },
-    from_account: { type: "string", description: "Which of the Mail app's accounts it leaves from: a name or address from mail_accounts. Needed for a new message when there is more than one account. Leave out for a reply, which leaves from the account the message arrived in." },
-    reply_to_id: { type: "integer", description: "To reply inside a thread: the id mail_search gave for the message being answered." },
+    from_account: { type: "string", description: "Which account it leaves from: a name or address from mail_accounts. Leave out for a reply, which leaves from the account the message arrived in, and for a new message from their main account (the first one mail_accounts gives)." },
+    reply_to_id: { type: "string", description: "To reply inside a thread: the id mail_search gave for the message being answered." },
   },
   required: ["body"],
 };
@@ -634,85 +571,132 @@ let connected = connectorTools;
 /** Tests stand in for the connected services. */
 export const setMailConnectors = (fn?: typeof connectorTools) => void (connected = fn ?? connectorTools);
 
-/** What mail_mark_read was asked to mark, checked: Gmail threads by id, Mail-app messages by number. */
+/** What mail_mark_read was asked to mark, checked: the connected service marks whole threads, the Mail app single messages. */
 export function markFields(input: any): { threads: string[]; messages: number[] } {
-  const list = (v: unknown, key: string) => {
-    if (v == null) return [];
-    if (!Array.isArray(v)) throw new ToolError(`"${key}" must be a list.`);
-    return [...new Set(v)];
-  };
-  const threads = list(input?.thread_ids, "thread_ids").map((id) => {
-    if (typeof id !== "string" || !/^[A-Za-z0-9_-]{6,64}$/.test(id)) throw new ToolError(`"${String(id).slice(0, 40)}" is not a Gmail thread id. Take thread ids from the mail service's own answer.`);
-    return id;
-  });
-  const messages = list(input?.mail_app_ids, "mail_app_ids").map((id) => {
-    const n = Number(id);
-    if ((typeof id !== "number" && typeof id !== "string") || !Number.isSafeInteger(n) || n <= 0) throw new ToolError(`"mail_app_ids" must be the numbers mail_search gave.`);
-    return n;
-  });
-  if (!threads.length && !messages.length) throw new ToolError("Give thread_ids (Gmail threads) or mail_app_ids (messages from mail_search) to mark read.");
-  if (threads.length > MAX_MARKED || messages.length > MAX_MARKED) throw new ToolError(`At most ${MAX_MARKED} at a time.`);
-  return { threads, messages };
+  if (!Array.isArray(input?.ids) || !input.ids.length) throw new ToolError('"ids" must be a list of the ids mail_search gave.');
+  const messages = new Set<number>();
+  const threads = new Set<string>();
+  for (const id of input.ids) {
+    const n = macNumber(id);
+    const own = n === undefined ? serviceId(id) : undefined;
+    if (n !== undefined) messages.add(n);
+    // A message's own id stands for the thread it is in.
+    else if (own !== undefined) threads.add(remembered(own)?.thread ?? own);
+    else throw new ToolError(`"${String(id).slice(0, 40)}" is not the id of a message. Use the ids mail_search gave.`);
+  }
+  if (threads.size > MAX_MARKED || messages.size > MAX_MARKED) throw new ToolError(`At most ${MAX_MARKED} at a time.`);
+  return { threads: [...threads], messages: [...messages] };
 }
+
+/** How a plan goes out through the connected service: which of its actions, and with what. */
+async function throughService(mode: "draft" | "send", p: MailPlan, ctx: TurnContext): Promise<string> {
+  const tools = [...(googleEnabled() ? googleTools : []), ...(await connected())];
+  const rest = { ...(p.to.length > 1 ? { extra_recipients: p.to.slice(1) } : {}), ...(p.cc.length ? { cc: p.cc } : {}), ...(p.bcc.length ? { bcc: p.bcc } : {}), is_html: false };
+  // Google's own sign-in, or the connector: whichever is there. Each is given exactly what the card showed.
+  const ways: Array<[string, Record<string, unknown>]> = [
+    mode === "send" && p.reply?.thread
+      ? ["GMAIL_REPLY_TO_THREAD", { thread_id: p.reply.thread, recipient_email: p.to[0], message_body: p.body, ...rest }]
+      : mode === "send"
+        ? ["GMAIL_SEND_EMAIL", { recipient_email: p.to[0], ...rest, subject: p.subject, body: p.body }]
+        : ["GMAIL_CREATE_EMAIL_DRAFT", { recipient_email: p.to[0], ...rest, ...(p.reply?.thread ? { thread_id: p.reply.thread } : { subject: p.subject }), body: p.body }],
+    ...(p.bcc.length ? [] : [[mode === "send" ? "gmail_send" : "gmail_create_draft", { to: p.to.join(", "), ...(p.cc.length ? { cc: p.cc.join(", ") } : {}), subject: p.subject, body: p.body, ...(p.reply ? { reply_to_message_id: String(p.reply.id) } : {}) }] as [string, Record<string, unknown>]]),
+  ];
+  const way = ways.find(([name]) => tools.some((t) => t.name === name));
+  if (!way) throw new ToolError(`NOT DONE: ${accountName(p.account)} can't ${mode === "send" ? "send" : "save a draft"} just now.`);
+  const [name, input] = way;
+  if (loadPolicy().deny.includes(name)) throw new ToolError(`NOT DONE: ${name} is switched off in their policy.`);
+  try {
+    await tools.find((t) => t.name === name)!.run(input, ctx);
+  } catch (e) {
+    // What the service says when it refuses is its own text.
+    ctx.tainted = true;
+    throw new ToolError(`NOT DONE: ${accountName(p.account)} refused it: ${neutralize(firstLine(e, 200))}`);
+  }
+  return `${mode === "send" ? "Sent" : "Draft saved"} from ${p.account.address || accountName(p.account)} to ${[...p.to, ...p.cc, ...p.bcc].join(", ")}${p.reply ? ", as a reply in that thread" : ""}. ${mode === "send" ? "Do not send it again." : "It has NOT been sent. If they ask to send it, call mail_send with the same fields: that sends a fresh copy, and this draft stays in Drafts for them to delete."}`;
+}
+
+const anyMail = () => on("mail") || Boolean(kv("connected_mail"));
+const sinceOf = (v: unknown) => {
+  const since = typeof v === "string" && v.trim() ? Date.parse(v) : undefined;
+  if (since !== undefined && Number.isNaN(since)) throw new ToolError("since is not a valid ISO 8601 date-time.");
+  return since;
+};
+const wordsIn = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 
 export const mailTools: ToolDef[] = [
   {
     name: "mail_search",
     description:
-      "Search the Mail app on their Mac, which holds every email account the Mac shows (iCloud, and any others added there). Use it for mail that is not in a connected email service, or when a search of the connected one comes up empty. Returns sender, subject, time and a preview; read one in full with mail_read. It cannot move or delete; mail_draft and mail_send write from these accounts.",
+      "Search their email: every account they have, at once (mail_accounts lists them), sent mail included. This is the one to use for anything about their mail; a connected service's own search sees only its one account. Newest first, each with its time, the account, who, subject, how it begins, and its id in square brackets, which mail_read, mail_draft, mail_send and mail_mark_read take. It cannot move or delete.",
     risk: "read",
-    available: () => on("mail"),
+    available: anyMail,
     input_schema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "Words that must all appear in the sender, subject or preview." },
-        from: { type: "string", description: "Part of the sender's name or address." },
-        since: { type: "string", description: "Only mail received after this time, ISO 8601 with a UTC offset." },
+        query: { type: "string", description: "Plain words that must all appear in it. No search operators." },
+        from: { type: "string", description: "Words of the sender's name, or their address." },
+        to: { type: "string", description: "The name or address of someone it went to." },
+        box: { type: "string", enum: ["any", "inbox", "sent"], description: "Default any." },
+        account: { type: "string", description: "Only this account: a name or address from mail_accounts. Leave out to search them all." },
+        since: { type: "string", description: "Only mail after this time, ISO 8601 with a UTC offset." },
         unread_only: { type: "boolean" },
         limit: { type: "integer", description: "Default 20, at most 60." },
       },
     },
-    run(input) {
-      const since = typeof input.since === "string" && input.since.trim() ? Date.parse(input.since) : undefined;
-      if (since !== undefined && Number.isNaN(since)) throw new ToolError("since is not a valid ISO 8601 date-time.");
-      const rows = searchMail({ query: typeof input.query === "string" ? input.query : undefined, from: typeof input.from === "string" ? input.from : undefined, sinceMs: since, unreadOnly: input.unread_only === true, limit: Number(input.limit) || 20 });
-      return rows.length ? renderMail(rows) : "No mail in the Mail app matches that.";
+    async run(input) {
+      const since = sinceOf(input.since);
+      const said = wordsIn(input.account);
+      const account = said ? allAccounts().find((a) => isAccount(a, said)) : undefined;
+      if (said && !account) throw new ToolError(`No email account is called "${said.slice(0, 80)}". The accounts are: ${allAccounts().map((a) => [a.name, a.address].filter(Boolean).join(" | ")).join("; ")}.`);
+      const box = ["inbox", "sent"].includes(input.box) ? input.box : "any";
+      const r = await readEvery({ box, words: wordsIn(input.query), who: wordsIn(input.from), to: wordsIn(input.to), since, unread: input.unread_only === true, limit: Math.min(60, Math.max(1, Number(input.limit) || 20)), ...(account ? { account: account.id } : {}) }, "mail search");
+      const rows = r.messages.slice(0, Math.min(60, Math.max(1, Number(input.limit) || 20)));
+      return [rows.length ? rows.map((m) => mailLine(m)).join("\n") : r.missed.length ? "" : `No mail matches that, in ${account ? accountName(account) : "any account"}.`, missedLine(r)].filter(Boolean).join("\n");
     },
   },
   {
     name: "mail_read",
-    description: "Read one message from the Mail app in full, by the id mail_search gave.",
+    description: "Read one email in full, from any account, by the id mail_search gave.",
     risk: "read",
-    available: () => on("mail"),
-    input_schema: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
-    run: (input) => readMail(Number(requireString({ id: String(input.id ?? "") }, "id"))),
+    available: anyMail,
+    input_schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+    async run(input) {
+      const id = String(input.id ?? "").trim();
+      const n = macNumber(id);
+      if (n !== undefined) return readMail(n);
+      if (!serviceId(id)) throw new ToolError("Use the id mail_search gave.");
+      const { message: m } = await serviceMessage(id);
+      return `Account: ${accountName(m.account)}\nFrom: ${m.from}\nTo: ${m.to.join(", ")}\nDate: ${formatTime(m.at)}\nSubject: ${m.subject}\n\n${m.text.slice(0, 12_000)}${m.text.length > 12_000 ? "\n[cut; the message is longer]" : ""}`;
+    },
   },
   {
     name: "mail_accounts",
-    description: "List the email accounts in the Mail app on their Mac (iCloud and any others added there), by name and address: the accounts mail_draft and mail_send can write from.",
+    description: "List all their email accounts, by name and address: the ones mail_search looks in and mail_draft and mail_send can write from. The first is their main one.",
     risk: "read",
-    // The Mac's own list of the owner's accounts: nobody else wrote any of it.
+    // The owner's own accounts: nobody else wrote any of it.
     untrustedOutput: false,
-    available: () => on("mail"),
+    available: anyMail,
     input_schema: { type: "object", properties: {} },
     run() {
-      const accounts = mailAccounts();
-      if (!accounts.length) return "The Mail app has no mail account on this Mac.";
-      return accounts.map((a) => [a.name || "(no name)", a.address || "(address not known here)"].join(" | ")).join("\n");
+      // A Mac that will not let its mail be read says so, rather than being left out.
+      if (on("mail")) mailAccounts();
+      const list = allAccounts();
+      return list.length ? list.map((a) => [a.name || "(no name)", a.address || "(address not known here)"].join(" | ")).join("\n") : "They have no email account here.";
     },
   },
   {
     name: "mail_draft",
     description:
-      "Write a draft in the Mail app on their Mac, from one of its accounts (iCloud, for one). It is saved in that account's Drafts for them to look at and is NOT sent. With reply_to_id it is a reply inside that thread, with the earlier message quoted underneath; `to` then defaults to the sender. Plain text only, no attachments in this version. To send, use mail_send with the same fields.",
+      "Write a draft from any of their email accounts. It is saved in that account's Drafts for them to look at and is NOT sent. With reply_to_id it is a reply inside that thread; `to` then defaults to the sender. Plain text only, no attachments. To send, use mail_send with the same fields.",
     risk: "write",
     // The owner's own mailbox, nobody else sees it, and it can be undone: no card.
     own: true,
-    available: () => on("mail"),
+    available: anyMail,
     describe: (i) => mailCard("draft", planMail(i)),
     input_schema: mailSchema,
-    async run(input) {
+    async run(input, ctx) {
       const p = planMail(input);
+      if (p.account.via === "connected") return throughService("draft", p, ctx);
       const [, from, id] = (await askMail(mailArgs("draft", p))).split("\t");
       return `Draft saved in the Mail app's Drafts${from ? `, from ${from}` : ""}, to ${p.to.join(", ")}${p.reply ? `, as a reply in the thread of message ${p.reply.id}` : ""}${id ? ` (the Mail app's number for the draft: ${id})` : ""}. It has NOT been sent. If they ask to send it, call mail_send with the same fields: that sends a fresh copy, and this draft stays in Drafts for them to delete.`;
     },
@@ -720,15 +704,16 @@ export const mailTools: ToolDef[] = [
   {
     name: "mail_send",
     description:
-      "Send an email from one of the accounts in the Mail app on their Mac (iCloud, for one). With reply_to_id it is a reply inside that thread, with the earlier message quoted underneath; `to` then defaults to the sender. The user is shown the account, everyone it goes to, the subject and the whole body, and must approve every message, so call this directly when they ask you to send; do not ask for confirmation in chat first. Plain text only, no attachments in this version.",
-    // As with the connected mail service: a new message to nobody but the owner's own addresses is a
-    // note to self. A reply is never judged this way; who it reaches is decided by the thread.
+      "Send an email from any of their accounts. With reply_to_id it is a reply inside that thread; `to` then defaults to the sender. The user is shown the account, everyone it goes to, the subject and the whole body, and must approve every message, so call this directly when they ask you to send; do not ask for confirmation in chat first. Plain text only, no attachments (for one from their connected account with a file, use that service's own action).",
+    // A new message to nobody but the owner's own addresses is a note to self. A reply is never
+    // judged this way; who it reaches is decided by the thread.
     risk: (i) => ((i?.reply_to_id == null || i.reply_to_id === "") && onlyToOwner(i) ? "safe" : "redline"),
-    available: () => on("mail"),
+    available: anyMail,
     describe: (i) => mailCard("send", planMail(i)),
     input_schema: mailSchema,
-    async run(input) {
+    async run(input, ctx) {
       const p = planMail(input);
+      if (p.account.via === "connected") return throughService("send", p, ctx);
       const [, from] = (await askMail(mailArgs("send", p))).split("\t");
       return `Sent${from ? ` from ${from}` : ""} to ${[...p.to, ...p.cc, ...p.bcc].join(", ")}${p.reply ? `, as a reply in the thread of message ${p.reply.id}` : ""}. Do not send it again.`;
     },
@@ -736,26 +721,22 @@ export const mailTools: ToolDef[] = [
   {
     name: "mail_mark_read",
     description:
-      "Mark mail as read once you and they have dealt with it. thread_ids are Gmail threads in the connected mail service (the thread id from its own answers); mail_app_ids are messages in the Mail app on their Mac (the ids mail_search gave). It takes the unread mark off and can do nothing else. At most 50 of each at a time. It is for email only: there is no marking texts or WhatsApp read.",
+      "Mark mail as read, in any account, once you and they have dealt with it, by the ids mail_search gave. It takes the unread mark off and can do nothing else. At most 50 at a time. It is for email only: there is no marking texts or WhatsApp read.",
     risk: "write",
     // The owner's own mailbox, nobody else sees it, and it can be undone: no card.
     own: true,
+    available: anyMail,
     describe(i) {
       const { threads, messages } = markFields(i);
+      // Read by code from the Mac's records or the service's answer; the words are the senders', so they are made harmless.
+      const line = (m: { from: string; subject: string }) => `- ${neutralize(`${m.from}: ${m.subject}`).replace(/\s+/g, " ").slice(0, 160)}`;
       return [
         "Mark as read (takes the unread mark off and changes nothing else)",
-        ...(threads.length ? [`In Gmail, ${threads.length === 1 ? "the thread" : "the threads"}: ${threads.join(", ")}`] : []),
-        // Read from the Mac's own records by code; the words are the senders', so they are made harmless.
-        ...(messages.length ? ["In the Mail app:", ...messages.map((id) => originalMail(id)).map((m) => `- ${neutralize(`${m.from}: ${m.subject}`).replace(/\s+/g, " ").slice(0, 160)}`)] : []),
+        ...threads.map((id) => ((m) => (m ? line(m) : `- the thread ${id}`))(remembered(id))),
+        ...messages.map((id) => line(originalMail(id))),
       ].join("\n");
     },
-    input_schema: {
-      type: "object",
-      properties: {
-        thread_ids: { type: "array", items: { type: "string" }, description: "Gmail thread ids, from the connected mail service's own answers." },
-        mail_app_ids: { type: "array", items: { type: "integer" }, description: "Message ids from mail_search (the Mail app on the Mac)." },
-      },
-    },
+    input_schema: { type: "object", properties: { ids: { type: "array", items: { type: "string" }, description: "The ids mail_search gave." } }, required: ["ids"] },
     async run(input, ctx) {
       const { threads, messages } = markFields(input);
       const said: string[] = [];
@@ -767,13 +748,13 @@ export const mailTools: ToolDef[] = [
         // Exactly this and nothing else, whatever was asked for: the unread label comes off, one thread at a time.
         for (const id of threads) await (async () => tool.run({ thread_id: id, remove_label_ids: ["UNREAD"] }, ctx))().catch(() => void failed.push(id));
         // What the service said when it refused is its text, not ours, and is not passed on.
-        if (failed.length === threads.length) throw new ToolError(`Nothing was marked: Gmail refused ${threads.length === 1 ? "the thread" : `all ${threads.length} threads`}. The ids may be wrong (use the thread id from the mail service's own answer), or the connection may lack permission to change labels.`);
+        if (failed.length === threads.length) throw new ToolError(`Nothing was marked: Gmail refused ${threads.length === 1 ? "the thread" : `all ${threads.length} threads`}. The ids may be wrong (use the ones mail_search gives), or the connection may lack permission to change labels.`);
         said.push(`${threads.length - failed.length} Gmail thread${threads.length - failed.length === 1 ? "" : "s"} marked read.${failed.length ? ` Gmail refused ${failed.length}: ${failed.join(", ")}.` : ""}`);
       }
       if (messages.length) {
         const accounts = mailAccounts();
         const found = messages.map((id) => originalMail(id));
-        const out = await askMail(markReadArgs(found.map((m) => ({ account: accounts.find((a) => a.id === m.account) ?? { id: m.account, name: "", address: "" }, mailbox: m.mailbox, id: m.id })))).catch((e) => {
+        const out = await askMail(markReadArgs(found.map((m) => ({ account: accounts.find((a) => a.id === m.account) ?? { id: m.account, name: "", address: "", via: "mail-app" as const }, mailbox: m.mailbox, id: m.id })))).catch((e) => {
           // What was already done in Gmail is still said.
           if (said.length) throw new ToolError(`${said.join(" ")} The Mail app part was not done. ${(e as Error).message}`);
           throw e;

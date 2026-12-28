@@ -1,8 +1,6 @@
 import { config } from "./config";
-import { connectorTools } from "./connectors";
 import { siteOf } from "./logins";
-import { lookUp } from "./tools";
-import { mailQueryInput, mailTool } from "./tools/brief";
+import { readMail } from "./mailbox";
 import { on, textsSince } from "./tools/mac";
 
 /**
@@ -78,33 +76,8 @@ const spokenCode = (text: string): string | undefined => {
   return best?.code;
 };
 
-async function recentMail(since: number): Promise<Incoming[]> {
-  const tool = mailTool(await connectorTools());
-  if (!tool) return [];
-  const query = `-in:spam -in:trash -in:sent -in:drafts after:${Math.floor(since / 1000)}`;
-  const out = await lookUp(tool, mailQueryInput(tool, query, 8), "sign-in code");
-  const found: Incoming[] = [];
-  if (tool.name === "gmail_search") {
-    for (const block of out.split(/\n\n+/)) {
-      const line = (k: string) => block.match(new RegExp(`^${k}: (.*)$`, "m"))?.[1] ?? "";
-      if (line("from")) found.push({ from: line("from"), text: `${line("subject")}\n${line("snippet")}`, at: Date.parse(line("date")) || Date.now(), kind: "email" });
-    }
-    return found;
-  }
-  const walk = (v: unknown, depth = 0) => {
-    if (!v || typeof v !== "object" || depth > 5) return;
-    if (Array.isArray(v)) return void v.forEach((x) => walk(x, depth + 1));
-    const o = v as Record<string, any>;
-    if (typeof o.subject === "string" && (o.sender || o.from)) {
-      const when = Number(o.messageTimestamp ?? o.internalDate) || Date.parse(String(o.messageTimestamp ?? o.date ?? "")) || Date.now();
-      return void found.push({ from: String(o.sender ?? o.from), text: `${o.subject}\n${String(o.preview?.body ?? o.snippet ?? o.messageText ?? "").slice(0, 2000)}`, at: when, kind: "email" });
-    }
-    for (const x of Object.values(o)) walk(x, depth + 1);
-  };
-  const start = out.indexOf("{");
-  if (start >= 0) walk(JSON.parse(out.slice(start, out.lastIndexOf("}") + 1)));
-  return found;
-}
+/** Mail that has just come in, to any of their accounts. Spam and the bin are never looked at. */
+const recentMail = async (since: number): Promise<Incoming[]> => (await readMail({ box: "received", since, limit: 8 }, "sign-in code")).messages.map((m) => ({ from: m.from, text: `${m.subject}\n${m.text.slice(0, 2000)}`, at: m.at || Date.now(), kind: "email" }));
 
 async function arrived(since: number, withMail: boolean): Promise<Incoming[]> {
   const out: Incoming[] = [];

@@ -1,3 +1,4 @@
+import { accounts } from "../mailbox";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -49,7 +50,7 @@ export function reachBlock(): string {
   return [
     folders().length ? `- Files: on. You can find and read (not change) files in ${folders().join(", ")} with files_find and files_read.` : "- Files: off. No folder has been opened to you.",
     `- Claude Code's memory (claude_code_memory): ${config.claudeMemory ? "on" : "off"}.`,
-    app("mail", "The Mail app on the Mac (mail_search)"),
+    `- Email accounts, all searched, read and written from alike with the mail_ tools: ${accounts().map((a) => [a.name, a.address].filter(Boolean).join(" ")).join("; ") || "none"}.`,
     app("photos", "Their photo library (photos_find)"),
     app("music", "Spotify on the Mac (music)"),
     ...(whatsappStore() ? ["- WhatsApp: what you see of a chat is what was first sent. A message edited afterwards may still show its old words, and a deleted one may still show. A file someone shared is opened in two steps: download it (the WhatsApp download tool), then read it with whatsapp_file_read."] : []),

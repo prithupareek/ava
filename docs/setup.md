@@ -291,13 +291,14 @@ npm run mac-setup
 checks each one and prints how much it can see (counts only). Then list the ones you want in `.env`, for example
 `MAC_APPS=contacts,messages,calendar`, and restart.
 
-**Mail from the Mail app's accounts (iCloud and others).** "Draft a reply to Dana's email in
+**Writing mail, from any account.** One set of actions covers the connected Gmail and the accounts
+in the Mail app (iCloud and others). "Draft a reply to Dana's email in
 iCloud" saves a draft in that account's Drafts, quoted and in the thread, and sends nothing;
 "send it" sends. Sending is a red line: every message gets a card showing the account it leaves
 from, everyone it goes to, the subject and the whole text, and then 20 seconds to cancel. A
-draft asks once unless you allow drafts for good. With more than one account in Mail, a new
-message has to say which account; a reply always leaves from the account the message arrived
-in. Plain text only, no attachments yet. The first time, macOS asks whether the terminal app
+draft needs no approval. A new message goes from the connected account unless you name another
+(with none connected and several in Mail, it asks which); a reply always leaves from the account
+the message arrived in. Plain text only, no attachments yet. The first time, macOS asks whether the terminal app
 may control Mail: choose Allow (`npm run mac-setup mail` asks that question and checks the
 answer; it is under System Settings > Privacy & Security > Automation afterwards).
 

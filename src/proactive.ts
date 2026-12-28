@@ -2,7 +2,7 @@ import { canSendVoice, notify } from "./notify";
 import { waitLine, waitsNow } from "./waiting-on";
 import { modelWorkedSince } from "./health";
 import { plainWords } from "./tools/schedule";
-import { followedAccounts } from "./mac-mail";
+import { Via, mailLine, readMail } from "./mailbox";
 import { begun, ended } from "./inbox";
 import { dueWords, openList } from "./tools/open";
 import { waSince, whatsappOn } from "./whatsapp";
@@ -17,9 +17,8 @@ import { all, get, kv, run, setKv } from "./db";
 import { incident } from "./feedback";
 import { refreshHome, refreshKnowledge } from "./home";
 import { activityDigest, weekInReview } from "./review";
-import { agenda, mailLines, mailTool, whatsappReader } from "./tools/brief";
+import { agenda, whatsappReader } from "./tools/brief";
 import { on, textsSentSince, textsSince } from "./tools/mac";
-import { renderMail, searchMail, sentMailLines } from "./tools/mail";
 import { lookUp } from "./tools";
 import { callOwner } from "./tools/calls";
 import { ToolDef, ToolError, firstLine, neutralize, parseUntil, requireString, untrusted } from "./tools/types";
@@ -57,8 +56,6 @@ const URGENCY = `If something here cannot wait an hour (someone needs an answer 
 // run has read outside content from its first word, so it can look things up and close what is
 // done, and everything else it wants to change comes to the owner as a card.
 
-const AUTOMATED = /no-?reply|do-?not-?reply|notifications?@|newsletter|mailer|marketing|updates?@|info@|news@|hello@|support@|billing@|receipts?@|digest|bounce|team@/i;
-
 interface Section {
   title: string;
   lines: string[];
@@ -78,20 +75,20 @@ async function activitySince(since: number): Promise<Section[]> {
       out.push({ title, lines: [], failed: true });
     }
   };
-  const after = Math.floor(since / 1000);
   // A look that covers a whole night reads more of each place than one that covers ten minutes.
   const x = Date.now() - since > 2 * 3600_000 ? 4 : 1;
-  const tools = await connectorTools();
-  const mail = mailTool(tools);
-  if (on("mail")) await add("Email received (Mail app on the Mac)", () => searchMail({ sinceMs: since, inboxOnly: true, limit: 25 * x, accounts: followedAccounts().map((a) => a.id) }).filter((m) => !AUTOMATED.test(m.from)).map((m) => renderMail([m])));
-  // What they sent from the Mail app themselves (their iCloud account, say), so a reply they have already written is not offered to them again.
-  if (on("mail")) await add("Email they sent (Mail app on the Mac)", () => sentMailLines(since, 15 * x, followedAccounts().map((a) => a.id)));
-  if (mail) {
-    // Everything Gmail has not filed as advertising, social networks or mailing lists. Its
-    // "primary" tab alone is too narrow: on many accounts mail from people, bookings and
-    // bills is filed under "updates", and a search for primary finds nothing at all.
-    await add("Email received", () => mailLines(mail, `in:inbox -category:promotions -category:social -category:forums after:${after}`, 25 * x));
-    await add("Email they sent", () => mailLines(mail, `in:sent after:${after}`, 15 * x, true));
+  // Every email account, by the same rules. What was sent to many at once is left out, and nothing
+  // else: bookings, bills and people who write from an address like hello@ all count. The accounts
+  // reached one way are asked apart from the others, so that one that fails does not hide them.
+  const mail = (via: Via, box: "inbox" | "sent", limit: number) => async () => {
+    const r = await readMail({ via, box, people: true, since, limit }, "catch-up");
+    if (r.missed.length) throw new Error(r.missed[0].why);
+    return r.messages.filter((m) => m.at >= since).map((m) => mailLine(m));
+  };
+  for (const [via, where] of [["connected", ""], ["mail-app", " (through the Mail app)"]] as const) {
+    await add(`Email received${where}`, mail(via, "inbox", 25 * x));
+    // So a reply they have already written is not offered to them again.
+    await add(`Email they sent${where}`, mail(via, "sent", 15 * x));
   }
   if (on("messages")) {
     // They read their own texts. One they have already answered is marked, so nobody retells it to them.

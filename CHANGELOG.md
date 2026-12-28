@@ -34,6 +34,14 @@ still ahead.
 
 ### Changed
 
+- **Every email account is one kind of thing.** Gmail through a connected service and the accounts in
+  the Mac's Mail app (iCloud, work) used to be read, sorted and written from by separate code in each
+  place that wanted mail, and the second kind came off worse in several. There is now one form for
+  an account, one for a message, and one reader. Who is waiting, the regular look, the catch-up,
+  "search everything", watches, sign-in codes and to-dos about a reply all ask it. `mail_search`
+  looks in every account at once, sent mail included, without regard to accents; `mail_read`,
+  `mail_draft`, `mail_send` and `mail_mark_read` work on any of them, by the id it gives. What needs
+  your approval has not changed. Sending from Gmail through `mail_send` has not been tried for real.
 - **Calls have a new voice, which starts speaking almost at once.** Kokoro is replaced by
   [Phonon](https://huggingface.co/gradium/phonon-31m-en) (Gradium, Apache 2.0), still on this
   computer. A sentence plays while the rest of it is being made, so what took half a second to
@@ -191,6 +199,13 @@ group conversations by the ids used, and it does; no message was sent to a real 
 
 ### Fixed
 
+- **Mail from a person could be taken for a machine's.** Anyone writing from an address like hello@ or
+  info@ their own name was left off the list of who is waiting, and out of the regular look when it came
+  to an account in the Mail app. Now only addresses that are plainly a machine's are left out; mail
+  sent to a list is told by its own headings; and the rest is judged by what it says.
+- Mail sent from an account in the Mail app is found by who it went to, and a reply sent from there
+  closes the to-do about it, as in Gmail. A name written to look like someone else's address is no
+  longer read as the address.
 - **A task that is handed over is worked on in one place.** Asked in the chat about work that
   belongs to a later day, the assistant scheduled a second version of it. The work can now wait
   for a day by itself and look again then, the chat passes on what is said about it, and a

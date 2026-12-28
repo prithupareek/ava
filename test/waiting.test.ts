@@ -121,7 +121,7 @@ test("mail: the last word is found in what was sent, and an answer filed away or
   setConnectorTools([{ name: "GMAIL_FETCH_EMAILS", description: "", risk: "read", service: "gmail", input_schema: { type: "object" }, run: (i: any) => {
     queries.push(i.query);
     // Bo answered in the thread, which was then filed; Di in a mail of her own.
-    return JSON.stringify({ messages: /in:sent/.test(i.query) ? sent : /^from:/.test(i.query) ? [mail({ id: "r1", t: "B", from: "Bo <bo@work.test>", to: "sam@home.test", h: 5 }), mail({ id: "r2", t: "Z", from: "Di <di@work.test>", to: "sam@home.test", h: 6 })] : [] });
+    return JSON.stringify({ messages: /^in:sent/.test(i.query) ? sent : /^from:/.test(i.query) ? [mail({ id: "r1", t: "B", from: "Bo <bo@work.test>", to: "sam@home.test", h: 5 }), mail({ id: "r2", t: "Z", from: "Di <di@work.test>", to: "sam@home.test", h: 6 })] : [] });
   } } as any]);
   const { rows, missed } = await conv.lastWords(21, now);
   assert.deepEqual(missed, []);

@@ -1,12 +1,9 @@
-import { connectorTools } from "./connectors";
 import { all, get, run } from "./db";
+import { readMail } from "./mailbox";
 import type { Waiting } from "./needs-reply";
 import { notify } from "./notify";
 import { conversationOf } from "./replies";
 import { logOn } from "./todo";
-import { lookUp } from "./tools";
-import { mailQueryInput, mailTool } from "./tools/brief";
-import { googleTools } from "./tools/google";
 import { settle } from "./tools/open";
 
 /**
@@ -36,28 +33,11 @@ const isThem = (who: string, name: string) => {
   return wordsOf(name).every((w) => have.includes(w));
 };
 
-/** The newest mail conversation with someone of that name, wherever it is filed: one they put away or threw away by mistake is still owed an answer. */
-async function mailWith(name: string): Promise<string | undefined> {
-  const tool = mailTool([...googleTools, ...(await connectorTools())]);
-  if (!tool) return undefined;
-  const answer = await lookUp(tool, mailQueryInput(tool, `from:(${wordsOf(name).join(" ")}) in:anywhere -in:spam newer_than:45d`, 15), "whose reply is owed");
-  let best: { at: number; thread: string } | undefined;
-  const walk = (o: any, depth = 0) => {
-    if (!o || typeof o !== "object" || depth > 6) return;
-    if (Array.isArray(o)) return void o.forEach((x) => walk(x, depth + 1));
-    if (typeof o.threadId === "string" && (o.sender || o.from)) {
-      const at = Number.isFinite(Number(o.messageTimestamp)) ? Number(o.messageTimestamp) : Date.parse(String(o.messageTimestamp ?? "")) || 0;
-      if (isThem(String(o.sender ?? o.from), name) && at > (best?.at ?? 0)) best = { at, thread: o.threadId };
-      return;
-    }
-    Object.values(o).forEach((x) => walk(x, depth + 1));
-  };
-  try {
-    walk(JSON.parse(answer.slice(answer.indexOf("{"), answer.lastIndexOf("}") + 1)));
-  } catch {
-    return undefined;
-  }
-  return best && `email:${best.thread}`;
+/** The newest mail conversation with someone of that name, in any account and wherever it is filed: one they put away or threw away by mistake is still owed an answer. */
+async function mailWith(name: string, now: number): Promise<string | undefined> {
+  const r = await readMail({ box: "anywhere", who: wordsOf(name).join(" "), since: now - 45 * 24 * 3600_000, limit: 15 }, "whose reply is owed");
+  const theirs = r.messages.find((m) => !m.mine && isThem(m.from, name));
+  return theirs && `email:${theirs.thread}`;
 }
 
 const looked = new Map<number, number>();
@@ -78,7 +58,7 @@ export async function tieTodos(rows: Waiting[], now = Date.now()): Promise<Waiti
     const here = rows.filter((w) => !w.invite && isThem(w.who.replace(/ in (?:the group )?".*$/, ""), name));
     let key: string | undefined = here.length === 1 ? here[0].key : undefined;
     try {
-      if (!key && !/^(?:text|message|whatsapp)\b/i.test(String(t.text))) key = await mailWith(name);
+      if (!key && !/^(?:text|message|whatsapp)\b/i.test(String(t.text))) key = await mailWith(name, now);
       looked.set(Number(t.id), now);
     } catch (e) {
       console.warn(`[list] could not look for the conversation a to-do is about: ${(e as Error).message.slice(0, 120)}`);

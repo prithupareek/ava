@@ -6,6 +6,7 @@ import { kv, setKv } from "./db";
 import { leftOut } from "./calendars";
 import { notify } from "./notify";
 import { calendarNames, on } from "./tools/mac";
+import { accounts, macAccounts } from "./mailbox";
 import { indexFile, mailAccounts } from "./tools/mail";
 import { whatsappOn } from "./whatsapp";
 
@@ -57,8 +58,7 @@ async function tendMail(now = Date.now()): Promise<void> {
 /** The accounts that only come in while the Mail app is open, when it is not. */
 export async function mailStopped(now = Date.now()): Promise<{ names: string[]; since: number } | undefined> {
   if (!on("mail") || (await mailRunning(now))) return undefined;
-  const connected = (kv("connected_mail") ?? "").toLowerCase();
-  const names = mailAccounts().filter((a) => a.address.toLowerCase() !== connected).map((a) => a.name || a.address);
+  const names = macAccounts().map((a) => a.name || a.address);
   // Closed a moment ago is not worth a word: it may be on its way back.
   const since = mailLastWrote();
   return names.length && now - since > 20 * 60_000 ? { names, since } : undefined;
@@ -67,17 +67,15 @@ export async function mailStopped(now = Date.now()): Promise<{ names: string[]; 
 export async function accountsSeen(now = Date.now()): Promise<Account[]> {
   const out: Account[] = [];
   const services = connectedServices();
-  const connected = (kv("connected_mail") ?? "").toLowerCase();
-  let macs: ReturnType<typeof mailAccounts> = [];
   try {
-    macs = on("mail") ? mailAccounts() : [];
+    if (on("mail")) mailAccounts();
   } catch {
     out.push({ name: "Mail on this Mac", detail: "can't be read just now", ok: false });
   }
-  const open = macs.length ? await mailRunning(now) : true;
-  if (connected && !macs.some((a) => a.address.toLowerCase() === connected)) out.push({ name: connected, detail: "mail, read directly", ok: true });
-  for (const a of macs) {
-    const direct = a.address.toLowerCase() === connected;
+  const mails = accounts();
+  const open = mails.some((a) => a.via === "mail-app") ? await mailRunning(now) : true;
+  for (const a of mails) {
+    const direct = a.via === "connected";
     out.push({ name: [a.name, a.address].filter(Boolean).join(", "), detail: direct ? "mail, read directly" : open ? "mail, through the Mail app" : `mail has stopped: the Mail app is closed, and nothing has come in since ${formatTime(mailLastWrote())}`, ok: direct || open });
   }
   if (on("messages")) out.push({ name: "Messages", detail: "iMessage and texts", ok: true });

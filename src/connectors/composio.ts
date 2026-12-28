@@ -53,7 +53,9 @@ export async function loadComposio(): Promise<{ services: string[]; tools: ToolD
           const out = JSON.stringify(calendar ? withoutLeftOut(res.data) : res.data);
           // Names are learned from the whole answer, before it is cut down for the model.
           learnLabels(out);
-          return out.length > MAX_OUTPUT && !ctx?.whole ? `${out.slice(0, MAX_OUTPUT)}\n[output cut at ${MAX_OUTPUT} characters; ask for less at a time]` : out;
+          // A search of this one account must not be taken for a search of all their mail.
+          const oneOf = !ctx?.whole && /^GMAIL_(?:FETCH_EMAILS|LIST_THREADS)$/.test(t.slug) ? "\n[This looked in one email account only. mail_search looks in every account they have.]" : "";
+          return oneOf ? `${out.slice(0, MAX_OUTPUT)}${out.length > MAX_OUTPUT ? `\n[output cut at ${MAX_OUTPUT} characters; ask for less at a time]` : ""}${oneOf}` : out.length > MAX_OUTPUT && !ctx?.whole ? `${out.slice(0, MAX_OUTPUT)}\n[output cut at ${MAX_OUTPUT} characters; ask for less at a time]` : out;
         },
       });
     }

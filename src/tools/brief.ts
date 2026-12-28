@@ -1,4 +1,4 @@
-import { followedAccounts } from "../mac-mail";
+import { mailLine, missedLine, nameOf, readMail } from "../mailbox";
 import { waitWords, waitsNow } from "../waiting-on";
 import { leftOut } from "../calendars";
 import { nextInProject } from "../todo";
@@ -11,7 +11,6 @@ import { all, kv, setKv } from "../db";
 import { googleEnabled, googleTools } from "./google";
 import { birthdaysSoon } from "./life";
 import { calendarEvents, calendarNames, on, textsSentSince, textsSince } from "./mac";
-import { renderMail, searchMail, sentMailLines } from "./mail";
 import { lookUp } from "./index";
 import { ToolDef, ToolError, firstLine } from "./types";
 
@@ -160,43 +159,9 @@ export function renderAgenda(items: AgendaItem[], withIds = false): string {
   return lines.join("\n");
 }
 
-/** Sender, subject and a line of each message in whatever a mail service returned. */
-export const mailTool = (tools: ToolDef[]) => (googleEnabled() ? googleTools.find((t) => t.name === "gmail_search") : undefined) ?? tools.find((t) => /^GMAIL_FETCH_EMAILS$/i.test(t.name));
-
-/** What a mail search is asked, in the shape that tool takes. */
-export const mailQueryInput = (tool: ToolDef, query: string, max: number) => (tool.name === "gmail_search" ? { query, max_results: max } : { query, max_results: max, verbose: false, include_payload: false });
-
 /** The tool that reads WhatsApp messages, when WhatsApp is connected. */
 export const WHATSAPP_MESSAGES = /whatsapp.*list_messages/i;
 export const whatsappReader = (tools: ToolDef[]) => tools.find((t) => WHATSAPP_MESSAGES.test(t.name));
-
-/** One search of their mail, as a line per message. For sent mail the line says who it went to. */
-export async function mailLines(tool: ToolDef, query: string, max: number, sent = false): Promise<string[]> {
-  const text = await lookUp(tool, mailQueryInput(tool, query, max), "catch-up");
-  const start = text.indexOf("{");
-  if (start < 0) return text.trim() ? [text.slice(0, 4000)] : [];
-  return mailIn(JSON.parse(text.slice(start, text.lastIndexOf("}") + 1)), [], 0, sent);
-}
-
-function mailIn(json: unknown, out: string[] = [], depth = 0, sent = false): string[] {
-  if (!json || typeof json !== "object" || depth > 5) return out;
-  if (Array.isArray(json)) {
-    for (const x of json) mailIn(x, out, depth + 1, sent);
-    return out;
-  }
-  const o = json as Record<string, any>;
-  if (typeof o.subject === "string" && (o.sender || o.from)) {
-    const unread = Array.isArray(o.labelIds) && o.labelIds.includes("UNREAD");
-    const preview = String(o.preview?.body ?? o.snippet ?? o.messageText ?? "").replace(/\s+/g, " ").slice(0, 200);
-    const when = o.messageTimestamp || o.internalDate || o.date;
-    const at = when ? formatTime(Number.isFinite(Number(when)) ? Number(when) : Date.parse(String(when))) : "";
-    if (sent) out.push(`${at ? `${at} | ` : ""}to ${String(o.to ?? "").replace(/\s*<[^>]*>/g, "").slice(0, 120) || "(unknown)"}: ${o.subject}${preview ? `\n    ${preview}` : ""}`);
-    else out.push(`${unread ? "unread | " : ""}${at ? `${at} | ` : ""}${String(o.sender ?? o.from).replace(/\s*<[^>]*>/, "")}: ${o.subject}${preview ? `\n    ${preview}` : ""}`);
-    return out;
-  }
-  for (const x of Object.values(o)) mailIn(x, out, depth + 1, sent);
-  return out;
-}
 
 const DAY = 24 * 3600_000;
 
@@ -233,21 +198,19 @@ export const briefTools: ToolDef[] = [
           const a = await agenda(Math.min(now, startOfToday), now + 2 * DAY);
           return renderAgenda(a.items.filter((i) => i.end >= now - 3600_000)) + (a.problems.length ? `\n(${a.problems.join("; ")})` : "") + (leftOutLine() ? `\n${leftOutLine()}` : "");
         }),
-        section("Email received (connected account; advertising and social-network mail left out)", async () => {
-          const tool = mailTool(tools);
-          if (!tool) return "(No email service is connected.)";
-          // Left out by Gmail's own sorting, so the look fits what matters: a busy inbox is mostly advertising.
-          const lines = await mailLines(tool, `in:inbox -category:promotions -category:social after:${Math.floor(since / 1000)}`, 40);
-          return lines.join("\n");
+        section("Email received, every account (what was sent to many at once is counted, not listed)", async () => {
+          // A busy inbox is mostly advertising: what is addressed to them comes first, and the rest is only named.
+          const [r, all] = await Promise.all([true, false].map((people) => readMail({ box: "inbox", people, since, limit: 60 }, "catch-up")));
+          if (!r.there.length) return "(No email account is connected.)";
+          const listed = new Set(r.messages.map((m) => m.id));
+          const many = [...new Set(all.messages.filter((m) => !listed.has(m.id) && !m.mine).map((m) => nameOf(m.from)))];
+          return [...r.messages.filter((m) => !m.mine).map((m) => mailLine(m)), many.length ? `(Newsletters and the like, not listed: ${many.slice(0, 15).join(", ").slice(0, 500)}${many.length > 15 ? ` and ${many.length - 15} more` : ""}.)` : "", missedLine(r)].filter(Boolean).join("\n");
         }),
         // What they have already answered, so nothing they dealt with is reported as still waiting on them.
-        section("Email they sent", async () => {
-          const tool = mailTool(tools);
-          if (!tool) return "";
-          return (await mailLines(tool, `in:sent after:${Math.floor(since / 1000)}`, 25, true)).join("\n");
+        section("Email they sent, every account (what is here they have already answered)", async () => {
+          const r = await readMail({ box: "sent", since, limit: 40 }, "catch-up");
+          return [...r.messages.map((m) => mailLine(m)), missedLine(r)].filter(Boolean).join("\n");
         }),
-        ...(on("mail") ? [section("Email (Mail app on the Mac: iCloud and other accounts)", () => renderMail(searchMail({ sinceMs: since, inboxOnly: true, limit: 30, accounts: followedAccounts().map((a) => a.id) })))] : []),
-        ...(on("mail") ? [section("Email they sent from the Mail app (what is here they have already answered)", () => sentMailLines(since, 20, followedAccounts().map((a) => a.id)).join("\n"))] : []),
         ...(on("messages")
           ? [
               section("Texts received", () => {

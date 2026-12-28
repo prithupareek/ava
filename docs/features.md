@@ -90,9 +90,10 @@ Everything here works by text in Telegram and, unless it says otherwise, on a ph
   call-backs become texts. Change the hours with `QUIET_HOURS=22:00-08:00`, or `QUIET_HOURS=off`.
 - "Send me my packing list as a page" gives you a link that stays current as the list changes.
   The same goes for a note you ask to see as a document.
-- It can read the Mail app on your Mac, which covers iCloud mail and any other account added
-  there, and draft, send and reply from those accounts (each send asks first; a draft does not). Add `mail` to
-  `MAC_APPS` in `.env` to switch it on.
+- Every email account works the same way, whether it is connected as a service or only signed in
+  on your Mac (iCloud and any other in the Mail app; add `mail` to `MAC_APPS` in `.env`). Who is
+  waiting on you, the catch-up, searches, watches and sign-in codes cover them all, and it can
+  draft, send and reply from any of them (each send asks first; a draft does not).
 - It makes a Venmo link with the person, amount and note filled in, for you to confirm in the app.
 - Names nearly right ("Annalise" for a contact saved as Annelise) are matched.
 - It starts with a few saved procedures (inbox clean-up, booking an appointment, finding a

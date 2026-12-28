@@ -119,13 +119,13 @@ export const googleTools: ToolDef[] = [
       if (!list.messages?.length) return "No messages match.";
       const msgs = await Promise.all(
         list.messages.map((m: any) =>
-          api("GET", `${GMAIL}/messages/${m.id}`, { params: { format: "metadata", metadataHeaders: ["From", "Subject", "Date"] } }),
+          api("GET", `${GMAIL}/messages/${m.id}`, { params: { format: "metadata", metadataHeaders: ["From", "To", "Subject", "Date"] } }),
         ),
       );
       return msgs
         .map(
           (m: any) =>
-            `id: ${m.id}${m.labelIds?.includes("UNREAD") ? " (unread)" : ""}\nfrom: ${header(m, "From")}\nsubject: ${header(m, "Subject")}\ndate: ${header(m, "Date")}\nsnippet: ${m.snippet}`,
+            `id: ${m.id}${m.labelIds?.includes("UNREAD") ? " (unread)" : ""}\nthread: ${m.threadId ?? m.id}${m.labelIds?.includes("SENT") ? "\nsent: yes" : ""}\nfrom: ${header(m, "From")}\nto: ${header(m, "To")}\nsubject: ${header(m, "Subject")}\ndate: ${header(m, "Date")}\nsnippet: ${m.snippet}`,
         )
         .join("\n\n");
     },
