@@ -3,7 +3,7 @@ import { LastWord, Where, placeOf } from "./conversations";
 import { all, get, run } from "./db";
 import { handedOver } from "./handed";
 import { complete, limitedUntilNow } from "./llm";
-import { Conversation, conversationOf, draftOf, dropDraft, setDraft } from "./replies";
+import { Conversation, conversationOf, draftAskedFor, draftOf, dropDraft, setDraft } from "./replies";
 import { plainWords } from "./tools/schedule";
 import { neutralize, untrusted } from "./tools/types";
 import { dayPlus, daysTo, isDay } from "./todo";
@@ -159,6 +159,8 @@ export function owedConversation(key: string): (Omit<LastWord, "mine"> & { need:
   const o = get("SELECT * FROM owed WHERE key = ? COLLATE NOCASE AND open = 1", key);
   return o && { key: String(o.key), where: o.place, who: String(o.who), at: Number(o.at), preview: String(o.said), count: 1, known: true, need: false };
 }
+/** Who is on the newest mail, for whoever writes the answer: only they can be written to, and an introduction is answered to the person introduced. */
+export const peopleIn = (c: Conversation) => (c.people && c.people.length > 1 ? `\n\nOn the newest email, and so the people an answer can go to: ${c.people.map((p, i) => `${p.name ? `${p.name} <${p.address}>` : p.address}${i ? "" : " (it goes to this one alone unless said otherwise)"}`).join(", ")}` : "");
 export const saidIn = (c: Conversation) => c.messages.map((m) => `[${formatTime(m.at)}] ${m.mine ? "The owner" : m.who}: ${m.text}`).join("\n\n");
 
 /**
@@ -180,8 +182,8 @@ export async function offerNudges(now = Date.now()): Promise<number> {
     const key = w.key.slice(5);
     run("UPDATE owed SET offered = 1 WHERE key = ?", key);
     const c = await conversationOf({ ...owedConversation(key)! }).catch((e) => void console.warn(`[waiting on] could not open a conversation: ${(e as Error).message.slice(0, 120)}`));
-    if (c && !draftOf(key, now)) (setDraft(key, { state: "writing", text: "", note: "", at: now }, now), opened.push(key));
-    parts.push(`<waiting_on key="${neutralize(key).replace(/"/g, "'")}" who="${neutralize(w.who).replace(/"/g, "'")}" where="${w.where}" asked="${formatTime(w.at)}"${w.what ? ` for="${neutralize(w.what).replace(/"/g, "'")}"` : ""}>\n${untrusted("the conversation", c ? saidIn(c) : w.said)}\n</waiting_on>`);
+    if (c && !draftOf(key, now)) (draftAskedFor(key, (c.people ?? []).map((p) => p.address)), setDraft(key, { state: "writing", text: "", note: "", at: now }, now), opened.push(key));
+    parts.push(`<waiting_on key="${neutralize(key).replace(/"/g, "'")}" who="${neutralize(w.who).replace(/"/g, "'")}" where="${w.where}" asked="${formatTime(w.at)}"${w.what ? ` for="${neutralize(w.what).replace(/"/g, "'")}"` : ""}>\n${untrusted("the conversation", c ? saidIn(c) + peopleIn(c) : w.said)}\n</waiting_on>`);
   }
   const { reportToMain } = await import("./agent");
   try {

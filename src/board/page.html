@@ -215,7 +215,7 @@ textarea.f{min-height:72px;resize:none;display:block}::placeholder{color:#71726d
 .clip{max-height:176px;overflow:hidden;position:relative}.clip::after{content:"";position:absolute;left:0;right:0;bottom:0;height:56px;background:linear-gradient(rgba(255,255,255,0),#fff)}
 .about{display:flex;gap:7px;align-items:center;justify-self:start;font-weight:600;margin-top:-8px;padding:4px 0}.about svg{width:18px;height:18px;flex:none}.phd{text-align:left;color:var(--mid)}.sug{margin:6px 0 0;border:1px solid var(--rule)}.sug button{display:block;padding:9px 12px}.sug small{display:block}.re.abt{display:block}
 .write{min-height:132px!important;line-height:24px;overflow:hidden}
-.facts .v.w{overflow-wrap:anywhere}.copy span:first-child{min-width:0;overflow-wrap:anywhere;font-weight:400}.copy i{font-style:normal;font-weight:600;flex:none}
+.facts .v.w{overflow-wrap:anywhere}.facts .ppl .k{flex:0 1 auto;min-width:0;overflow-wrap:anywhere;color:var(--ink)}.facts .ppl select{flex:none}
 .pr time.up{color:var(--late);font-weight:600}
 .row{display:flex;flex-wrap:wrap;gap:0 24px}
 .toast{position:absolute;z-index:12;left:50%;transform:translateX(-50%);bottom:calc(64px + var(--bot));background:var(--ink);color:#fff;border-radius:10px;padding:11px 16px;display:flex;gap:20px;width:max-content;max-width:calc(100% - 32px)}.toast button{font-weight:600;color:#ffb59c;flex:none}
@@ -900,18 +900,25 @@ function replySheet(sh, c, r, ft) {
 }
 /** What they asked for, and whether the answer may have come another way. */
 function owedNote(r) { return add(el("div", "gist"), el("p", "", (r.what ? "You asked for " + r.what : "You wrote last") + "."), r.heard ? el("small", "", r.who.split(" ")[0] + " " + r.heard + ", which may be the answer.") : null, r.told ? el("small", "", "You’ll be told the moment they write.") : null); }
+/** Who a reply goes to as it stands: what was set, or whoever wrote, with everyone else left out. */
+function whomNow(people, w) { return w && ["to", "cc", "bcc"].every(function (f) { return w[f].every(function (a) { return people.some(function (p) { return p.a === a; }); }); }) ? w : { to: people.length ? [people[0].a] : [], cc: [], bcc: [] }; }
+function placeIn(w, a) { return ["to", "cc", "bcc"].filter(function (f) { return w[f].indexOf(a) >= 0; })[0] || ""; }
 /** The draft, to read, change and send. Who it goes to is said by the Mac, never by the draft. */
 function writeSheet(sh, c, r) {
-  var s = sheet, d = r.draft, T = thread(r), ta = el("textarea", "f write"), which = d.own ? "own" : d.at, mine = typed[r.k] && typed[r.k].at === which ? typed[r.k] : (typed[r.k] = { at: which, v: d.text }), can = function () { return Boolean(T && T.to && !T.error && ta.value.trim() && !mine.busy); };
+  var s = sheet, d = r.draft, T = thread(r), ta = el("textarea", "f write"), which = d.own ? "own" : d.at, mine = typed[r.k] && typed[r.k].at === which ? typed[r.k] : (typed[r.k] = { at: which, v: d.text, whom: d.whom }), people = (T && T.people) || [], whom = whomNow(people, mine.whom), can = function () { return Boolean(T && T.to && !T.error && ta.value.trim() && !mine.busy && (!people.length || whom.to.length)); };
   var H = bar(r.owed ? "Follow up" : "Reply", "Send", function () {
     if (!can()) return; clearTimeout(mine.t); sheet = null; delete typed[r.k]; d.text = ta.value;
-    change("To " + r.who.split(" ")[0] + (S.hold ? ", going out in " + S.hold + " seconds" : ""), off(r), { a: "reply_send", k: r.k, text: ta.value, to: T.print, all: Boolean(s.copy), from: s.from });
+    var one = people.filter(function (p) { return p.a === whom.to[0]; })[0], first = one && one !== people[0] ? (one.n ? one.n.split(" ")[0] : one.a) : r.who.split(" ")[0];
+    change("To " + first + (whom.to.length > 1 ? " and " + some(whom.to.length - 1, "other") : "") + (S.hold ? ", going out in " + S.hold + " seconds" : ""), off(r), { a: "reply_send", k: r.k, text: ta.value, to: T.print, whom: people.length > 1 ? whom : undefined, from: s.from });
   }, false); H[0].firstChild.textContent = "Close"; H[0].firstChild.onclick = shut; sh.appendChild(H[0]);
   ta.value = mine.v; ta.setAttribute("aria-label", "Your reply"); ta.setAttribute("data-k", "write"); ta.placeholder = "Your reply";
-  var keepIt = function () { clearTimeout(mine.t); d.text = mine.v; tell({ a: "reply_text", k: r.k, text: mine.v }).catch(function () {}); }, E = enhancer(mine, "v", function () { return { a: "enhance", k: r.k, text: mine.v }; }, keepIt, function () { return typed[r.k] === mine; });
+  var keepIt = function () { clearTimeout(mine.t); d.text = mine.v; d.whom = mine.whom; tell({ a: "reply_text", k: r.k, text: mine.v, whom: mine.whom || undefined }).catch(function () {}); }, E = enhancer(mine, "v", function () { return { a: "enhance", k: r.k, text: mine.v }; }, keepIt, function () { return typed[r.k] === mine; });
   ta.disabled = Boolean(mine.busy); ta.oninput = function () { mine.v = ta.value; H[1].disabled = !can(); E.face(); clearTimeout(mine.t); mine.t = setTimeout(keepIt, 900); };
-  var to = add(el("div", "facts"), kv("To", el("span", "v w", T ? T.to || r.who : r.who))); if (T && T.subject) to.appendChild(kv("Subject", el("span", "v w", T.subject)));
-  if (T && T.others && T.others.length) { var cp = add(btn("copy", "", function () { s.copy = !s.copy; draw(); }, "copy"), el("span", "", (s.copy ? "Copying " : "Not copying ") + T.others.join(", ")), el("i", "", s.copy ? "Leave out" : "Copy them")); to.appendChild(cp); }
+  var to = el("div", "facts");
+  // One person: said plainly. More: each with where they are, set by the owner, or by the draft for the owner to see.
+  if (people.length > 1) people.forEach(function (p) { var L = kv(p.n || p.a, sel([["to", "To"], ["cc", "Cc"], ["bcc", "Bcc"], ["", "Leave out"]], placeIn(whom, p.a), "Where " + (p.n || p.a) + " goes", function (v) { mine.whom = { to: [], cc: [], bcc: [] }; people.forEach(function (q) { var f = q === p ? v : placeIn(whom, q.a); if (f) mine.whom[f].push(q.a); }); if (mine.whom.to.length) keepIt(); draw(); }), p.n ? p.a : null); L.className = "ppl"; to.appendChild(L); });
+  else to.appendChild(kv("To", el("span", "v w", T ? T.to || r.who : r.who)));
+  if (T && T.subject) to.appendChild(kv("Subject", el("span", "v w", T.subject)));
   var theirs = el("div"), last = T && T.m ? T.m[T.m.length - 1] : null, more = null;
   if (last) {
     var i = T.m.length - 1; while (i > 0 && !T.m[i].mine && !T.m[i - 1].mine) i--; if (T.m[i].mine) i = T.m.length - 1;
@@ -920,7 +927,7 @@ function writeSheet(sh, c, r) {
     if (!s.full) { more = btn("link q", "Show all of it", function () { s.full = true; draw(); }); more.hidden = true; theirs.appendChild(more); var fit = function () { if (box.scrollHeight > 230) { box.classList.add("clip"); more.hidden = false; } }; setTimeout(fit); box.addEventListener("load", fit, true); }
   } else theirs = said(r, T, false);
   var before = last && i > 0 ? (s.all ? T.m.slice(0, i).reverse().reduce(function (u, m) { return add(u, oneSaid(m, r.k)); }, add(el("div", "msgs"), el("p", "cap", "Before that, newest first"))) : btn("link q", "Show " + some(i, "earlier message"), function () { s.all = true; draw(); })) : null;
-  add(c, to, r.owed ? owedNote(r) : gist(r, T), theirs, T && T.error ? el("p", "cap", T.error + (T.tries < 6 ? " Trying again." : "")) : null, add(el("div"), d.note ? el("p", "cap", d.note) : el("span", "cap", d.text && !d.own ? S.name + "\u2019s draft, yours to change" : r.owed ? "Your follow-up" : "Your reply"), grow(ta)),
+  add(c, to, people.length > 1 && !whom.to.length ? el("p", "cap", "Put someone in To to send it.") : null, r.owed ? owedNote(r) : gist(r, T), theirs, T && T.error ? el("p", "cap", T.error + (T.tries < 6 ? " Trying again." : "")) : null, add(el("div"), d.note ? el("p", "cap", d.note) : el("span", "cap", d.text && !d.own ? S.name + "\u2019s draft, yours to change" : r.owed ? "Your follow-up" : "Your reply"), grow(ta)),
     add(el("div", "row"), E.b, btn("btn", d.text ? "Draft it again" : "Draft it for me", function () { var had = ta.value.trim(); clearTimeout(mine.t); delete typed[r.k]; change(had ? "Writing another" : "", function () { r.draft = { st: "writing" }; }, { a: "reply_draft", k: r.k }); }), btn("btn", "Throw away", function () { sheet = null; delete typed[r.k]; change("Draft thrown away", function () { r.draft = null; }, { a: "reply_drop", k: r.k }); }), aboutRow(r.k, r.who)), before); H[1].disabled = !can();
 }
 function aboutRow(k, t) { var b = aboutIt(k, t); b.className = "btn"; b.textContent = "Chat about this"; return b; }

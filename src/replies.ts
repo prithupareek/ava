@@ -31,19 +31,37 @@ export interface Said {
   /** The names of files sent with it that are not pictures. */
   files?: string[];
 }
+/** Who a mail goes to, and how: addresses that are on the mail being answered, and no others. */
+export interface Whom {
+  to: string[];
+  cc: string[];
+  bcc: string[];
+}
 export interface Conversation {
   /** Who the answer goes to, as shown beside it. */
   to: string;
   subject?: string;
-  /** Others on a mail thread, who are copied only when the owner says so. */
+  /** Others on a mail thread, who get the answer only when the owner says so. */
   others: string[];
+  /** Everyone an answer to a mail can go to, first the one it goes to unless the owner says otherwise. The names are what the mail calls them. */
+  people?: Array<{ address: string; name: string }>;
   messages: Said[];
   /** Pictures sent in it, by the id its messages show them under. Fetched when they are looked at, and always handed on as a JPEG this Mac has made. */
   pictures: Map<string, () => Promise<Buffer>>;
   /** Changes when who it goes to changes: what is sent goes to exactly who was shown. */
   print: string;
   tool: ToolDef;
-  input: (text: string, all: boolean) => Record<string, unknown>;
+  input: (text: string, whom?: Whom) => Record<string, unknown>;
+}
+/** Who it is to go to, from what the page or a draft says: only people on that mail, each once, and somebody in "To". Nothing at all when it is not that. */
+export function whomOf(people: string[], v: unknown): Whom | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const there = new Set(people.map((a) => a.toLowerCase()));
+  const seen = new Set<string>();
+  const list = (x: unknown) => (Array.isArray(x) ? x : typeof x === "string" ? x.split(/[,;]/) : []).map((a) => String(a).trim().toLowerCase()).filter(Boolean);
+  const whom: Whom = { to: list((v as any).to), cc: list((v as any).cc), bcc: list((v as any).bcc) };
+  const all_ = [...whom.to, ...whom.cc, ...whom.bcc];
+  return whom.to.length && all_.every((a) => there.has(a) && !seen.has(a) && seen.add(a)) ? whom : undefined;
 }
 
 /** Reading over the internet fails for a moment now and then. A look-up is safe to repeat, so it is: twice more, a little later each time. */
@@ -148,7 +166,7 @@ const fromMail = (tool: ToolDef): Fetch => async (message_id, attachment_id, fil
 };
 
 /** A mail thread, from the service's answer: its messages, and who an answer to the newest one from someone else goes to. */
-export function mailThread(text: string, own: string[] = config.ownerEmails, fetchFile?: Fetch, binned = false): Pick<Conversation, "subject" | "messages" | "pictures"> & { to: string; address: string; others: string[] } {
+export function mailThread(text: string, own: string[] = config.ownerEmails, fetchFile?: Fetch, binned = false): Pick<Conversation, "subject" | "messages" | "pictures"> & { to: string; address: string; others: string[]; people: Array<{ address: string; name: string }> } {
   const raw = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
   const list: any[] = [];
   const walk = (o: any, depth = 0) => {
@@ -176,13 +194,14 @@ export function mailThread(text: string, own: string[] = config.ownerEmails, fet
   if (!address) throw new ToolError("The address to answer could not be read.");
   const others = [...new Set([...addresses(from), ...addresses(header(last, "to") || last.to), ...addresses(header(last, "cc"))])].filter((a) => a !== address && !me.has(a)).slice(0, 30);
   const name = nameIn(from);
+  const names = new Map([from, header(last, "to") || String(last.to ?? ""), header(last, "cc")].flatMap((l) => l.match(/(?:"[^"]*"|[^,"])+/g) ?? []).flatMap((one) => ((a) => (a.length === 1 && !nameIn(one.trim()).includes("@") ? [[a[0], nameIn(one.trim()).slice(0, 80)] as [string, string]] : []))(addresses(one))));
   const pictures: Conversation["pictures"] = new Map();
   const heard = new Set(sorted.slice(-40).flatMap((m) => [...telling(htmlOf(m) ? words(fromHtml(htmlOf(m))) : withoutQuoted(String(m.messageText ?? "")))]));
   return {
     pictures,
     // The name is the sender's own claim, so the address is always beside it. An answer that goes somewhere other than the sender is only its address.
     to: addresses(from).includes(address) && !name.includes("@") ? `${name}, ${address}` : address,
-    address, others, subject: String(last.subject ?? header(last, "subject")).trim(),
+    address, others, people: [address, ...others].map((a) => ({ address: a, name: names.get(a) ?? "" })), subject: String(last.subject ?? header(last, "subject")).trim(),
     messages: sorted.slice(-12).map((m) => {
       const body = mailBody(m, pictures, fetchFile, heard);
       // A mail can come only formatted, with no plain words of its own: then they are taken from what it shows.
@@ -196,7 +215,7 @@ const ownAddresses = () => [...config.ownerEmails, ...accounts().map((a) => a.ad
 
 /** The conversation someone is waiting in, and how an answer to it goes out. */
 export async function conversationOf(w: Waiting): Promise<Conversation> {
-  const finish = (c: Omit<Conversation, "print">): Conversation => ({ ...c, print: crypto.createHash("sha256").update(JSON.stringify([w.key, c.to, c.others, c.input("", true)])).digest("hex").slice(0, 24) });
+  const finish = (c: Omit<Conversation, "print">): Conversation => ({ ...c, print: crypto.createHash("sha256").update(JSON.stringify([w.key, c.to, c.others, c.input("")])).digest("hex").slice(0, 24) });
   const id = w.key.slice(w.key.indexOf(":") + 1);
   if (w.key.startsWith("texts:")) {
     const tool = macTools.find((t) => t.name === "texts_send")!;
@@ -245,7 +264,7 @@ export async function conversationOf(w: Waiting): Promise<Conversation> {
     // From an account the Mail app keeps: read from this Mac, and answered through the Mail app, from the account it came to.
     const { account: box, id: number } = macConversation(id.slice(4));
     const { address, ...t } = mailThread(await macThreadJson(box, number), ownAddresses());
-    return finish({ ...t, tool: mailTools.find((x) => x.name === "mail_send")!, input: (body, all) => ({ reply_to_id: `mac-${number}`, to: address, ...(all && t.others.length ? { cc: t.others.join(", ") } : {}), body }) });
+    return finish({ ...t, tool: mailTools.find((x) => x.name === "mail_send")!, input: (body, whom) => ({ reply_to_id: `mac-${number}`, to: whom ? whom.to.join(", ") : address, ...(whom?.cc.length ? { cc: whom.cc.join(", ") } : {}), ...(whom?.bcc.length ? { bcc: whom.bcc.join(", ") } : {}), body }) });
   }
   if (w.key.startsWith("email:")) {
     const reader = tools.find((t) => t.name === "GMAIL_FETCH_MESSAGE_BY_THREAD_ID");
@@ -253,7 +272,7 @@ export async function conversationOf(w: Waiting): Promise<Conversation> {
     if (!reader || !tool) throw new ToolError("The connected mail can't answer a thread.");
     const files = tools.find((t) => t.name === "GMAIL_GET_ATTACHMENT");
     const { address, ...t } = mailThread(await patiently(() => lookUp(reader, { thread_id: id }, "board")), ownAddresses(), files && fromMail(files), w.tied);
-    return finish({ ...t, tool, input: (message_body, all) => ({ thread_id: id, recipient_email: address, ...(all && t.others.length ? { cc: t.others } : {}), message_body, is_html: false }) });
+    return finish({ ...t, tool, input: (message_body, whom) => ({ thread_id: id, recipient_email: whom ? whom.to[0] : address, ...(whom && whom.to.length > 1 ? { extra_recipients: whom.to.slice(1) } : {}), ...(whom?.cc.length ? { cc: whom.cc } : {}), ...(whom?.bcc.length ? { bcc: whom.bcc } : {}), message_body, is_html: false }) });
   }
   throw new ToolError("That can't be answered with a message.");
 }
@@ -296,18 +315,23 @@ export interface Draft {
   at: number;
   /** The owner is writing it themselves: nothing was drafted for them. */
   own?: boolean;
+  /** Who it goes to, where that is not simply the one who wrote. */
+  whom?: Whom;
 }
+/** Who is on the mail a draft was asked for: the only people the assistant can suggest it goes to. */
+const onIt = new Map<string, string[]>();
+export const draftAskedFor = (key: string, people: string[]) => void onIt.set(key.toLowerCase(), people);
 const CANT = "I couldn't write this one. You can write it here yourself.";
 export function draftOf(key: string, now = Date.now()): Draft | undefined {
   const d = get("SELECT * FROM reply_drafts WHERE key = ?", key.toLowerCase());
   if (!d) return undefined;
   if (d.state === "writing" && now - Number(d.at) > 6 * 60_000) return { state: "ready", text: "", note: CANT, at: Number(d.at) };
-  return { state: d.state as Draft["state"], text: String(d.text), note: String(d.note), at: Number(d.at), own: Boolean(d.own) };
+  return { state: d.state as Draft["state"], text: String(d.text), note: String(d.note), at: Number(d.at), own: Boolean(d.own), ...(d.whom ? { whom: JSON.parse(String(d.whom)) as Whom } : {}) };
 }
 export function setDraft(key: string, d: Partial<Draft>, now = Date.now()): void {
   const was = draftOf(key, now) ?? { state: "ready", text: "", note: "", at: now };
   const is = { ...was, ...d };
-  run("INSERT INTO reply_drafts (key, state, text, note, at, own) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET state = excluded.state, text = excluded.text, note = excluded.note, at = excluded.at, own = excluded.own", key.toLowerCase(), is.state, is.text, is.note, is.at, is.own ? 1 : 0);
+  run("INSERT INTO reply_drafts (key, state, text, note, at, own, whom) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET state = excluded.state, text = excluded.text, note = excluded.note, at = excluded.at, own = excluded.own, whom = excluded.whom", key.toLowerCase(), is.state, is.text, is.note, is.at, is.own ? 1 : 0, is.whom ? JSON.stringify(is.whom) : null);
 }
 export const dropDraft = (key: string) => void run("DELETE FROM reply_drafts WHERE key = ?", key.toLowerCase());
 /** Writing ended. Whatever was asked for and did not come leaves an empty box, never one that waits for ever. */
@@ -331,6 +355,9 @@ export const draftTools: ToolDef[] = [
       properties: {
         key: { type: "string", description: "The conversation's key, as the message gave it." },
         text: { type: "string", description: "The words of the reply and nothing else: no subject line, no comments." },
+        to: { type: "string", description: "Email only: the addresses it goes to, from the people on that email, separated by commas. Leave out to, cc and bcc when it simply goes to whoever wrote." },
+        cc: { type: "string", description: "Email only: as `to`, for those copied." },
+        bcc: { type: "string", description: "Email only: as `to`, for those in Bcc. Whenever the words say someone is moved to Bcc, they have to be here." },
         note: { type: "string", description: "Only when there is something they must know before sending: one short line, such as what you left open for them to fill in." },
       },
       required: ["key", "text"],
@@ -342,7 +369,11 @@ export const draftTools: ToolDef[] = [
       if (draftOf(key)?.state !== "writing") throw new ToolError("They have not asked for a draft in that conversation on their board, or have taken it back. Nothing was put there.");
       const text = clean(input.text, 8000);
       if (!text) throw new ToolError('"text" is required.');
-      setDraft(key, { state: "ready", text, note: clean(input.note, 240).replace(/\s+/g, " "), at: Date.now() });
+      const said = [input.to, input.cc, input.bcc].some((v) => String(v ?? "").trim());
+      const people = onIt.get(key.toLowerCase()) ?? [];
+      const whom = said ? whomOf(people, input) : undefined;
+      if (said && !whom) throw new ToolError(people.length ? `Nothing was put there. It can only go to people on that email, each in one place, with someone in "to": ${people.join(", ")}.` : 'Nothing was put there. Who it goes to cannot be chosen in this conversation: leave out to, cc and bcc, and do not write that anyone is copied or moved to Bcc.');
+      setDraft(key, { state: "ready", whom, text, note: clean(input.note, 240).replace(/\s+/g, " "), at: Date.now() });
       return "The draft is on their board. They will read it and send it themselves. Say nothing more about it.";
     },
   },

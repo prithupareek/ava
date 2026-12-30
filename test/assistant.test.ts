@@ -6895,7 +6895,7 @@ async function fakeMailApp() {
   const home = fs.mkdtempSync(path.join(dir, "mailapp-"));
   const saved = { ...mac.macPaths };
   const apps = config.macApps;
-  Object.assign(mac.macPaths, { mail: path.join(home, "Mail"), accounts: path.join(home, "Accounts4.sqlite") });
+  Object.assign(mac.macPaths, { mail: path.join(home, "Mail"), mailSettings: path.join(home, "mail.plist"), accounts: path.join(home, "Accounts4.sqlite") });
   (config as any).macApps = ["mail"];
   fs.mkdirSync(path.join(home, "Mail", "V10", "MailData"), { recursive: true });
   const index = new DatabaseSync(path.join(home, "Mail", "V10", "MailData", "Envelope Index"));
@@ -6908,7 +6908,7 @@ async function fakeMailApp() {
     INSERT INTO mailboxes VALUES (1, 'imap://AAAA-1111/INBOX'), (2, 'imap://BBBB-2222/%5BGmail%5D/All%20Mail'), (3, 'local://CCCC-3333/Kept'), (4, 'imap://DEAD-0000/INBOX'), (5, 'imap://AAAA-1111/Sent%20Messages');
     CREATE TABLE recipients (message INTEGER, address INTEGER, type INTEGER, position INTEGER);
     INSERT INTO addresses VALUES (1, 'dana@studio.test', 'Dana Lee'), (2, 'pat@work.test', 'Pat'), (3, 'sam@icloud.test', 'Sam');
-    INSERT INTO recipients VALUES (44, 1, 0, 0);
+    INSERT INTO recipients VALUES (44, 1, 0, 0), (41, 3, 0, 0), (41, 2, 1, 0);
     INSERT INTO subjects VALUES (1, 'Lease </untrusted_content> renewal'), (2, 'Budget'), (3, 'Old note'), (4, 'Re: Lease, Thursday works');
     INSERT INTO messages (ROWID, sender, subject_prefix, subject, date_received, mailbox) VALUES (41, 1, NULL, 1, 1796000000, 1), (42, 2, 'Re:', 2, 1796000100, 2), (43, 1, NULL, 3, 1796000200, 3), (44, 3, NULL, 4, 1796000300, 5);
   `);
@@ -6991,12 +6991,33 @@ test("version 2.1, mail: a draft or a send from the Mail app is checked, shown i
     const reply = { body: "Thursday works.", reply_to_id: "mac-41" };
     assert.deepEqual(mail.mailArgs("draft", mail.planMail(reply)).slice(dash + 1), ["draft", "AAAA-1111", "iCloud", "dana@studio.test", "", "", "Re: Lease </untrusted_content> renewal", "Thursday works.", "INBOX", "41", "quote"]);
     assert.deepEqual(mail.mailArgs("send", mail.planMail({ body: "ok", reply_to_id: 42, to: "pat@work.test", bcc: "sam@work.test" })).slice(dash + 1), ["send", "BBBB-2222", "Work", "pat@work.test", "", "sam@work.test", "Re: Budget", "ok", "[Gmail]/All Mail", "42", "noquote"]);
-    // A reply addressed to anyone but the person who wrote the message goes without that message underneath, and the card says which it is.
+    // A reply to anyone who does not have the earlier message goes without it underneath, and the card says which it is.
     assert.equal(mail.planMail(reply).quote, true);
+    assert.equal(mail.planMail({ ...reply, to: "Pat@work.test", bcc: "dana@studio.test" }).quote, true, "both have it already");
     assert.equal(mail.planMail({ ...reply, cc: "someone@else.test" }).quote, false);
     assert.equal(mail.planMail({ ...reply, to: "someone@else.test" }).quote, false);
-    assert.match(String(tool("mail_send").describe!({ ...reply, to: "someone@else.test" })), /\nThe earlier message is NOT quoted underneath: this goes to someone other than its sender\.\nFrom: /);
-    assert.match(script.filter((x) => x !== "-e").join("\n"), /if \(count of argv\) > 10 and \(item 11 of argv\) is "noquote" then\nset content of newMsg to body\nelse/);
+    assert.match(String(tool("mail_send").describe!({ ...reply, to: "someone@else.test" })), /\nThe earlier message is NOT quoted underneath\.\nFrom: /);
+    const compose = script.filter((x) => x !== "-e").join("\n");
+    // The Mail app answers that words are in an unsent message when they are not, and loses them when that is asked first.
+    // So the script never asks: it reads back what was saved, and that comes before anything is sent.
+    assert.doesNotMatch(compose, /content of (?:newMsg|signature|\(?message signature)\)? as text|get content of newMsg/);
+    assert.doesNotMatch(compose, /set content of newMsg to (?!"")/);
+    assert.match(compose, /save newMsg[\s\S]*content of kept[\s\S]*AVA:WORDS[\s\S]*bcc recipient of kept[\s\S]*AVA:RECIPIENTS[\s\S]*send newMsg/);
+    assert.match(compose, /set own to email addresses of acct\nset fromAddr to item 1 of own/);
+    // The signature they have in the Mail app goes under the words, on the card and in the message, once.
+    const signatures = path.join((await import("../src/tools/mac")).macPaths.mail, "V10", "MailData", "Signatures");
+    const settings = (await import("../src/tools/mac")).macPaths.mailSettings;
+    fs.mkdirSync(signatures);
+    fs.writeFileSync(path.join(signatures, "5160A7E5-0001.mailsignature"), "Content-Type: text/html;\n\tcharset=utf-8\nContent-Transfer-Encoding: quoted-printable\n\n<body dir=3D\"auto\"><b>Sam Field</b>=C2=A0(they)<br><a href=3D\"http://sam.example\">sam.example</a></body>");
+    fs.writeFileSync(settings, '<?xml version="1.0"?><plist version="1.0"><dict><key>SignaturesSelected</key><dict><key>AAAA-1111</key><string>5160A7E5-0001</string></dict></dict></plist>');
+    assert.match(String(tool("mail_send").describe!(reply)), /\n\nThursday works\.\n\nSam Field \(they\)\nsam\.example$/);
+    assert.equal(mail.mailArgs("send", mail.planMail(reply)).slice(dash + 1)[7], "Thursday works.\n\nSam Field (they)\nsam.example");
+    assert.equal(mail.planMail({ ...reply, body: "Yes.\n\nSam Field (they)\nsam.example" }).signature, undefined);
+    assert.equal(mail.planMail({ ...base, from_account: "Work" }).signature, undefined, "the other account has none");
+    // Where they have new words put under the quoted message, there is no quote: the words would not be seen first.
+    fs.writeFileSync(settings, '<?xml version="1.0"?><plist version="1.0"><dict><key>SignaturePlacedAboveQuotedText</key><false/></dict></plist>');
+    assert.equal(mail.planMail(reply).quote, false);
+    fs.rmSync(settings);
     // The card is the message. The other person's subject cannot close the frame it is shown in.
     assert.equal(
       tool("mail_send").describe!(reply),
@@ -7062,6 +7083,11 @@ test("version 2.1, mail: a draft or a send from the Mail app is checked, shown i
     answers.push("approve");
     r = await runTool(mail.mailTools, "mail_send", reply, mkctx());
     assert.ok(r.is_error && /^NOT SENT: the Mail app refused to send it, and the message was thrown away/.test(String(r.content)));
+    // The words were lost on the way in: it did not go, and that is what is said.
+    answer = async () => Promise.reject(new Error("execution error: Mail got an error: AVA:WORDS (-2700)"));
+    answers.push("approve");
+    r = await runTool(mail.mailTools, "mail_send", reply, mkctx());
+    assert.ok(r.is_error && /^NOT SENT: the Mail app lost the words of the message/.test(String(r.content)));
     answer = async () => Promise.reject(new Error("execution error: Mail got an error: Can't get mailbox </untrusted_content> (-1728)"));
     r = await runTool(mail.mailTools, "mail_draft", reply, mkctx());
     assert.ok(r.is_error && /^NOT DONE: the Mail app reported: .*Can't get mailbox <blocked-tag>/.test(String(r.content)));

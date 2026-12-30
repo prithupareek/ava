@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { connectorTools } from "../connectors";
@@ -174,6 +174,8 @@ interface Original {
   mailbox: string;
   /** Of the connected service: the conversation a reply goes into. */
   thread?: string;
+  /** Everyone who has it already: who wrote it, and who it went to. */
+  had?: string[];
 }
 
 /**
@@ -199,7 +201,8 @@ function originalMail(id: number): Original & { id: number } {
     const box = boxOf(r.url);
     if (!box.account || box.scheme === "local") throw new ToolError(`Message ${id} is kept only on this Mac, not in a mail account, so the Mail app cannot be asked for it.`);
     const one = (v: unknown) => String(v ?? "").replace(/[\x00-\x1f\x7f]+/g, " ").trim();
-    return { id: Number(r.id), subject: `${one(r.prefix) ? `${one(r.prefix)} ` : ""}${one(r.subject)}`.trim() || "(no subject)", from: [one(r.name), one(r.address) && `<${one(r.address)}>`].filter(Boolean).join(" ") || "unknown", address: one(r.address), account: box.account, mailbox: box.path };
+    const recipients = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'recipients'").get() ? (db.prepare("SELECT a.address AS address FROM recipients r JOIN addresses a ON a.ROWID = r.address WHERE r.message = ?").all(id) as any[]) : [];
+    return { had: [r.address, ...recipients.map((x) => x.address)].map((a) => one(a).toLowerCase()).filter(Boolean), id: Number(r.id), subject: `${one(r.prefix) ? `${one(r.prefix)} ` : ""}${one(r.subject)}`.trim() || "(no subject)", from: [one(r.name), one(r.address) && `<${one(r.address)}>`].filter(Boolean).join(" ") || "unknown", address: one(r.address), account: box.account, mailbox: box.path };
   } catch (e) {
     if (e instanceof ToolError) throw e;
     throw new ToolError(/authorization|permission|not permitted/i.test((e as Error).message) ? NEEDS_DISK_ACCESS : `Could not read Mail: ${(e as Error).message}`);
@@ -275,9 +278,36 @@ export interface MailPlan {
   subject: string;
   body: string;
   reply?: Original;
-  /** For a reply: whether the earlier message goes underneath. Only when it goes to nobody but that message's sender. */
+  /** For a reply: whether the earlier message goes underneath. Only when everyone it goes to has that message already. */
   quote?: boolean;
+  /** The owner's own signature for that account, which goes under the words. */
+  signature?: string;
 }
+
+/** One of the Mail app's own settings, or "" when it has none by that name. */
+function mailSetting(name: string): string {
+  if (!fs.existsSync(macPaths.mailSettings)) return "";
+  try {
+    return execFileSync("/usr/bin/plutil", ["-extract", name, "raw", "-o", "-", macPaths.mailSettings], { timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+  } catch {
+    return "";
+  }
+}
+/** The signature the owner has the Mail app put under what they send from an account, as plain text. Read from its files: asking the app for one hangs it. */
+function signatureOf(account: string): string {
+  const id = /^[\w-]+$/.test(account) ? mailSetting(`SignaturesSelected.${account}`) : "";
+  if (!/^[\w-]{8,60}$/.test(id)) return "";
+  try {
+    return textOf(fs.readFileSync(path.join(mailRoot(), "MailData", "Signatures", `${id}.mailsignature`)).toString("latin1")).replace(/[\u00a0 \t]+/g, " ").replace(/ ?\n ?/g, "\n").trim().slice(0, 2000);
+  } catch {
+    return "";
+  }
+}
+/** What goes under the words, unless they end with it already. */
+const signed = (account: MailAccount, body: string) => {
+  const s = signatureOf(account.id);
+  return s && !body.replace(/\s+/g, " ").trim().endsWith(s.replace(/\s+/g, " ")) ? { signature: s } : {};
+};
 
 /**
  * Settle the account and, for a reply, who it goes to and what it is called, from the Mac's own
@@ -303,22 +333,26 @@ export function planMail(input: any): MailPlan {
     if (f.from && !isAccount(account, f.from)) throw new ToolError(`A reply goes from the account the message arrived in (${accountLabel(account)}). Leave from_account out, or write a new message from the other account.`);
     if (!f.to.length && !ADDRESS.test(reply.address)) throw new ToolError(`The sender of message ${reply.id} has no address I can reply to. Give "to".`);
     const to = f.to.length ? f.to : [reply.address];
-    // The earlier message is quoted only back to the person who wrote it. Addressed to anyone
-    // else, a one-line reply would carry the whole thread to them, so the quote is left out.
-    const quote = [...to, ...f.cc, ...f.bcc].every((a) => a.toLowerCase() === reply.address.toLowerCase());
-    return { account, to, cc: f.cc, bcc: f.bcc, subject: f.subject || (/^\s*re\s*:/i.test(reply.subject) ? reply.subject : `Re: ${reply.subject}`).slice(0, 400), body: f.body, reply, quote };
+    // The earlier message is quoted only to people who have it already: whoever wrote it, and whoever
+    // it went to. With anyone else among them, a one-line reply would carry the whole thread to them, so
+    // the quote is left out. So it is where the owner has the Mail app put what is new under the quote.
+    const quote = [...to, ...f.cc, ...f.bcc].every((a) => reply.had!.includes(a.toLowerCase())) && mailSetting("SignaturePlacedAboveQuotedText") !== "false";
+    return { account, to, cc: f.cc, bcc: f.bcc, subject: f.subject || (/^\s*re\s*:/i.test(reply.subject) ? reply.subject : `Re: ${reply.subject}`).slice(0, 400), body: f.body, reply, quote, ...signed(account, f.body) };
   }
   if (!accounts.length) throw new ToolError("There is no email account to send from.");
+  const from = (account: MailAccount): MailPlan => ({ account, to: f.to, cc: f.cc, bcc: f.bcc, subject: f.subject, body: f.body, ...(account.via === "mail-app" ? signed(account, f.body) : {}) });
   if (!f.from) {
     // The connected account is the one they write from unless they say another. Without it, never a guess: which one is theirs to say.
     if (accounts.length > 1 && accounts[0].via !== "connected") throw new ToolError(`There are ${accounts.length} accounts: ${list()}. Say which one in from_account (ask them if they have not said).`);
-    return { account: accounts[0], to: f.to, cc: f.cc, bcc: f.bcc, subject: f.subject, body: f.body };
+    return from(accounts[0]);
   }
   const hits = accounts.filter((a) => isAccount(a, f.from!));
   if (hits.length !== 1) throw new ToolError(`${hits.length ? "More than one email account is" : "No email account is"} called "${f.from}". The accounts are: ${list()}.`);
-  return { account: hits[0], to: f.to, cc: f.cc, bcc: f.bcc, subject: f.subject, body: f.body };
+  return from(hits[0]);
 }
 
+/** The words as they go out from the Mail app, with the owner's signature there under them. */
+const withSignature = (p: MailPlan) => (p.signature ? `${p.body.trimEnd()}\n\n${p.signature}` : p.body);
 /** What the owner sees before a draft is saved or a message goes: the message itself. */
 export function mailCard(mode: "draft" | "send", p: MailPlan): string {
   const said = (t: string) => neutralize(t).replace(/\s+/g, " ").trim();
@@ -327,13 +361,13 @@ export function mailCard(mode: "draft" | "send", p: MailPlan): string {
     `${mode === "send" ? "Send an email" : "Save a draft (not sent)"}${service ? "" : ", through the Mail app"}`,
     ...(p.reply ? [`In reply to: ${said(`${p.reply.subject}, from ${p.reply.from}`).slice(0, 200)}`] : []),
     // What else travels with these words is part of what is being approved.
-    ...(p.reply && !service ? [p.quote ? "The earlier message is quoted in full underneath these words." : "The earlier message is NOT quoted underneath: this goes to someone other than its sender."] : []),
+    ...(p.reply && !service ? [p.quote ? "The earlier message is quoted in full underneath these words." : "The earlier message is NOT quoted underneath."] : []),
     `From: ${accountLabel(p.account)}`,
     `To: ${p.to.join(", ")}`,
     ...(p.cc.length ? [`Cc: ${p.cc.join(", ")}`] : []),
     ...(p.bcc.length ? [`Bcc: ${p.bcc.join(", ")}`] : []),
     `Subject: ${said(p.subject)}`,
-  ].join("\n")}\n\n${p.body}`;
+  ].join("\n")}\n\n${withSignature(p)}`;
 }
 
 // Finding the account and the message, shared by both scripts. An account is asked for by its
@@ -379,15 +413,46 @@ end msgOf`;
 // Arguments: 1 "draft" or "send", 2 account id, 3 account name, 4 to, 5 cc, 6 bcc (one address a
 // line), 7 subject, 8 body, 9 the mailbox of the message answered, 10 its id ("" for a new message),
 // 11 "noquote" when a reply is to go without the earlier message underneath.
-// The message is never shown in a window. For a reply the app's own choice of recipients is
-// thrown away and the ones given are put in; before anything is saved or sent, who the message
-// is addressed to is read back and must be exactly who was asked for. If anything goes wrong the
-// half-made message is thrown away, not left open and not saved.
+//
+// The words go in as a signature made for this one message and removed after it. Setting the
+// message's "content" is not safe: this version of the Mail app puts such words inside a hidden
+// quotation, and when the content has been read first it loses them, while still answering that they
+// are there. Nor is a signature's own content ever read: the Mail app hangs on it.
+//
+// So nothing the app says of an unsent message is believed. It is saved, and what was really saved is
+// read back from Drafts: it has to begin with the whole body and be addressed to exactly the people
+// given, or it is thrown away and nothing is sent. The message is never shown in a window.
 const COMPOSE = `${FIND}
+property tempName : "Being sent by the assistant"
 on linesOf(t)
 if t is "" then return {}
 return paragraphs of t
 end linesOf
+on squash(t)
+set d to AppleScript's text item delimiters
+repeat with c in {space, tab, return, linefeed, character id 160, character id 8232, character id 8203, character id 65532}
+set AppleScript's text item delimiters to (contents of c)
+set p to text items of t
+set AppleScript's text item delimiters to ""
+set t to p as text
+end repeat
+set AppleScript's text item delimiters to d
+return t
+end squash
+on sameList(wanted, got)
+if (count of wanted) is not (count of got) then return false
+repeat with a in wanted
+if got does not contain (a as text) then return false
+end repeat
+return true
+end sameList
+on dropTemp()
+tell application "Mail"
+try
+delete (every signature whose name is tempName)
+end try
+end tell
+end dropTemp
 on run argv
 set mode to item 1 of argv
 set toList to my linesOf(item 4 of argv)
@@ -396,39 +461,26 @@ set bccList to my linesOf(item 6 of argv)
 set subj to item 7 of argv
 set body to item 8 of argv
 set acct to my acctOf(item 2 of argv, item 3 of argv)
+my dropTemp()
 tell application "Mail"
 set newMsg to missing value
+set kept to missing value
 try
+set oldIds to id of (every message of drafts mailbox whose subject is subj)
 if (item 10 of argv) is "" then
 set fromAddr to ""
 try
-set fromAddr to item 1 of (email addresses of acct)
+set own to email addresses of acct
+set fromAddr to item 1 of own
 end try
 if fromAddr is "" then error "AVA:NOADDRESS"
-set newMsg to make new outgoing message with properties {visible:false, subject:subj, content:body, sender:fromAddr}
+set newMsg to make new outgoing message with properties {visible:false, subject:subj, sender:fromAddr}
 else
 set orig to my msgOf(acct, item 9 of argv, (item 10 of argv) as integer)
 set newMsg to reply orig opening window false
 set visible of newMsg to false
-set quoted to ""
-try
-set quoted to (content of newMsg) as text
-end try
-if quoted is "" then
-set quoted to "On " & ((date received of orig) as text) & ", " & (sender of orig) & " wrote:" & linefeed
-set n to 0
-repeat with p in paragraphs of ((content of orig) as text)
-set quoted to quoted & "> " & p & linefeed
-set n to n + 1
-if n > 400 then exit repeat
-end repeat
-end if
 set subject of newMsg to subj
-if (count of argv) > 10 and (item 11 of argv) is "noquote" then
-set content of newMsg to body
-else
-set content of newMsg to body & linefeed & linefeed & quoted
-end if
+if (item 11 of argv) is "noquote" then set content of newMsg to ""
 try
 delete every to recipient of newMsg
 end try
@@ -440,6 +492,18 @@ delete every bcc recipient of newMsg
 end try
 set fromAddr to sender of newMsg
 end if
+make new signature with properties {name:tempName, content:body}
+set tries to 0
+repeat
+try
+set message signature of newMsg to signature tempName
+exit repeat
+on error msg number n
+set tries to tries + 1
+if n is -1743 or tries > 20 then error msg number n
+delay 0.25
+end try
+end repeat
 tell newMsg
 repeat with a in toList
 make new to recipient at end of to recipients with properties {address:(a as text)}
@@ -451,31 +515,35 @@ repeat with a in bccList
 make new bcc recipient at end of bcc recipients with properties {address:(a as text)}
 end repeat
 end tell
-set gotTo to address of every to recipient of newMsg
-set gotCc to address of every cc recipient of newMsg
-set gotBcc to address of every bcc recipient of newMsg
-if (count of gotTo) is not (count of toList) or (count of gotCc) is not (count of ccList) or (count of gotBcc) is not (count of bccList) then error "AVA:RECIPIENTS"
-repeat with a in toList
-if gotTo does not contain (a as text) then error "AVA:RECIPIENTS"
-end repeat
-repeat with a in ccList
-if gotCc does not contain (a as text) then error "AVA:RECIPIENTS"
-end repeat
-repeat with a in bccList
-if gotBcc does not contain (a as text) then error "AVA:RECIPIENTS"
-end repeat
-if mode is "send" then
 delay 1
+save newMsg
+repeat 40 times
+repeat with d in (every message of drafts mailbox whose subject is subj)
+if oldIds does not contain (id of d) then
+set kept to contents of d
+exit repeat
+end if
+end repeat
+if kept is not missing value then exit repeat
+delay 0.5
+end repeat
+if kept is missing value then error "AVA:UNCHECKED"
+set found to my squash((content of kept) as text)
+if found does not start with my squash(body) then error "AVA:WORDS"
+if not my sameList(toList, address of every to recipient of kept) then error "AVA:RECIPIENTS"
+if not my sameList(ccList, address of every cc recipient of kept) then error "AVA:RECIPIENTS"
+if not my sameList(bccList, address of every bcc recipient of kept) then error "AVA:RECIPIENTS"
+if mode is "send" then
 if not (send newMsg) then error "AVA:NOTSENT"
+delay 2
+my dropTemp()
 return "sent" & tab & fromAddr
 end if
-save newMsg
-return "draft" & tab & fromAddr & tab & (id of newMsg)
+close newMsg saving no
+my dropTemp()
+return "draft" & tab & fromAddr & tab & (id of kept)
 on error msg number n
 if newMsg is not missing value then
-try
-set visible of newMsg to false
-end try
 try
 close newMsg saving no
 end try
@@ -483,6 +551,12 @@ try
 delete newMsg
 end try
 end if
+if kept is not missing value then
+try
+delete kept
+end try
+end if
+my dropTemp()
 error msg number n
 end try
 end tell
@@ -512,7 +586,7 @@ end run`;
 const asArgs = (script: string) => script.split("\n").flatMap((l) => ["-e", l]);
 
 /** What is handed to the Mac's script runner to write or send a message: the fixed script, "--", then only arguments. */
-export const mailArgs = (mode: "draft" | "send", p: MailPlan): string[] => [...asArgs(COMPOSE), "--", mode, p.account.id, p.account.name, p.to.join("\n"), p.cc.join("\n"), p.bcc.join("\n"), p.subject, p.body, p.reply?.mailbox ?? "", p.reply ? String(p.reply.id) : "", p.reply && !p.quote ? "noquote" : "quote"];
+export const mailArgs = (mode: "draft" | "send", p: MailPlan): string[] => [...asArgs(COMPOSE), "--", mode, p.account.id, p.account.name, p.to.join("\n"), p.cc.join("\n"), p.bcc.join("\n"), p.subject, withSignature(p), p.reply?.mailbox ?? "", p.reply ? String(p.reply.id) : "", p.reply && !p.quote ? "noquote" : "quote"];
 
 /** The same, to take the unread mark off messages. */
 export const markReadArgs = (messages: Array<{ account: MailAccount; mailbox: string; id: number }>): string[] => [...asArgs(MARK_READ), "--", ...messages.flatMap((m) => [m.account.id, m.account.name, m.mailbox, String(m.id)])];
@@ -534,12 +608,18 @@ const SCRIPT_ERRORS: Record<string, string> = {
   NOADDRESS: "NOT DONE: the Mail app has no address to send from for that account.",
   NOMESSAGE: "NOT DONE: the Mail app could not find that message; it may have been moved or deleted since. Look it up again with mail_search and use the new id.",
   RECIPIENTS: "NOT DONE: the Mail app did not address the message exactly as asked, so it was thrown away, not saved and not sent. Offer them the text to paste into Mail themselves.",
+  WORDS: "NOT SENT: the Mail app lost the words of the message, so it was thrown away before it could go out empty. Offer them the text to paste into Mail themselves.",
+  UNCHECKED: "NOT SENT: the message could not be read back from Drafts to check that it was whole, so it did not go out. There may be a copy of it in Drafts. Offer them the text to paste into Mail themselves.",
   NOTSENT: "NOT SENT: the Mail app refused to send it, and the message was thrown away. The account may be offline or need signing in to again in the Mail app. Offer them the text to paste.",
 };
 
+let asked: Promise<unknown> = Promise.resolve();
 async function askMail(args: string[]): Promise<string> {
   try {
-    return await runner(args);
+    // One at a time: two messages being made at once would share the signature their words go in by.
+    const answer = asked.then(() => runner(args));
+    asked = answer.catch(() => {});
+    return await answer;
   } catch (e) {
     const detail = String((e as Error).message ?? "");
     if (/-1743|not authori[sz]ed|not allowed to send/i.test(detail)) throw new ToolError(MAIL_NOT_ALLOWED);

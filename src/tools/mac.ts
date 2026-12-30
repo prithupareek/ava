@@ -35,6 +35,7 @@ export const macPaths = {
   attachments: path.join(home, "Library/Messages/Attachments"),
   calendar: path.join(home, "Library/Group Containers/group.com.apple.calendar/Calendar.sqlitedb"),
   mail: path.join(home, "Library/Mail"),
+  mailSettings: path.join(home, "Library/Containers/com.apple.mail/Data/Library/Preferences/com.apple.mail.plist"),
   // Which accounts this Mac is signed in to, by name: the Mail app's own index only knows them by a long id.
   accounts: path.join(home, "Library/Accounts/Accounts4.sqlite"),
 };

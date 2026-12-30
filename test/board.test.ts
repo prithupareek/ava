@@ -552,7 +552,7 @@ test("answering from the board: the assistant only writes the draft; what is sen
     // Sent only to who the page showed. Without that, or with somebody else's mark, it stays.
     assert.throws(() => act({ a: "reply_send", k: "email:t1", text: "Yes", to: "x" }), /has to be read again/);
     const shown = (await board.threadFor("email:t1")) as any;
-    assert.deepEqual([shown.to, shown.others], ["Ada Finch, ada@example.org", ["bo@example.org"]]);
+    assert.deepEqual([shown.to, shown.people], ["Ada Finch, ada@example.org", [{ a: "ada@example.org", n: "Ada Finch" }, { a: "bo@example.org", n: "" }]]);
     // Taken back in time: nothing goes, and their words are still there.
     let r = act({ a: "reply_send", k: "email:t1", text: "Friday it is.", to: shown.print });
     assert.equal(r.hold, 0.4);
@@ -600,6 +600,56 @@ test("answering from the board: the assistant only writes the draft; what is sen
   } finally {
     setConnectorTools(undefined);
     setInvites(undefined);
+    await empty();
+  }
+});
+
+test("an introduction answered from the board: the draft says who it goes to, the owner sees and can change it, and it goes to exactly those", async () => {
+  await empty();
+  const board = await import("../src/board");
+  const { draftOf, draftTools, whomOf } = await import("../src/replies");
+  const { setConnectorTools } = await import("../src/connectors");
+  const later = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+  const sends: any[] = [];
+  const tool = (name: string, risk: "read" | "redline", run: (i: any) => string) => ({ name, risk, description: name, input_schema: { type: "object" as const, properties: {} }, service: "gmail", run });
+  setConnectorTools([
+    tool("GMAIL_FETCH_MESSAGE_BY_THREAD_ID", "read", () => JSON.stringify({ messages: [MAIL({}, { To: `${OWNER}, "Marsh, Cy" <cy@example.org>`, Cc: "di@example.org", "Delivered-To": OWNER })] })),
+    tool("GMAIL_REPLY_TO_THREAD", "redline", (i) => (sends.push(i), "sent")),
+  ]);
+  try {
+    assert.equal(whomOf(["a@x.example", "b@x.example"], { to: [], cc: ["a@x.example"], bcc: [] }), undefined, "somebody has to be in To");
+    assert.equal(whomOf(["a@x.example"], { to: ["a@x.example"], bcc: ["a@x.example"] }), undefined, "each in one place");
+    const at = Date.parse("2026-12-20T10:00:00Z");
+    const act = (a: Record<string, unknown>) => board.applyBoardAction(a);
+    const row = async () => (await board.boardState()).replies.find((r: any) => r.k === "email:in1");
+    board.setBoardReplies([waiting({ key: "email:in1", where: "email", who: "Ada Finch", at })]);
+    const put = (more: object) => draftTools[0].run({ key: "email:in1", text: "Thank you Ada, moving you to Bcc.\n\nHi Cy, good to meet you!", ...more }, {} as any);
+    let handed = "";
+    board.setBoardDrafts(async (_w, said) => {
+      handed = said;
+      // Nobody who is not on that email can be put on the answer, whatever anything says.
+      assert.throws(() => put({ to: "cy@example.org", bcc: "thief@evil.example" }), /only go to people on that email.*ada@example\.org, cy@example\.org, di@example\.org/);
+      put({ to: "cy@example.org", bcc: "ada@example.org" });
+    });
+    act({ a: "reply_draft", k: "email:in1" });
+    for (let i = 0; i < 500 && (await row())!.draft?.st !== "ready"; i++) await later(10);
+    assert.match(handed, /the people an answer can go to: Ada Finch <ada@example\.org> \(it goes to this one alone unless said otherwise\), Marsh, Cy <cy@example\.org>, di@example\.org/);
+    const whom = { to: ["cy@example.org"], cc: [], bcc: ["ada@example.org"] };
+    assert.deepEqual((await row())!.draft!.whom, whom);
+    const shown = (await board.threadFor("email:in1")) as any;
+    // Changed on the page, it is kept; a stranger there is refused, and nothing goes.
+    act({ a: "reply_text", k: "email:in1", text: "Hi Cy!", whom: { ...whom, cc: ["di@example.org"] } });
+    assert.deepEqual(draftOf("email:in1")!.whom, { ...whom, cc: ["di@example.org"] });
+    assert.throws(() => act({ a: "reply_send", k: "email:in1", text: "Hi Cy!", to: shown.print, whom: { ...whom, cc: ["thief@evil.example"] } }), /has to be in To/);
+    const notes: string[] = [];
+    board.setBoardSent((s) => void notes.push(s));
+    act({ a: "reply_send", k: "email:in1", text: "Hi Cy!", to: shown.print, whom: { to: ["cy@example.org", "di@example.org"], cc: [], bcc: ["ada@example.org"] } });
+    await later(560);
+    assert.deepEqual(sends, [{ thread_id: "in1", recipient_email: "cy@example.org", extra_recipients: ["di@example.org"], bcc: ["ada@example.org"], message_body: "Hi Cy!", is_html: false }]);
+    assert.match(notes[0], /To: cy@example\.org, di@example\.org; Bcc: ada@example\.org/);
+  } finally {
+    board.setBoardSent(() => {});
+    setConnectorTools(undefined);
     await empty();
   }
 });
@@ -891,7 +941,7 @@ test("mail from every account on the Mac: found by itself, left to the connected
   const home = fs.mkdtempSync(path.join(dir, "mailapp-"));
   const saved = { ...mac.macPaths };
   const apps = config.macApps;
-  Object.assign(mac.macPaths, { mail: path.join(home, "Mail"), accounts: path.join(home, "Accounts.sqlite") });
+  Object.assign(mac.macPaths, { mail: path.join(home, "Mail"), mailSettings: path.join(home, "none.plist"), accounts: path.join(home, "Accounts.sqlite") });
   (config as any).macApps = ["mail"];
   const box = path.join(home, "Mail", "V10");
   fs.mkdirSync(path.join(box, "MailData"), { recursive: true });
@@ -943,7 +993,9 @@ test("mail from every account on the Mac: found by itself, left to the connected
     assert.deepEqual(c.messages.map((x) => [x.mine, words(x.rich!)]), [[false, "Would you like some?"], [true, "Yes please"], [false, "Caf\u00e9 on Friday?"]]);
     assert.deepEqual([c.to, c.others, c.messages[2].files], ["Ada Finch, ada@orchard.example", ["cy@orchard.example"], ["map.pdf"]]);
     assert.equal(c.tool.name, "mail_send");
-    assert.deepEqual(c.input("Lovely", false), { reply_to_id: "mac-13", to: "ada@orchard.example", body: "Lovely" });
+    assert.deepEqual(c.input("Lovely"), { reply_to_id: "mac-13", to: "ada@orchard.example", body: "Lovely" });
+    assert.deepEqual(c.people, [{ address: "ada@orchard.example", name: "Ada Finch" }, { address: "cy@orchard.example", name: "" }]);
+    assert.deepEqual(c.input("Lovely", { to: ["cy@orchard.example"], cc: [], bcc: ["ada@orchard.example"] }), { reply_to_id: "mac-13", to: "cy@orchard.example", bcc: "ada@orchard.example", body: "Lovely" });
     await assert.rejects(conversationOf(waiting({ key: "email:mac-c900-BBBB2222", where: "email" })), /no longer in the Mail app/);
 
     // Closed for a while: said, by account, with since when. Never opened unless they asked for that.
@@ -1361,7 +1413,7 @@ test("one kind of account: the same mail, in an account read directly and in one
   const home = fs.mkdtempSync(path.join(dir, "onemail-"));
   const saved = { ...mac.macPaths };
   const apps = config.macApps;
-  Object.assign(mac.macPaths, { mail: path.join(home, "Mail"), accounts: path.join(home, "Accounts.sqlite") });
+  Object.assign(mac.macPaths, { mail: path.join(home, "Mail"), mailSettings: path.join(home, "none.plist"), accounts: path.join(home, "Accounts.sqlite") });
   (config as any).macApps = ["mail"];
   const root = path.join(home, "Mail", "V10");
   fs.mkdirSync(path.join(root, "MailData"), { recursive: true });

@@ -18,8 +18,12 @@ still ahead.
   conversation and write the reply in your own words, or start a mail with "New email", with names from
   your contacts. "Enhance with AI" gives your text back in better words, in the same box, with Undo.
   What it gives back is checked by the program: with a link or an address you did not write, it is
-  refused. Send on a mail you wrote yourself is your approval, as it is on a reply. A mail sent
-  from an account in the Mac's Mail app has not been tried for real.
+  refused. Send on a mail you wrote yourself is your approval, as it is on a reply.
+- **A reply on the board can go to anyone on that email, in To, Cc or Bcc.** Each person on it is
+  listed with where they are, for you to change. A draft can suggest it: after an introduction, the
+  person introduced in To and the one who introduced you in Bcc. It can name nobody who is not on that
+  email, and the program checks this again when you press Send. Before, everyone else could only be
+  copied or left out, whatever the draft said.
 - **"Chat about this" on every card of the board**: a task, a list, a conversation, an invitation
   or a project. It opens the chat with that card beside what you write, read as it stands at that moment, until you
   take it off. Tapping its name in the chat opens the card.
@@ -199,6 +203,14 @@ group conversations by the ids used, and it does; no message was sent to a real 
 
 ### Fixed
 
+- **Mail sent through the Mac's Mail app could go out empty.** The Mail app lost the words of a reply
+  and still answered that they were there, so the reply left with nothing but the signature and was
+  reported as sent. A new mail from such an account did not go out at all. The words are now put in
+  another way, and what was really saved is read back before anything is sent: if it does not begin
+  with the whole text, or is not addressed to exactly the right people, it is thrown away and you are
+  told. Tried for real on macOS 15.6, with a reply, a copy, a blind copy and a new mail. Your own
+  signature in the Mail app goes under the words, as plain text. The earlier message is quoted
+  when everyone it goes to has it already.
 - **Mail from a person could be taken for a machine's.** Anyone writing from an address like hello@ or
   info@ their own name was left off the list of who is waiting, and out of the regular look when it came
   to an account in the Mail app. Now only addresses that are plainly a machine's are left out; mail

@@ -140,9 +140,10 @@ assumes the model *can* be fooled and limits what a fooled model is able to do:
    back goes only into the box in front of you. The program refuses it if it holds a link or an
    address you had not written. For a reply
    the assistant can only put words in the box, and only after you asked for a draft in that
-   conversation. Who it goes to is worked out by the program from the conversation itself,
-   never by a model, and is shown above the words; others on a mail thread are copied only if
-   you say so. What goes out is the text on your screen, to the people on your screen, after
+   conversation. Who it can go to is worked out by the program from the conversation itself,
+   never by a model, and is shown above the words. On an email with several people the draft can
+   suggest who of them is in To, Cc or Bcc, and nobody else: you see it beside each name, and what
+   you leave there is what counts. Without a suggestion it goes to whoever wrote, alone. What goes out is the text on your screen, to the people on your screen, after
    the same few seconds in which any send can be taken back, and it is recorded like any other
    approval. Every other approval is its card in the chat, which the board now has as well.
    So that it opens at once, your phone or browser keeps the page itself and a copy of what the

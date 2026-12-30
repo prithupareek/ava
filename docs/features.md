@@ -41,7 +41,8 @@ Everything here works by text in Telegram and, unless it says otherwise, on a ph
   moment anything changes and only your devices can open it. On an iPhone, Share, then "Add to
   Home Screen", makes it an app.
 - **Answering on the board.** Open a conversation to read it, and "Draft reply" has the reply
-  written there, for you to change and send; the address it goes to is shown above it.
+  written there, for you to change and send; the address it goes to is shown above it. When others are on
+  that email, each is listed with To, Cc, Bcc or Leave out, as the draft suggests and you decide.
   Or write it yourself, and press "Enhance with AI" to have your own words, or a few rough notes,
   given back as a better message; Undo brings yours back. "New email" starts a mail to anyone: names
   come from your contacts, and it is kept on the board until you send it or throw it away.

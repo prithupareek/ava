@@ -421,6 +421,8 @@ for (const sql of [
   "CREATE TABLE IF NOT EXISTS reply_drafts (key TEXT PRIMARY KEY, state TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL)",
   // Whether the owner is writing it themselves.
   "ALTER TABLE reply_drafts ADD COLUMN own INTEGER NOT NULL DEFAULT 0",
+  // Who it goes to (To, Cc and Bcc, as JSON), where that is not simply the one who wrote.
+  "ALTER TABLE reply_drafts ADD COLUMN whom TEXT",
   // A new mail the owner is writing on the board (see compose.ts).
   "CREATE TABLE IF NOT EXISTS mail_drafts (id TEXT PRIMARY KEY, to_ TEXT NOT NULL DEFAULT '', cc TEXT NOT NULL DEFAULT '', from_ TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL DEFAULT '', text TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', sending INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL)",
   // What on the board a message of theirs in the chat was about: its key, and what it was called.

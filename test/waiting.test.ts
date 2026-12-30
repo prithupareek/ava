@@ -167,7 +167,7 @@ test("a follow-up is offered once, in the daytime of a working day, with a draft
   const s = await board.boardState(at, { rows: [], missed: [] });
   assert.deepEqual(s.owed.map((o: any) => [o.k, o.what, o.over, o.draft?.st]), [["email:A", "a day for the hall", true, "ready"]]);
   const t: any = await board.threadFor("email:A", at);
-  assert.deepEqual([t.to, t.others], ["Ada Finch, ada@orchard.test", ["cy@orchard.test"]]);
+  assert.deepEqual([t.to, t.people.map((p: any) => p.a)], ["Ada Finch, ada@orchard.test", ["ada@orchard.test", "cy@orchard.test"]]);
   // Dropped, and taken back.
   const u = board.applyBoardAction({ a: "owed_drop", k: "email:A" }, at);
   assert.equal(w.waitsNow(at).length, 0);

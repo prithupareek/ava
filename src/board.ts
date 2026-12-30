@@ -15,12 +15,12 @@ import { all, get, run } from "./db";
 import { ANSWERS, inviteTools } from "./invites";
 import { couldTake, jobAction, jobBrief, jobView } from "./jobs";
 import { Waiting, judgeReplies, needsReply, withNeed } from "./needs-reply";
-import { judgeOwed, offerNudges, owedConversation, saidIn, waitsNow } from "./waiting-on";
+import { judgeOwed, offerNudges, owedConversation, peopleIn, saidIn, waitsNow } from "./waiting-on";
 import { notify } from "./notify";
 import { phoneStatus, serveInside } from "./phone";
 import { audit } from "./policy";
 import { humanizeToolName, spokenAction } from "./text";
-import { Conversation, conversationOf, draftOf, dropDraft, gistOf, makeGist, setDraft, settleDrafts, whoIs, withoutQuoted, writingEnded } from "./replies";
+import { Conversation, Whom, conversationOf, draftAskedFor, draftOf, dropDraft, gistOf, makeGist, setDraft, settleDrafts, whoIs, whomOf, withoutQuoted, writingEnded } from "./replies";
 import { fromText } from "./rich";
 import { isReplyTodo } from "./tie";
 import { TODO, activeProjects, addStep, adoptReminder, changeTodo, createProject, createTodo, finishProject, isDay, joinTodos, keep, logOf, momentOn, reopenTodo, restore, stepsOf } from "./todo";
@@ -130,7 +130,7 @@ export async function boardState(now = Date.now(), who = replies(now)) {
   const { pendingCards } = await import("./policy");
   const said = (w: Waiting, need: boolean) => {
     const d = draftOf(w.key, now);
-    return { k: w.key, who: line(w.who, 80), where: w.where, said: line(plain(w.gist ?? w.preview), 200), at: wrote(w.at, now), v: w.at, g: gistOf(w), n: w.count, need, inv: w.invite ? { title: line(w.invite.title, 160), when: w.invite.when, place: line(w.invite.place, 160), guests: w.invite.guests, repeats: w.invite.repeats } : null, draft: d ? { st: d.state, text: d.text, note: d.note, at: d.at, own: Boolean(d.own) } : null };
+    return { k: w.key, who: line(w.who, 80), where: w.where, said: line(plain(w.gist ?? w.preview), 200), at: wrote(w.at, now), v: w.at, g: gistOf(w), n: w.count, need, inv: w.invite ? { title: line(w.invite.title, 160), when: w.invite.when, place: line(w.invite.place, 160), guests: w.invite.guests, repeats: w.invite.repeats } : null, draft: d ? { st: d.state, text: d.text, note: d.note, at: d.at, own: Boolean(d.own), whom: d.whom ?? null } : null };
   };
   // Who they are waiting on, in the same shape: it opens the same way, and a follow-up is written and sent the same way.
   const owed = waitsNow(now).map((w) => {
@@ -261,7 +261,7 @@ export async function threadFor(k: string, now = Date.now()) {
   hold(k, c);
   // The short account is of what someone else wants: there is none where the last word is the owner's.
   if (!about.gist && !isOwed(k)) void makeGist(w, c).then((made) => made && changed()).catch(() => {});
-  return { ...about, to: c.to, others: c.others, print: c.print, subject: line(plain(c.subject ?? ""), 200), m: c.messages.map((m) => ({ who: line(m.who, 60), mine: m.mine, at: moment(m.at, now), b: m.rich ?? fromText(m.text), f: m.files ?? [] })) };
+  return { ...about, to: c.to, people: (c.people ?? []).map((p) => ({ a: p.address, n: line(p.name, 80) })), print: c.print, subject: line(plain(c.subject ?? ""), 200), m: c.messages.map((m) => ({ who: line(m.who, 60), mine: m.mine, at: moment(m.at, now), b: m.rich ?? fromText(m.text), f: m.files ?? [] })) };
 }
 /** Something the owner sent off from the board: held for the moment in which it can be taken back, then done. Returns how to take it back. */
 function letGo(way: () => Promise<{ tool: ToolDef; input: Record<string, unknown> }>, o: { words: string; onBack: () => void; onFailed: (note: string) => void; onGone: () => void }): () => void {
@@ -296,6 +296,8 @@ function letGo(way: () => Promise<{ tool: ToolDef; input: Record<string, unknown
     answer(true);
   };
 }
+/** Who the owner has set a reply to go to, if that is people on the mail it answers. */
+const chosen = (c: Conversation | undefined, v: unknown): Whom | undefined => (c?.people ? whomOf(c.people.map((p) => p.address), v) : undefined);
 /** An answer in a conversation. */
 function sendOff(w: Waiting, tool: ToolDef, input: Record<string, unknown>, o: { words: string; from?: number; onBack: () => void }): () => void {
   const followUp = isOwed(w.key);
@@ -366,7 +368,7 @@ async function inWords(w: Waiting, now: number): Promise<string> {
   return [
     `A conversation with ${w.who} by ${w.where}, ${isOwed(w.key) ? "where they are waiting for an answer" : "waiting for their reply"}. Its key: ${w.key}`,
     c?.subject ? `Subject: ${c.subject}` : "",
-    c ? `Its newest messages, oldest first:\n${saidIn(c)}` : `It could not all be read just now. This much is known of it:\n${(w.full || w.preview).slice(0, 4000)}`,
+    c ? `Its newest messages, oldest first:\n${saidIn(c)}${peopleIn(c)}` : `It could not all be read just now. This much is known of it:\n${(w.full || w.preview).slice(0, 4000)}`,
     d?.text ? `The reply on their board that has not been sent yet${d.own ? ", which they are writing themselves" : ""}:\n${d.text}` : "",
   ].filter(Boolean).join("\n\n");
 }
@@ -495,11 +497,12 @@ export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): 
       if (w.invite) no("An invitation is answered with yes, no or maybe.");
       const was = draftOf(w.key);
       if (was?.state === "sending") no("That one is on its way out.");
-      setDraft(w.key, { state: "writing", text: "", note: "", at: now, own: false }, now);
+      setDraft(w.key, { state: "writing", text: "", note: "", at: now, own: false, whom: undefined }, now);
       void (async () => {
         // As the page showed it, when nothing newer has come. If it cannot be read at all, the assistant is still asked, and told to open it itself.
         const c = current(w) ?? await conversationOf(w).catch((e) => void console.error("[board] could not read a conversation to draft from:", (e as Error).message));
-        await drafts?.(w, c ? saidIn(c) : `(It could not be read just now. All that is known is this much of it: "${(w.full || w.preview).slice(0, 4000)}". Open the conversation yourself before writing.)`, isOwed(w.key));
+        draftAskedFor(w.key, (c?.people ?? []).map((p) => p.address));
+        await drafts?.(w, c ? saidIn(c) + peopleIn(c) : `(It could not be read just now. All that is known is this much of it: "${(w.full || w.preview).slice(0, 4000)}". Open the conversation yourself before writing.)`, isOwed(w.key));
       })()
         .catch((e) => console.error("[board] could not ask for a draft:", (e as Error).message))
         .finally(() => (writingEnded(w.key), changed()));
@@ -515,7 +518,7 @@ export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): 
     }
     case "reply_text":
       // Kept as they type it, so nothing is lost if the page is closed.
-      if (draftOf(waiting().key)?.state === "ready") setDraft(waiting().key, { text: text(a.text, 8000) });
+      if (draftOf(waiting().key)?.state === "ready") setDraft(waiting().key, { text: text(a.text, 8000), ...(a.whom ? { whom: chosen(shown.get(waiting().key), a.whom) } : {}) });
       return {};
     case "reply_drop": {
       const w = waiting();
@@ -531,9 +534,11 @@ export function applyBoardAction(a: Record<string, unknown>, now = Date.now()): 
       if (!c || c.print !== a.to) return no("Who this goes to has to be read again. Close it, open it again, and send it from there.");
       if (w.at > (c.messages.at(-1)?.at ?? 0) + 1000) no("They have written again since. Read that first.");
       if (draftOf(w.key)?.state === "sending") no("It is already on its way.");
-      setDraft(w.key, { state: "sending", text: words, note: "" });
-      const all = a.all === true && c.others.length > 0;
-      const back = sendOff(w, c.tool, c.input(words, all), { words: `Your ${isOwed(w.key) ? "follow-up" : "reply"} to ${line(w.who, 80)}`, from, onBack: () => setDraft(w.key, { state: "ready" }) });
+      // Who it goes to is what the page showed: people on that mail, as they were set there, or simply the one who wrote.
+      const whom = a.whom ? (chosen(c, a.whom) ?? no("Somebody on that email has to be in To.")) : undefined;
+      setDraft(w.key, { state: "sending", text: words, note: "", whom });
+      const others = whom ? ` (${(["to", "cc", "bcc"] as const).filter((f) => whom[f].length).map((f) => `${{ to: "To", cc: "Cc", bcc: "Bcc" }[f]}: ${whom[f].join(", ")}`).join("; ")})` : "";
+      const back = sendOff(w, c.tool, c.input(words, whom), { words: `Your ${isOwed(w.key) ? "follow-up" : "reply"} to ${line(w.who, 80)}${others}`, from, onBack: () => setDraft(w.key, { state: "ready" }) });
       return { undo: canUndo(back), hold: config.undoSeconds };
     }
     case "mail_keep":
