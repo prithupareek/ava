@@ -203,6 +203,10 @@ group conversations by the ids used, and it does; no message was sent to a real 
 
 ### Fixed
 
+- **What you sent from an account in the Mac's Mail app is read with its words.** The app's index keeps
+  no text for sent mail, so an email that asked for something looked empty and was missing under
+  "Waiting on them". The words now come from the message itself, and what was judged without them is
+  judged again.
 - **Mail sent through the Mac's Mail app could go out empty.** The Mail app lost the words of a reply
   and still answered that they were there, so the reply left with nothing but the signature and was
   reported as sent. A new mail from such an account did not go out at all. The words are now put in

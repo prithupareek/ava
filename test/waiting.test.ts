@@ -98,6 +98,19 @@ test("what they asked is kept until it is answered, judged once, and tied only t
   const { settle } = await import("../src/tools/open");
   settle("owed:texts:ada finch", "ignore", "Ada", { now });
   assert.equal(w.waitsNow(now).length, 0);
+  // A mail judged before its words could be read is judged again once they can be, and only then.
+  const blank = row({ key: "email:N", where: "email", who: "Cy Marsh", preview: "Re: Hello: " });
+  const asks = () => get("SELECT asks FROM owed WHERE key = 'email:N'")!.asks;
+  w.refreshOwed({ rows: [a, blank], read: ["email"] }, now);
+  run("UPDATE owed SET asks = 0 WHERE key = 'email:N'");
+  w.refreshOwed({ rows: [a, blank], read: ["email"] }, now);
+  assert.equal(asks(), 0);
+  w.refreshOwed({ rows: [a, { ...blank, preview: "Re: Hello: Are you free on Friday?" }], read: ["email"] }, now);
+  assert.equal(asks(), null);
+  run("UPDATE owed SET asks = 0 WHERE key = 'email:N'");
+  w.refreshOwed({ rows: [a, { ...blank, preview: "Re: Hello: Are you free on Friday?" }], read: ["email"] }, now);
+  assert.equal(asks(), 0);
+  run("DELETE FROM owed WHERE key = 'email:N'");
   w.refreshOwed({ rows: [row({ at: now + 1000 })], read: ["texts", "WhatsApp", "email"] }, now + 2000);
   w.forgetJudging();
   answers = ["1 YES | a yes for the 9th | none | none"];

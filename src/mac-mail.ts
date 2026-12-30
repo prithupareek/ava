@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { MailAccount, MailMessage, MailQuery, plainAddress } from "./mailbox";
+import { fromHtml, words } from "./rich";
 import { on, openReadOnly } from "./tools/mac";
 import { boxOf, decodeWords, indexFile, mailAccounts, mailRoot } from "./tools/mail";
 import { ToolError } from "./tools/types";
@@ -80,7 +81,26 @@ export async function macMessages(q: MailQuery, accounts: MailAccount[]): Promis
     db.close();
   }
   const many = q.people ? await sentToMany(out.filter((m) => !m.mine).map((m) => numbers.get(m.id)!)) : undefined;
-  return out.filter((m) => m.mine || !many?.has(numbers.get(m.id)!)).slice(0, q.limit);
+  const kept = out.filter((m) => m.mine || !many?.has(numbers.get(m.id)!)).slice(0, q.limit);
+  // The index holds the words of what came in, but often not of what the owner sent: those are read from the message.
+  const bare = kept.filter((m) => !m.text.trim());
+  const said = await wordsIn(bare.map((m) => numbers.get(m.id)!));
+  for (const m of bare) ((m.text = said.get(numbers.get(m.id)!) ?? ""), (m.preview = one(m.text).slice(0, 240)));
+  return kept;
+}
+
+const wordsOf = new Map<number, string>();
+/** What these messages say, from the messages themselves, without what is quoted under it. It does not change, so each is read once. */
+async function wordsIn(ids: number[]): Promise<Map<number, string>> {
+  const fresh = ids.filter((id) => !wordsOf.has(id));
+  if (wordsOf.size > 3000) wordsOf.clear();
+  for (const [id, file] of fresh.length ? await filesOf(fresh) : []) {
+    const tree = mimeTree(messageIn(file));
+    const text = (plainOf(tree) || fromHtml(htmlIn(tree)).map((n) => words([n])).join("\n")).trim().slice(0, 4000);
+    // One that is still being fetched is looked at again next time.
+    if (text || !file.includes(".partial.")) wordsOf.set(id, text);
+  }
+  return new Map(ids.map((id) => [id, wordsOf.get(id) ?? ""]));
 }
 
 /** The key of the conversation a message is in, by its number. */
@@ -197,6 +217,8 @@ const safely = (s: string) => {
   }
 };
 const plainOf = (p: Part): string => (p.mimeType === "text/plain" && !p.filename && p.body.data ? Buffer.from(p.body.data, "base64url").toString("utf8") : (p.parts ?? []).map(plainOf).find(Boolean) ?? "");
+
+const htmlIn = (p: Part): string => (p.mimeType === "text/html" && !p.filename && p.body.data ? Buffer.from(p.body.data, "base64url").toString("utf8") : (p.parts ?? []).map(htmlIn).find(Boolean) ?? "");
 
 /** A conversation kept by the Mail app, as the connected mail service would have answered for one of its own. */
 export async function macThreadJson(account: MailAccount, id: number): Promise<string> {

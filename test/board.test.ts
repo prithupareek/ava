@@ -983,6 +983,10 @@ test("mail from every account on the Mac: found by itself, left to the connected
     assert.deepEqual((await lastWords(14, now)).rows.map((x) => [x.key, x.who, x.known, x.count, x.mine]), [["email:mac-c900-AAAA1111", "Ada Finch", true, 1, false], ["email:mac-c902-BBBB2222", "Bo", false, 1, false]]);
     forgetMail();
     assert.deepEqual([...(await m.sentToMany([13, 21, 31]))], [21]);
+    // The app's index holds no words of what they sent themselves: they come from the message, formatted or plain, without what it answers.
+    const said = async (id: number) => ((await m.macMessages({ box: "any", limit: 50 }, macAccounts())).find((x) => x.id === `mac-${id}`)!);
+    assert.deepEqual([(await said(12)).mine, (await said(12)).text, (await said(12)).preview], [true, "Yes please", "Yes please"]);
+    assert.equal((await said(13)).text, "Caf\u00e9 on Friday?");
     // The connected service reads the work account itself: it is left to it.
     setKv("connected_mail", "sam@work.example");
     assert.deepEqual([...new Set((await inbox()).map((x) => x[0]))], ["Cloud"]);

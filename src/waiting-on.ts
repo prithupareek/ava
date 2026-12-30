@@ -65,8 +65,10 @@ export function refreshOwed(said: { rows: LastWord[]; read: string[] }, now = Da
   for (const r of mine) {
     const elsewhere = theirs.filter((t) => t.at > r.at && t.key !== r.key && same(r.who, t.who)).sort((a, b) => b.at - a.at)[0];
     const heard = elsewhere ? `wrote by ${elsewhere.where} ${wroteOn(elsewhere.at)}` : "";
-    const had = get("SELECT at FROM owed WHERE key = ? COLLATE NOCASE", r.key);
-    if (had && Number(had.at) === r.at) run("UPDATE owed SET open = 1, who = ?, heard = ? WHERE key = ? COLLATE NOCASE", r.who, heard, r.key);
+    const had = get("SELECT at, said FROM owed WHERE key = ? COLLATE NOCASE", r.key);
+    // One whose words could not be read before, and now can, was judged on nothing: it is judged again.
+    const blank = had && r.preview.trim().length > String(had.said).trim().length && /:\s*$/.test(String(had.said)) && r.preview.startsWith(String(had.said).trim());
+    if (had && Number(had.at) === r.at && !blank) run("UPDATE owed SET open = 1, who = ?, heard = ? WHERE key = ? COLLATE NOCASE", r.who, heard, r.key);
     else {
       // Something newer was said: it is judged afresh, and whatever was decided about the last one is over.
       run("DELETE FROM owed WHERE key = ? COLLATE NOCASE", r.key);
